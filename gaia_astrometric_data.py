@@ -6,27 +6,65 @@ from astroquery.gaia import Gaia
 import pandas as pd
 from tudatpy.constants import JULIAN_DAY_ON_J2000
 from tudatpy.astro.time_representation import julian_day_to_seconds_since_epoch, TCB_to_TDB
-
+from tudatpy.estimation import observations
+from tudatpy.estimation.observable_models_setup import model_settings, links
 
 class GaiaQuery:
 
     def __init__(self,
                  catalog = 'gaiafpr.sso_observation'):
         self.catalog = catalog
-        self.observations = dict()
-        self.obs_metadata = dict()
-        self.error_statistics = dict()
+        self._mpc_numbers = None
+        self._observations = dict()
+        self._obs_metadata = dict()
+        self._error_statistics = dict()
 
-    def to_tudat(self):
+    def to_tudat(self,
+                 bodies):
         """
         Convert observations into Tudat ObservationCollection
         :return:
         """
-        # Convert TCB to TDB
-        # Convert ICRS to J2000
-        # Define link ends
-        # Collect in observation collection with full weight matrix
-        pass
+        # Check if Gaia is in bodies
+        if not bodies.does_body_exist('Gaia'):
+            raise Exception('Gaia satellite must be in bodies')
+
+        observation_set_list = []
+        for mpc_number in self._mpc_numbers:
+
+            # Add asteroids to bodies
+            if not bodies.does_body_exist(mpc_number):
+                bodies.create_empty_body(str(mpc_number))
+
+            # Create link ends for each asteroid
+            link_ends = {}
+            link_ends[links.transmitter] = links.body_origin_link_end_id(mpc_number)
+            link_ends[links.receiver] = links.body_origin_link_end_id('Gaia')
+            link_definition = links.link_definition(link_ends)
+
+            # Get observations
+            observation_angles = self._observations[mpc_number].loc[:, ['ra', 'dec']].to_numpy()
+            observation_times = self._observations[mpc_number]['epoch'].to_numpy()
+
+            observation_set = observations.create_single_observation_set(
+                model_settings.angular_position_type,
+                link_definition.link_ends,
+                observation_angles,
+                observation_times,
+                links.receiver
+            )
+
+            # Set observation weights...
+
+            # Add SingleObservationSet to list
+            observation_set_list.append(observation_set)
+
+        observation_collection = observations.ObservationCollection(
+            observation_set_list
+        )
+
+        return observation_collection
+
 
     def _time_conversion(self,
                          observations: pd.DataFrame) -> pd.DataFrame:
@@ -59,6 +97,10 @@ class GaiaQuery:
         :param mpc_numbers: List of MPC numbers of asteroids
         :return: None
         """
+        if not isinstance(mpc_numbers, list):
+            mpc_numbers = [mpc_numbers]
+
+        self._mpc_numbers = mpc_numbers
         # Retrieve observation table from archives for each minor planet
         for mpc_number in mpc_numbers:
             query = f"""
@@ -100,12 +142,12 @@ class GaiaQuery:
             observations = self._time_conversion(observations)
 
             # Store
-            self.observations[mpc_number] = observations
-            self.obs_metadata[mpc_number] = metadata
-            self.error_statistics[mpc_number] = error_statistics
+            self._observations[mpc_number] = observations
+            self._obs_metadata[mpc_number] = metadata
+            self._error_statistics[mpc_number] = error_statistics
 
 
 batch = GaiaQuery()
 batch.get_observations([433])
 
-print(batch.observations[433])
+print(batch._observations[433])
