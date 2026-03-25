@@ -13,6 +13,11 @@ class GaiaQuery:
 
     def __init__(self,
                  catalog = 'gaiafpr.sso_observation'):
+        """
+        Gaia archive query object
+
+        :param catalog: catalog to select observations from
+        """
         self.catalog = catalog
         self._mpc_numbers = None
         self._observations = dict()
@@ -103,6 +108,7 @@ class GaiaQuery:
         if not isinstance(mpc_numbers, list):
             mpc_numbers = [mpc_numbers]
 
+        mpc_numbers = [str(mpc_number) for mpc_number in mpc_numbers]
         self._mpc_numbers = mpc_numbers
         # Retrieve observation table from archives for each minor planet
         for mpc_number in mpc_numbers:
