@@ -5,7 +5,7 @@ import numpy as np
 from astroquery.gaia import Gaia
 import pandas as pd
 from tudatpy.constants import JULIAN_DAY_ON_J2000
-from tudatpy.astro.time_representation import julian_day_to_seconds_since_epoch, TCB_to_TDB
+from tudatpy.astro.time_representation import julian_day_to_seconds_since_epoch, TCB_to_TDB, DateTime
 from tudatpy.estimation import observations
 from tudatpy.estimation.observable_models_setup import model_settings, links
 
@@ -25,6 +25,9 @@ class GaiaQuery:
         Convert observations into Tudat ObservationCollection
         :return:
         """
+        if len(self._observations) == 0:
+            raise Exception('No observations loaded')
+
         # Check if Gaia is in bodies
         if not bodies.does_body_exist('Gaia'):
             raise Exception('Gaia satellite must be in bodies')
@@ -119,6 +122,7 @@ class GaiaQuery:
             FROM {self.catalog}
             WHERE number_mp = {mpc_number} 
             AND astrometric_outcome_ccd = 1
+            ORDER BY epoch
             """
             job = Gaia.launch_job_async(query)
             results = job.get_results().to_pandas()
@@ -146,8 +150,54 @@ class GaiaQuery:
             self._obs_metadata[mpc_number] = metadata
             self._error_statistics[mpc_number] = error_statistics
 
+    def filter(self,
+               epoch_start: float | DateTime,
+               epoch_end: float | DateTime) -> None:
+        """
+        Filter the observations after they have been loaded (in-place)
+        :return:
+        """
+        # Check if observations have been loaded
+        if len(self._observations) == 0:
+            raise Exception('No observations loaded')
 
-batch = GaiaQuery()
-batch.get_observations([433])
+        # Convert parameters to seconds since J2000
+        if isinstance(epoch_start, DateTime):
+            epoch_start = epoch_start.to_epoch()
+            epoch_end = epoch_end.to_epoch()
 
-print(batch._observations[433])
+        for mpc_number in self._mpc_numbers:
+
+            # Retrieve observations in the specified timespan
+            obs_in_timespan = self._observations[mpc_number].query('@epoch_start <= epoch <= @epoch_end')
+
+            # Update observations dict
+            if not obs_in_timespan.empty:
+                self._observations[mpc_number] = obs_in_timespan
+
+            # Remove mpc number from observations
+            else:
+                del self._observations[mpc_number]
+                print(f'No observations left for {mpc_number} after filtering')
+                
+
+    def summary(self) -> None:
+        """
+        Print a convenient summary of the astrometric observations
+        :return:
+        """
+        if len(self._observations) == 0:
+            print('Observations not loaded')
+        else:
+            for mpc_number, obs in self._observations.items():
+                print(f'\nMinor planet {mpc_number}:')
+
+                nr_of_observations = len(obs.index)
+                print(f'Number of observations: {nr_of_observations}')
+
+                epochs_as_list = sorted(obs['epoch'].to_list())
+                first_epoch = DateTime.from_epoch(epochs_as_list[0])
+                final_epoch = DateTime.from_epoch(epochs_as_list[-1])
+
+                print(f'First observation yy/mm/dd: {first_epoch.year}, {first_epoch.month}, {first_epoch.day}')
+                print(f'Final observation yy/mm/dd: {final_epoch.year}, {final_epoch.month}, {final_epoch.day}')
