@@ -49,9 +49,9 @@ class GaiaQuery:
             observation_angles = self._observations[mpc_number].loc[:, ['ra', 'dec']].to_numpy()
             observation_times = self._observations[mpc_number]['epoch'].to_numpy()
 
-            observation_set = observations.create_single_observation_set(
+            observation_set = observations.single_observation_set(
                 model_settings.angular_position_type,
-                link_definition.link_ends,
+                link_definition,
                 observation_angles,
                 observation_times,
                 links.receiver
