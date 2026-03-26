@@ -71,20 +71,7 @@ initial_guess = spice.get_body_cartesian_state_at_epoch(
 initial_guess += np.array((1e5, 1e5, 1e5, 1e2, 1e2, 1e2))
 
 # Retrieve Gaia ephemeris
-gaia_id = -139479
-gaia_step_size = int(12 * 3600 / 60) # 12 hours
-horizon_query = HorizonsQuery(
-    query_id=gaia_id,
-    location='@SSB',
-    epoch_start = epoch_start_buffer,
-    epoch_end = epoch_end_buffer,
-    epoch_step = f"{gaia_step_size}m",
-    extended_query=True
-)
-gaia_ephemeris_settings = horizon_query.create_ephemeris_tabulated(
-    frame_origin=global_frame_origin,
-    frame_orientation=global_frame_orientation,
-)
+gaia_ephemeris_settings = gaia_batch.get_gaia_ephemeris()
 
 # All major planets and sun
 bodies_to_create = [
