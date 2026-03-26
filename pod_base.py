@@ -44,7 +44,7 @@ global_frame_orientation = 'J2000'
 
 # Load data
 gaia_batch = GaiaQuery()
-gaia_batch.get_observations(asteroid_number)
+gaia_batch.retrieve_data(asteroid_number)
 gaia_batch.filter(observations_start, observations_end)
 
 gaia_batch.summary()

@@ -84,8 +84,8 @@ class GaiaQuery:
         return observation_collection
 
 
-    def get_observations(self,
-                         mpc_numbers: list[int]):
+    def retrieve_data(self,
+                      mpc_numbers: list[int]):
         """
         Retrieve the astrometric observations
 
