@@ -9,6 +9,7 @@ from tudatpy.astro.time_representation import julian_day_to_seconds_since_epoch,
 from tudatpy.estimation import observations
 from tudatpy.estimation.observable_models_setup import model_settings, links
 from tudatpy.constants import ASTRONOMICAL_UNIT
+from tudatpy.dynamics.environment_setup import ephemeris
 
 # Time scale correction due to TCB to TDB conversion
 TIME_SCALE_CORRECTION = 1 - 1.550519768e-8
@@ -204,11 +205,33 @@ class GaiaQuery:
 
 
     def get_gaia_ephemeris(self,
-                           reference_frame='geocentric'):
+                           geocentric = True):
         """
-        Get tabulated ephemeris settings generated from the achive's Gaia state vectors
+        Get tabulated ephemeris settings generated from the achived Gaia state vectors
+
+        :param geocentric: Boolean if the geocentric state vectors should be used (generally recommended)
         """
-        pass
+        gaia_state_history = {}
+
+        # Variable names for the state vector
+        state_vector_labels = ['x_gaia', 'y_gaia', 'z_gaia', 'vx_gaia', 'vy_gaia', 'vz_gaia']
+        if geocentric:
+            state_vector_labels = [label + '_geocentric' for label in state_vector_labels]
+
+        # Use Gaia state vectors from ALL observations to form tabulated ephemeris
+        for ii in range(len(self._table)):
+            epoch = self._table['epoch'].iloc[ii]
+            state = self._table[state_vector_labels].iloc[ii]
+            gaia_state_history[epoch] = state.to_numpy()
+
+        settings = ephemeris.tabulated(
+            gaia_state_history,
+            frame_origin='Earth' if geocentric else 'SSB',
+            frame_orientation = 'J2000'
+        )
+        return settings
+
+
 
 def residuals_to_focal_plane_coords(gaia_obj: GaiaQuery,
                                     residual_vector: np.ndarray,
