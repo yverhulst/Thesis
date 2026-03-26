@@ -211,38 +211,35 @@ class GaiaQuery:
         pass
 
 def residuals_to_focal_plane_coords(gaia_obj: GaiaQuery,
-                                    mpc_number: str | int,
-                                    residual_vector: np.ndarray)->np.ndarray:
+                                    residual_vector: np.ndarray,
+                                    mpc_number: int)->np.ndarray:
     """
     Rotate RA/DEC residuals to along-scan (AL)/across-scan (AC)
 
-    Residual vector ordered as ra/dec/ra/dec/ra/dec....
+    :param gaia_obj: GaiaQuery object to retrieve observations
+    :param residual_vector: Residual vector in ra/dec
+    :param mpc_number: MPC number of object
     :return:
     """
-    mpc_number = str(mpc_number)
     # Retrieve position scan angles from observation table
-    metadata = gaia_obj._obs_metadata
-    position_angles = metadata[mpc_number]['position_angle_scan'].to_numpy() # deg
-    position_angles = np.deg2rad(position_angles)
-    decls = gaia_obj._observations[mpc_number]['dec'].to_numpy()
-    print(len(position_angles))
-    print(len(residual_vector))
-    assert len(position_angles) == len(residual_vector) / 2
+    table_mp = gaia_obj._table.query('number_mp == @mpc_number')
+    position_angles = table_mp['position_angle_scan'].to_numpy()
+    declinations = table_mp['dec'].to_numpy()
 
-    # Rotation matrix (2n x 2) with n the number of observations
-    full_rotation_matrix = list()
-    for angle in position_angles:
+    residual_vector_focal_plane = []
+    for ii in range(len(position_angles)):
 
+        pa = position_angles[ii]
         # Rotation matrix for single (RA/DEC) observation
-        single_rotation = [[np.sin(angle), np.cos(angle)], [-np.cos(angle), np.sin(angle)]]
-        full_rotation_matrix.append(single_rotation)
+        rotation_matrix = np.array([[np.sin(pa), np.cos(pa)],
+                                    [-np.cos(pa), np.sin(pa)]])
+        residual_radec = residual_vector[[ii, ii+1]] * np.array([np.cos(declinations[ii]), 1])
+        residual_focal_plane = rotation_matrix @ residual_radec
+        residual_vector_focal_plane.append(residual_focal_plane)
 
-    full_rotation_matrix = np.array(full_rotation_matrix)
+    residual_vector_focal_plane = np.concatenate(residual_vector_focal_plane)
 
-    residual_vector = residual_vector.copy()
-    residual_vector[::2] = residual_vector[::2] * np.cos(decls)
-
-    return residual_vector
+    return residual_vector_focal_plane
 
 
 
