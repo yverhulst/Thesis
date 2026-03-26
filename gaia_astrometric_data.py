@@ -8,6 +8,12 @@ from tudatpy.constants import JULIAN_DAY_ON_J2000
 from tudatpy.astro.time_representation import julian_day_to_seconds_since_epoch, TCB_to_TDB, DateTime
 from tudatpy.estimation import observations
 from tudatpy.estimation.observable_models_setup import model_settings, links
+from tudatpy.constants import ASTRONOMICAL_UNIT
+
+# Time scale correction due to TCB to TDB conversion
+TIME_SCALE_CORRECTION = 1 - 1.550519768e-8
+DAY_IN_S = 86400.0  # seconds
+
 
 class GaiaQuery:
 
@@ -19,10 +25,8 @@ class GaiaQuery:
         :param catalog: catalog to select observations from
         """
         self.catalog = catalog
-        self._mpc_numbers = None
-        self._observations = dict()
-        self._obs_metadata = dict()
-        self._error_statistics = dict()
+        self._mpc_numbers = []
+        self._table = pd.DataFrame()
 
     def to_tudat(self,
                  bodies):
@@ -30,7 +34,7 @@ class GaiaQuery:
         Convert observations into Tudat ObservationCollection
         :return:
         """
-        if len(self._observations) == 0:
+        if len(self._table) == 0:
             raise Exception('No observations loaded')
 
         # Check if Gaia is in bodies
@@ -41,18 +45,23 @@ class GaiaQuery:
         for mpc_number in self._mpc_numbers:
 
             # Add asteroids to bodies
-            if not bodies.does_body_exist(mpc_number):
+            if not bodies.does_body_exist(str(mpc_number)):
                 bodies.create_empty_body(str(mpc_number))
 
             # Create link ends for each asteroid
             link_ends = {}
-            link_ends[links.transmitter] = links.body_origin_link_end_id(mpc_number)
+            link_ends[links.transmitter] = links.body_origin_link_end_id(str(mpc_number))
             link_ends[links.receiver] = links.body_origin_link_end_id('Gaia')
             link_definition = links.link_definition(link_ends)
 
-            # Get observations
-            observation_angles = self._observations[mpc_number].loc[:, ['ra', 'dec']].to_numpy()
-            observation_times = self._observations[mpc_number]['epoch'].to_numpy()
+            # Get observations and convert to arrays
+            observation_angles = (self._table
+                                  .query('number_mp == @mpc_number')
+                                  .loc[:, ['ra', 'dec']]
+                                  .to_numpy())
+            observation_times = (self._table
+                                 .query('number_mp == @mpc_number')['epoch']
+                                 .to_numpy())
 
             observation_set = observations.single_observation_set(
                 model_settings.angular_position_type,
@@ -74,28 +83,8 @@ class GaiaQuery:
         return observation_collection
 
 
-    def _time_conversion(self,
-                         observations: pd.DataFrame) -> pd.DataFrame:
-        """
-        Convert TCB JD epoch since J2010.0 to TDB seconds since J2000
-
-        :param observations: dataframe of observations
-        :return:
-        """
-        # TODO: check if conversion is accurate enough
-        j2010 = 2455197.5 # Reference time J2010.0 in Julian days
-
-        # Convert to seconds since J2000
-        func = lambda jd: julian_day_to_seconds_since_epoch(jd + j2010)
-        observations['epoch'] = observations['epoch'].apply(func)
-
-        # Convert TCB to TDB
-        observations['epoch'] = observations['epoch'].apply(TCB_to_TDB)
-
-        return observations
-
     def get_observations(self,
-                         mpc_numbers: list):
+                         mpc_numbers: list[int]):
         """
         Retrieve the astrometric observations
 
@@ -105,11 +94,10 @@ class GaiaQuery:
         :param mpc_numbers: List of MPC numbers of asteroids
         :return: None
         """
+        # Make sure mpc_numbers is a list
         if not isinstance(mpc_numbers, list):
             mpc_numbers = [mpc_numbers]
 
-        mpc_numbers = [str(mpc_number) for mpc_number in mpc_numbers]
-        self._mpc_numbers = mpc_numbers
         # Retrieve observation table from archives for each minor planet
         for mpc_number in mpc_numbers:
             query = f"""
@@ -117,6 +105,7 @@ class GaiaQuery:
                 epoch, 
                 ra, 
                 dec, 
+                number_mp,
                 transit_id,
                 position_angle_scan,
                 ra_error_systematic, 
@@ -124,37 +113,42 @@ class GaiaQuery:
                 ra_dec_correlation_systematic,
                 ra_error_random, 
                 dec_error_random, 
-                ra_dec_correlation_random
+                ra_dec_correlation_random,
+                x_gaia, y_gaia, z_gaia,
+                vx_gaia, vy_gaia, vz_gaia,
+                x_gaia_geocentric, y_gaia_geocentric, z_gaia_geocentric,
+                vx_gaia_geocentric, vy_gaia_geocentric, vz_gaia_geocentric
             FROM {self.catalog}
             WHERE number_mp = {mpc_number} 
             AND astrometric_outcome_ccd = 1
-            ORDER BY epoch
+            ORDER BY epoch ASC
             """
             job = Gaia.launch_job_async(query)
-            results = job.get_results().to_pandas()
+            table = job.get_results().to_pandas()
 
-            # Define dataframes
-            observations = results.loc[:, ['epoch', 'ra', 'dec']]
-            metadata = results.loc[:, ['position_angle_scan', 'transit_id']]
-            error_statistics = results.loc[:,
-                               ['ra_error_systematic',
-                                'dec_error_systematic',
-                                'ra_dec_correlation_systematic',
-                                'ra_error_random',
-                                'dec_error_random',
-                                'ra_dec_correlation_random']]
+            # Convert epoch to seconds since J2000 TODO: check if conversion is accurate enough
+            j2010 = 2455197.5  # Reference time J2010.0 in Julian days
+            func = lambda jd: julian_day_to_seconds_since_epoch(jd + j2010)
+            table['epoch'] = table['epoch'].apply(func)
+
+            # Convert TCB to TDB epoch
+            table['epoch'] = table['epoch'].apply(TCB_to_TDB)
 
             # Convert angles to rad
-            observations['ra'] = (np.deg2rad(observations['ra']) + np.pi) % (2 * np.pi) - np.pi
-            observations['dec'] = np.deg2rad(observations['dec'])
+            table['ra'] = (np.deg2rad(table['ra']) + np.pi) % (2 * np.pi) - np.pi
+            table['dec'] = np.deg2rad(table['dec'])
+            table['position_angle_scan'] = np.deg2rad(table['position_angle_scan'])
 
-            # Convert times to seconds since J2000
-            observations = self._time_conversion(observations)
+            # Convert Gaia state vectors to SI, apply correction to position vectors due to time scale change
+            pos_names = ['x_gaia', 'y_gaia', 'z_gaia', 'x_gaia_geocentric', 'y_gaia_geocentric', 'z_gaia_geocentric']
+            table.loc[:, pos_names] *= ASTRONOMICAL_UNIT * TIME_SCALE_CORRECTION
+            vel_names = ['vx_gaia', 'vy_gaia', 'vz_gaia', 'vx_gaia_geocentric', 'vy_gaia_geocentric',
+                         'vz_gaia_geocentric']
+            table.loc[:, vel_names] *= ASTRONOMICAL_UNIT / DAY_IN_S
 
             # Store
-            self._observations[mpc_number] = observations
-            self._obs_metadata[mpc_number] = metadata
-            self._error_statistics[mpc_number] = error_statistics
+            self._mpc_numbers.append(mpc_number)
+            self._table = pd.concat([self._table, table], ignore_index=True)
 
     def filter(self,
                epoch_start: float | DateTime,
@@ -164,7 +158,7 @@ class GaiaQuery:
         :return:
         """
         # Check if observations have been loaded
-        if len(self._observations) == 0:
+        if len(self._table) == 0:
             raise Exception('No observations loaded')
 
         # Convert parameters to seconds since J2000
@@ -172,38 +166,83 @@ class GaiaQuery:
             epoch_start = epoch_start.to_epoch()
             epoch_end = epoch_end.to_epoch()
 
-        for mpc_number in self._mpc_numbers:
+        # Find observations in time span
+        obs_in_timespan = self._table.query('@epoch_start <= epoch <= @epoch_end')
 
-            # Retrieve observations in the specified timespan
-            obs_in_timespan = self._observations[mpc_number].query('@epoch_start <= epoch <= @epoch_end')
+        if not obs_in_timespan.empty:
+            self._table = obs_in_timespan
 
-            # Update observations dict
-            if not obs_in_timespan.empty:
-                self._observations[mpc_number] = obs_in_timespan
+        else:
+            raise Exception('No observations left after filtering')
 
-            # Remove mpc number from observations
-            else:
-                del self._observations[mpc_number]
-                print(f'No observations left for {mpc_number} after filtering')
-                
 
     def summary(self) -> None:
         """
         Print a convenient summary of the astrometric observations
         :return:
         """
-        if len(self._observations) == 0:
+        if len(self._table) == 0:
             print('Observations not loaded')
-        else:
-            for mpc_number, obs in self._observations.items():
-                print(f'\nMinor planet {mpc_number}:')
 
-                nr_of_observations = len(obs.index)
-                print(f'Number of observations: {nr_of_observations}')
+        # Check mpc numbers in table (after filtering)
+        mpc_numbers_in_obs = self._table['number_mp'].unique()
 
-                epochs_as_list = sorted(obs['epoch'].to_list())
-                first_epoch = DateTime.from_epoch(epochs_as_list[0])
-                final_epoch = DateTime.from_epoch(epochs_as_list[-1])
+        for mpc_number in mpc_numbers_in_obs:
 
-                print(f'First observation yy/mm/dd: {first_epoch.year}, {first_epoch.month}, {first_epoch.day}')
-                print(f'Final observation yy/mm/dd: {final_epoch.year}, {final_epoch.month}, {final_epoch.day}')
+            print(f'\nMinor planet {mpc_number}:')
+            table_single_obj = self._table.query('number_mp == @mpc_number')
+
+            nr_of_observations = len(table_single_obj)
+            print(f'Number of observations: {nr_of_observations}')
+
+            epochs_as_list = sorted(table_single_obj['epoch'].to_list())
+            first_epoch = DateTime.from_epoch(epochs_as_list[0])
+            final_epoch = DateTime.from_epoch(epochs_as_list[-1])
+
+            print(f'First observation yy/mm/dd: {first_epoch.year}, {first_epoch.month}, {first_epoch.day}')
+            print(f'Final observation yy/mm/dd: {final_epoch.year}, {final_epoch.month}, {final_epoch.day}')
+
+
+    def get_gaia_ephemeris(self,
+                           reference_frame='geocentric'):
+        """
+        Get tabulated ephemeris settings generated from the achive's Gaia state vectors
+        """
+        pass
+
+def residuals_to_focal_plane_coords(gaia_obj: GaiaQuery,
+                                    mpc_number: str | int,
+                                    residual_vector: np.ndarray)->np.ndarray:
+    """
+    Rotate RA/DEC residuals to along-scan (AL)/across-scan (AC)
+
+    Residual vector ordered as ra/dec/ra/dec/ra/dec....
+    :return:
+    """
+    mpc_number = str(mpc_number)
+    # Retrieve position scan angles from observation table
+    metadata = gaia_obj._obs_metadata
+    position_angles = metadata[mpc_number]['position_angle_scan'].to_numpy() # deg
+    position_angles = np.deg2rad(position_angles)
+    decls = gaia_obj._observations[mpc_number]['dec'].to_numpy()
+    print(len(position_angles))
+    print(len(residual_vector))
+    assert len(position_angles) == len(residual_vector) / 2
+
+    # Rotation matrix (2n x 2) with n the number of observations
+    full_rotation_matrix = list()
+    for angle in position_angles:
+
+        # Rotation matrix for single (RA/DEC) observation
+        single_rotation = [[np.sin(angle), np.cos(angle)], [-np.cos(angle), np.sin(angle)]]
+        full_rotation_matrix.append(single_rotation)
+
+    full_rotation_matrix = np.array(full_rotation_matrix)
+
+    residual_vector = residual_vector.copy()
+    residual_vector[::2] = residual_vector[::2] * np.cos(decls)
+
+    return residual_vector
+
+
+
