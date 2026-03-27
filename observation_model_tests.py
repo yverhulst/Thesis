@@ -24,14 +24,14 @@ from gaia_astrometric_data import GaiaQuery, residuals_to_focal_plane_coords
 spice.load_standard_kernels()
 
 # 3 years of observations
-observations_start = DateTime.from_python_datetime(datetime(2016, 1, 1))
-observations_end = DateTime.from_python_datetime(datetime(2019, 1, 1))
+observations_start = DateTime.from_python_datetime(datetime(2014, 1, 1))
+observations_end = DateTime.from_python_datetime(datetime(2020, 1, 1))
 
 # MPC number
-asteroid_number = 433
+asteroid_number = 780
 
 # Some settings
-time_buffer = 31 * 86400 # 1 month
+time_buffer = 2 * 31 * 86400 # 1 month
 global_frame_origin = 'SSB'
 global_frame_orientation = 'J2000'
 
@@ -128,6 +128,8 @@ simulated_obs = simulate_observations( # ObservationCollection
 )
 
 residual_vector = observation_collection.get_concatenated_observations() - simulated_obs.get_concatenated_observations()
+focal_residual =residuals_to_focal_plane_coords(gaia_batch, residual_vector, asteroid_number)
+residual_vector = focal_residual
 
 # Plot
 residual_times = (
