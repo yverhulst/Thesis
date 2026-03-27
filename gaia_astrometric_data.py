@@ -256,13 +256,10 @@ def residuals_to_focal_plane_coords(gaia_obj: GaiaQuery,
         # Rotation matrix for single (RA/DEC) observation
         rotation_matrix = np.array([[np.sin(pa), np.cos(pa)],
                                     [-np.cos(pa), np.sin(pa)]])
-        residual_radec = residual_vector[[ii, ii+1]] * np.array([np.cos(declinations[ii]), 1])
+        residual_radec = residual_vector[[2*ii, 2*ii+1]] * np.array([np.cos(declinations[ii]), 1])
         residual_focal_plane = rotation_matrix @ residual_radec
         residual_vector_focal_plane.append(residual_focal_plane)
 
     residual_vector_focal_plane = np.concatenate(residual_vector_focal_plane)
 
     return residual_vector_focal_plane
-
-
-
