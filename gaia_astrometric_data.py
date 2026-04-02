@@ -6,6 +6,8 @@ from astroquery.gaia import Gaia
 import pandas as pd
 from tudatpy.constants import JULIAN_DAY_ON_J2000
 from tudatpy.astro.time_representation import julian_day_to_seconds_since_epoch, TCB_to_TDB, DateTime
+from tudatpy.data.horizons import HorizonsQuery
+from tudatpy.data.sbdb import SBDBquery
 from tudatpy.estimation import observations
 from tudatpy.estimation.observable_models_setup import model_settings, links
 from tudatpy.constants import ASTRONOMICAL_UNIT
@@ -30,7 +32,8 @@ class GaiaQuery:
         self._table = pd.DataFrame()
 
     def to_tudat(self,
-                 bodies):
+                 bodies,
+                 apply_pcb_correction=False):
         """
         Convert observations into Tudat ObservationCollection
         :return:
@@ -41,6 +44,10 @@ class GaiaQuery:
         # Check if Gaia is in bodies
         if not bodies.does_body_exist('Gaia'):
             raise Exception('Gaia satellite must be in bodies')
+
+        # Apply Photocenter correction
+        if apply_pcb_correction:
+            self._apply_pcb_correction()
 
         observation_set_list = []
         for mpc_number in self._mpc_numbers:
@@ -82,6 +89,79 @@ class GaiaQuery:
         )
 
         return observation_collection
+
+
+    def _apply_pcb_correction(self):
+        """
+        Calculate the photocenter-barycenter correction in RA and DEC
+
+        :return:
+        """
+        cot = lambda x: np.cos(x) / np.sin(x)
+
+        # Loop over all asteroids in the dataset
+        for mpc_number in self._mpc_numbers:
+
+            # Filter table for current asteroid
+            current_asteroid_data = self._table.query('number_mp == @mpc_number')
+
+            # Retrieve asteroid diameter from SBDB
+            sbdb = SBDBquery(mpc_number)
+            diameter = sbdb.diameter
+
+            # Retrieve asteroid states from JPL Horizons
+            horizons_query = HorizonsQuery(
+                query_id=f'{mpc_number};',
+                location=f'@SSB', # Should be WRT sun, but difference probably small
+                epoch_list=current_asteroid_data['epoch'].to_list(),
+                extended_query=True
+            )
+            asteroid_ephemeris = horizons_query.cartesian(frame_orientation='J2000') # aberrations?
+            asteroid_ssb = asteroid_ephemeris[:, 1:4] # Get cartesian position
+
+            # Gaia barycentric states
+            gaia_ssb = current_asteroid_data[['x_gaia', 'y_gaia', 'z_gaia']].to_numpy()
+
+            # Get gaia centric asteroid states
+            asteroid_gaia_centric = asteroid_ssb - gaia_ssb
+            asteroid_gaia_centric_unit = asteroid_gaia_centric / (
+                np.linalg.norm(asteroid_gaia_centric, axis=1).reshape(-1,1))
+            asteroid_ssb_unit = asteroid_ssb / np.linalg.norm(asteroid_ssb, axis=1).reshape(-1,1)
+
+            # Loop over observations
+            ra_corrections = []
+            dec_corrections = []
+            for ii in range(len(current_asteroid_data)):
+
+                # Calculate solar phase angle for current observations time
+                solar_phase_angle = np.arccos(
+                    np.dot(asteroid_gaia_centric_unit[ii], asteroid_ssb_unit[ii])
+                )
+
+                # Calculate offset vector
+                upper = 2 * (np.sin(solar_phase_angle) + (np.pi-solar_phase_angle) * np.cos(solar_phase_angle))
+                lower = 3 * np.pi * (cot(solar_phase_angle/2) - np.sin(solar_phase_angle/2)*np.log(cot(solar_phase_angle/4)))
+                offset_norm = diameter / 2 * upper / lower
+
+                offset_dir = - (asteroid_ssb_unit[ii] - np.dot(asteroid_ssb_unit[ii], asteroid_gaia_centric_unit[ii])
+                                * asteroid_gaia_centric_unit[ii]) / np.sin(solar_phase_angle)
+                offset_vec = offset_norm / np.linalg.norm(asteroid_gaia_centric[ii]) * offset_dir
+
+                # Calculate corrections
+                ra, dec = current_asteroid_data.iloc[ii][['ra', 'dec']]
+                dir_ra = np.array([-np.sin(ra), np.cos(ra), 0])
+                dir_dec = np.array([-np.sin(dec)*np.cos(ra), -np.sin(dec)*np.sin(ra), np.cos(dec)])
+
+                ra_corr = np.dot(offset_vec, dir_ra) / np.cos(dec)
+                dec_corr = np.dot(offset_vec, dir_dec)
+
+                ra_corrections.append(ra_corr)
+                dec_corrections.append(dec_corr)
+
+            # Add corrections to observations
+            mask = self._table['number_mp'] == mpc_number
+            self._table.loc[mask, 'ra'] -= np.array(ra_corrections)
+            self._table.loc[mask, 'dec'] -= np.array(dec_corrections)
 
 
     def retrieve_data(self,
