@@ -7,6 +7,7 @@ from tudatpy.data.horizons import HorizonsQuery
 from tudatpy.data.sbdb import SBDBquery
 from tudatpy.estimation.observations_setup.observations_simulation_settings import create_observation_simulators, tabulated_simulation_settings
 from tudatpy.estimation.observations_setup.observations_wrapper import simulate_observations
+from tudatpy.estimation.observations import compute_residuals_and_dependent_variables
 
 # other useful modules
 import numpy as np
@@ -19,16 +20,20 @@ from tudatpy.astro.time_representation import DateTime
 
 
 from gaia_astrometric_data import GaiaQuery, residuals_to_focal_plane_coords
+rad_to_arcsec = 206264.8
 
 # SPICE KERNELS
 spice.load_standard_kernels()
+
+# Photocenter
+use_photocenter_correction = False
 
 # 3 years of observations
 observations_start = DateTime.from_python_datetime(datetime(2014, 1, 1))
 observations_end = DateTime.from_python_datetime(datetime(2020, 1, 1))
 
 # MPC number
-asteroid_number = 780
+asteroid_number = 779
 
 # Some settings
 time_buffer = 2 * 31 * 86400 # 1 month
@@ -93,7 +98,7 @@ body_settings.get(str(asteroid_number)).ephemeris_settings = asteroid_ephemeris
 bodies = environment_setup.create_system_of_bodies(body_settings)
 
 # Retrieve observation collection
-observation_collection = gaia_batch.to_tudat(bodies=bodies)
+observation_collection = gaia_batch.to_tudat(bodies=bodies, apply_pcb_correction=use_photocenter_correction)
 
 # Observation model settings
 observation_settings_list = []
@@ -103,9 +108,12 @@ link_list = list( # Get the link definitions
     )
 )
 
+light_time_correction_settings = observable_models_setup.light_time_corrections.approximated_second_order_relativistic_light_time_correction(['Sun'])
+
 for link in link_list:
     observation_settings_list.append(
-        observable_models_setup.model_settings.angular_position(link, bias_settings=None)
+        observable_models_setup.model_settings.angular_position(link, bias_settings=None,
+                                                                light_time_correction_settings=[light_time_correction_settings])
     )
 
 # Simulator has observation models, defining type and link ends
@@ -113,42 +121,65 @@ observation_simulators = create_observation_simulators(
     observation_settings_list, bodies # Custom simulator uses ephemerides from bodies
 )
 
-observation_times = observation_collection.get_concatenated_observation_times()
-
-observation_simulation_settings = tabulated_simulation_settings( # Define when, noise levels, constraints etc
-    observable_models_setup.model_settings.angular_position_type,
-    link_list[0], # ?
-    observation_times,
-)
-
-simulated_obs = simulate_observations( # ObservationCollection
-    [observation_simulation_settings],
+compute_residuals_and_dependent_variables(
+    observation_collection,
     observation_simulators,
     bodies
 )
 
-residual_vector = observation_collection.get_concatenated_observations() - simulated_obs.get_concatenated_observations()
-focal_residual =residuals_to_focal_plane_coords(gaia_batch, residual_vector, asteroid_number)
-residual_vector = focal_residual
+residual_vector = observation_collection.get_concatenated_residuals()
+residual_vector_fp = residuals_to_focal_plane_coords(gaia_batch, residual_vector, asteroid_number)
 
 # Plot
 residual_times = (
     np.array(observation_collection.concatenated_times) / (86400*365.25) + 2000 # approximate
 )
 
-plt.figure()
-plt.scatter(residual_times[::2],
-            residual_vector[::2] * 206264.8,
+fig, axs = plt.subplots(1, 2)
+ax1, ax2 = axs
+
+ax1.scatter(residual_times[::2],
+            residual_vector[::2] * rad_to_arcsec,
             marker='+',
             s=60,
             label='RA')
-plt.scatter(residual_times[1::2],
-            residual_vector[1::2] * 206264.8,
+ax1.scatter(residual_times[1::2],
+            residual_vector[1::2] * rad_to_arcsec,
             marker='+',
             s=60,
             label='DEC')
-plt.grid()
-plt.legend()
+ax2.scatter(residual_times[::2],
+            residual_vector_fp[::2] * rad_to_arcsec,
+            marker='+',
+            s=60,
+            label='AL')
+ax2.scatter(residual_times[1::2],
+            residual_vector_fp[1::2] * rad_to_arcsec,
+            marker='+',
+            s=60,
+            label='AC')
+for ax in axs:
+    ax.legend()
+    ax.grid()
+    ax.set_xlabel('Time (yr)')
+    ax.set_ylabel('Residual [arcsec]')
+
+ax1.set_title('Residuals RA/DEC')
+ax2.set_title('Residuals AL/AC')
+
+# Plot solar phase angle over time (small hack)
+if use_photocenter_correction:
+    observation_times = gaia_batch._table['epoch'].to_numpy() / (86400*365.25) + 2000
+    solar_phase_angles = np.rad2deg(gaia_batch._table['solar_phase_angle'].to_numpy())
+
+    plt.figure()
+    plt.scatter(observation_times,
+                solar_phase_angles)
+    plt.grid()
+    plt.xlabel('Time (yr)')
+    plt.ylabel('Solar phase [rad]')
 plt.show()
+
+
 
 
