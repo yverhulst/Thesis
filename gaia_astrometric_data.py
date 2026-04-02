@@ -131,6 +131,7 @@ class GaiaQuery:
             # Loop over observations
             ra_corrections = []
             dec_corrections = []
+            solar_phase_angles = []
             for ii in range(len(current_asteroid_data)):
 
                 # Calculate solar phase angle for current observations time
@@ -157,12 +158,17 @@ class GaiaQuery:
 
                 ra_corrections.append(ra_corr)
                 dec_corrections.append(dec_corr)
+                solar_phase_angles.append(solar_phase_angle)
 
             # Add corrections to observations
             mask = self._table['number_mp'] == mpc_number
             self._table.loc[mask, 'ra'] -= np.array(ra_corrections)
             self._table.loc[mask, 'dec'] -= np.array(dec_corrections)
 
+            self._table.loc[mask, 'ra'] = (self._table.loc[mask, 'ra'] + np.pi) % (2 * np.pi) - np.pi
+
+            # Add solar phase angle to observation table for post-processing
+            self._table.loc[mask, 'solar_phase_angle'] = np.array(solar_phase_angles)
 
     def retrieve_data(self,
                       mpc_numbers: list[int]):
