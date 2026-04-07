@@ -12,6 +12,7 @@ from tudatpy.estimation import observations
 from tudatpy.estimation.observable_models_setup import model_settings, links
 from tudatpy.constants import ASTRONOMICAL_UNIT
 from tudatpy.dynamics.environment_setup import ephemeris
+from datetime import datetime
 
 # Time scale correction due to TCB to TDB conversion
 TIME_SCALE_CORRECTION = 1 - 1.550519768e-8
@@ -39,6 +40,24 @@ class GaiaQuery:
         :return:
         """
         return self._table.copy()
+
+    @property
+    def epoch_start(self):
+        """
+        Return first epoch in the observation table (any object)
+
+        :return:
+        """
+        return self._table['epoch'].iloc[0] # Table is ordered by epoch
+
+    @property
+    def epoch_end(self):
+        """
+        Return last epoch in the observation table (any object)
+
+        :return:
+        """
+        return self._table['epoch'].iloc[-1] # Table is ordered by epoch
 
     def to_tudat(self,
                  bodies,
@@ -247,8 +266,8 @@ class GaiaQuery:
             self._table = pd.concat([self._table, table], ignore_index=True)
 
     def filter(self,
-               epoch_start: float | DateTime,
-               epoch_end: float | DateTime) -> None:
+               epoch_start: float | datetime | DateTime,
+               epoch_end: float | datetime | DateTime) -> None:
         """
         Filter the observations after they have been loaded (in-place)
         :return:
@@ -258,7 +277,11 @@ class GaiaQuery:
             raise Exception('No observations loaded')
 
         # Convert parameters to seconds since J2000
-        if isinstance(epoch_start, DateTime):
+        if isinstance(epoch_start, datetime) and isinstance(epoch_end, datetime):
+            epoch_start = DateTime.from_python_datetime(epoch_start)
+            epoch_end = DateTime.from_python_datetime(epoch_end)
+
+        if isinstance(epoch_start, DateTime) and isinstance(epoch_end, DateTime):
             epoch_start = epoch_start.to_epoch()
             epoch_end = epoch_end.to_epoch()
 
@@ -291,7 +314,7 @@ class GaiaQuery:
             nr_of_observations = len(table_single_obj)
             print(f'Number of observations: {nr_of_observations}')
 
-            epochs_as_list = sorted(table_single_obj['epoch'].to_list())
+            epochs_as_list = table_single_obj['epoch'].to_list()
             first_epoch = DateTime.from_epoch(epochs_as_list[0])
             final_epoch = DateTime.from_epoch(epochs_as_list[-1])
 
