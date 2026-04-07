@@ -246,57 +246,59 @@ class GaiaQuery:
         if not isinstance(mpc_numbers, list):
             mpc_numbers = [mpc_numbers]
 
+        # Define MPC numbers to retrieve data for
+        self._mpc_numbers = [int(mpc_number) for mpc_number in mpc_numbers]
+        selected_asteroids = ", ".join(str(mpc_number) for mpc_number in mpc_numbers)
+
         # Retrieve observation table from archives for each minor planet
-        for mpc_number in mpc_numbers:
-            query = f"""
-            SELECT 
-                epoch, 
-                ra, 
-                dec, 
-                number_mp,
-                transit_id,
-                position_angle_scan,
-                ra_error_systematic, 
-                dec_error_systematic, 
-                ra_dec_correlation_systematic,
-                ra_error_random, 
-                dec_error_random, 
-                ra_dec_correlation_random,
-                x_gaia, y_gaia, z_gaia,
-                vx_gaia, vy_gaia, vz_gaia,
-                x_gaia_geocentric, y_gaia_geocentric, z_gaia_geocentric,
-                vx_gaia_geocentric, vy_gaia_geocentric, vz_gaia_geocentric
-            FROM {self.catalog}
-            WHERE number_mp = {mpc_number} 
-            AND astrometric_outcome_ccd = 1
-            ORDER BY epoch ASC
-            """
-            job = Gaia.launch_job_async(query)
-            table = job.get_results().to_pandas()
+        query = f"""
+        SELECT 
+            epoch, 
+            ra, 
+            dec, 
+            number_mp,
+            transit_id,
+            position_angle_scan,
+            ra_error_systematic, 
+            dec_error_systematic, 
+            ra_dec_correlation_systematic,
+            ra_error_random, 
+            dec_error_random, 
+            ra_dec_correlation_random,
+            x_gaia, y_gaia, z_gaia,
+            vx_gaia, vy_gaia, vz_gaia,
+            x_gaia_geocentric, y_gaia_geocentric, z_gaia_geocentric,
+            vx_gaia_geocentric, vy_gaia_geocentric, vz_gaia_geocentric
+        FROM {self.catalog}
+        WHERE number_mp IN ({selected_asteroids}) 
+        AND astrometric_outcome_ccd = 1
+        ORDER BY epoch ASC
+        """
+        job = Gaia.launch_job_async(query)
+        table = job.get_results().to_pandas()
 
-            # Convert epoch to seconds since J2000 TODO: check if conversion is accurate enough
-            j2010 = 2455197.5  # Reference time J2010.0 in Julian days
-            func = lambda jd: julian_day_to_seconds_since_epoch(jd + j2010)
-            table['epoch'] = table['epoch'].apply(func)
+        # Convert epoch to seconds since J2000 TODO: check if conversion is accurate enough
+        j2010 = 2455197.5  # Reference time J2010.0 in Julian days
+        func = lambda jd: julian_day_to_seconds_since_epoch(jd + j2010)
+        table['epoch'] = table['epoch'].apply(func)
 
-            # Convert TCB to TDB epoch
-            table['epoch'] = table['epoch'].apply(TCB_to_TDB)
+        # Convert TCB to TDB epoch
+        table['epoch'] = table['epoch'].apply(TCB_to_TDB)
 
-            # Convert angles to rad
-            table['ra'] = (np.deg2rad(table['ra']) + np.pi) % (2 * np.pi) - np.pi
-            table['dec'] = np.deg2rad(table['dec'])
-            table['position_angle_scan'] = np.deg2rad(table['position_angle_scan'])
+        # Convert angles to rad
+        table['ra'] = (np.deg2rad(table['ra']) + np.pi) % (2 * np.pi) - np.pi
+        table['dec'] = np.deg2rad(table['dec'])
+        table['position_angle_scan'] = np.deg2rad(table['position_angle_scan'])
 
-            # Convert Gaia state vectors to SI, apply correction to position vectors due to time scale change
-            pos_names = ['x_gaia', 'y_gaia', 'z_gaia', 'x_gaia_geocentric', 'y_gaia_geocentric', 'z_gaia_geocentric']
-            table.loc[:, pos_names] *= ASTRONOMICAL_UNIT * TIME_SCALE_CORRECTION
-            vel_names = ['vx_gaia', 'vy_gaia', 'vz_gaia', 'vx_gaia_geocentric', 'vy_gaia_geocentric',
-                         'vz_gaia_geocentric']
-            table.loc[:, vel_names] *= ASTRONOMICAL_UNIT / DAY_IN_S
+        # Convert Gaia state vectors to SI, apply correction to position vectors due to time scale change
+        pos_names = ['x_gaia', 'y_gaia', 'z_gaia', 'x_gaia_geocentric', 'y_gaia_geocentric', 'z_gaia_geocentric']
+        table.loc[:, pos_names] *= ASTRONOMICAL_UNIT * TIME_SCALE_CORRECTION
+        vel_names = ['vx_gaia', 'vy_gaia', 'vz_gaia', 'vx_gaia_geocentric', 'vy_gaia_geocentric',
+                     'vz_gaia_geocentric']
+        table.loc[:, vel_names] *= ASTRONOMICAL_UNIT / DAY_IN_S
 
-            # Store
-            self._mpc_numbers.append(mpc_number)
-            self._table = pd.concat([self._table, table], ignore_index=True)
+        # Store
+        self._table = table
 
     def filter(self,
                epoch_start: float | datetime | DateTime,
