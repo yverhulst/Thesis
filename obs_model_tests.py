@@ -19,49 +19,18 @@ from tudatpy.astro import time_representation
 from tudatpy.astro.time_representation import DateTime
 
 
-from gaia_astrometric_data import GaiaQuery
+from gaia_astrometric_data import GaiaQuery, radec_to_alac
 rad_to_arcsec = 206264.8
 
 # SPICE KERNELS
 spice.load_standard_kernels()
-
-def residuals_to_focal_plane_coords(observation_table: pd.DataFrame,
-                                    residual_vector: np.ndarray)->np.ndarray:
-    """
-    Rotate RA/DEC residuals to along-scan (AL)/across-scan (AC)
-
-    :param gaia_obj: GaiaQuery object to retrieve observations
-    :param residual_vector: Residual vector in ra/dec
-    :param mpc_number: MPC number of object
-    :return:
-    """
-    # Retrieve position scan angles from observation table
-#    table_mp = observation_table.query('number_mp == @mpc_number')
-    position_angles = observation_table['position_angle_scan'].to_numpy()
-    declinations = observation_table['dec'].to_numpy()
-
-    residual_vector_focal_plane = []
-    for ii in range(len(position_angles)):
-
-        pa = position_angles[ii]
-        # Rotation matrix for single (RA/DEC) observation
-        rotation_matrix = np.array([[np.sin(pa), np.cos(pa)],
-                                    [np.cos(pa), -np.sin(pa)]]) # Note: different from Gaia definition
-        residual_radec = residual_vector[[2*ii, 2*ii+1]] * np.array([np.cos(declinations[ii]), 1])
-        residual_focal_plane = rotation_matrix @ residual_radec
-        residual_vector_focal_plane.append(residual_focal_plane)
-
-    residual_vector_focal_plane = np.concatenate(residual_vector_focal_plane)
-
-    return residual_vector_focal_plane
-
 
 
 def residuals_from_horizons_orbit(asteroid_number:int,
                                   start_date: datetime,
                                   end_date: datetime,
                                   apply_pcb_correction: bool,
-                                  write_results_to_file:bool):
+                                  write_results_to_file:bool=False):
     """
     Calculate residuals wrt simulated observations from Horizons orbit
 
@@ -71,7 +40,7 @@ def residuals_from_horizons_orbit(asteroid_number:int,
     :param apply_pcb_correction:
     :return:
     """
-    time_buffer = 31 * 86400
+    time_buffer = 31 * 86400 # 1 month
     global_frame_origin = 'SSB'
     global_frame_orientation = 'J2000'
 
@@ -80,10 +49,10 @@ def residuals_from_horizons_orbit(asteroid_number:int,
     gaia_data.retrieve_data([asteroid_number])
     gaia_data.filter(start_date, end_date)
     observation_table = gaia_data.observation_table
-    print(observation_table['ra_error_random'])
+
     epoch_start_nobuffer = gaia_data.epoch_start
     epoch_end_nobuffer = gaia_data.epoch_end
-    epoch_start_buffer = epoch_start_nobuffer - time_buffer
+    epoch_start_buffer = epoch_start_nobuffer - time_buffer # Time buffer for interpolation of observation simulators
     epoch_end_buffer = epoch_end_nobuffer + time_buffer
 
     # Create Gaia ephemeris from Gaia tables
@@ -131,7 +100,7 @@ def residuals_from_horizons_orbit(asteroid_number:int,
     # Retrieve observation collection
     observation_collection = (gaia_data.to_tudat(bodies=bodies, apply_pcb_correction=apply_pcb_correction))
 
-    # Observation model settings
+    # Observation model settings, must match the types and links in observation collection
     observation_settings_list = []
     link_list = list(  # Get the link definitions
         observation_collection.get_link_definitions_for_observables(
@@ -139,14 +108,12 @@ def residuals_from_horizons_orbit(asteroid_number:int,
         )
     )
 
-    light_time_correction_settings = observable_models_setup.light_time_corrections.approximated_second_order_relativistic_light_time_correction(
-        ['Sun'])
+    # light_time_correction_settings = observable_models_setup.light_time_corrections.approximated_second_order_relativistic_light_time_correction(
+    #     ['Sun'])
 
     for link in link_list:
         observation_settings_list.append(
-            observable_models_setup.model_settings.angular_position(link, bias_settings=None,
-                                                                    light_time_correction_settings=[
-                                                                        light_time_correction_settings])
+            observable_models_setup.model_settings.angular_position(link, bias_settings=None)
         )
 
     # Simulator has observation models, defining type and link ends
@@ -173,34 +140,41 @@ def plot_residuals(observation_collection,
                    observation_table):
     """
     Plot residuals in AL/AC and RA/DEC
+
+    :param observation_collection: ObservationCollection object that contains the residuals
+    :param observation_table: DataFrame of the observation table, to retrieve auxiliary info
     :return:
     """
     residual_times = np.array(observation_collection.concatenated_times) / (86400*365.25) + 2000
+
+    assert np.array_equal(residual_times[::2], observation_table['epoch'].to_numpy()), ('Observation table and residuals'
+                                                                                        'not aligned')
 
     fig, axs = plt.subplots(1, 2)
     ax1, ax2 = axs
 
     residual_vector = observation_collection.get_concatenated_residuals()
-    residual_vector_fp = residuals_to_focal_plane_coords(observation_table,
-                                                         residual_vector)
+    residual_vector *= rad_to_arcsec # Convert radians to arcseconds
+    residual_vector_fp = radec_to_alac(observation_table,
+                                       residual_vector)
 
     ax1.scatter(residual_times[::2],
-                residual_vector[::2] * rad_to_arcsec,
+                residual_vector[::2],
                 marker='+',
                 s=60,
                 label='RA')
     ax1.scatter(residual_times[1::2],
-                residual_vector[1::2] * rad_to_arcsec,
+                residual_vector[1::2],
                 marker='+',
                 s=60,
                 label='DEC')
     ax2.scatter(residual_times[::2],
-                residual_vector_fp[::2] * rad_to_arcsec,
+                residual_vector_fp[::2],
                 marker='+',
                 s=60,
                 label='AL')
     ax2.scatter(residual_times[1::2],
-                residual_vector_fp[1::2] * rad_to_arcsec,
+                residual_vector_fp[1::2],
                 marker='+',
                 s=60,
                 label='AC')
@@ -225,6 +199,9 @@ def plot_normalized_residuals(observation_collection,
     :param observation_table:
     :return:
     """
+    assert np.array_equal(observation_collection.concatenated_times[::2],
+                          observation_table['epoch'].to_numpy()), 'Times are not aligned'
+
     # Retrieve uncertainties (currently in MAS)
     uncertainties = observation_table.loc[:, ['ra_error_random', 'dec_error_random']].to_numpy() +\
         observation_table.loc[:, ['ra_error_systematic', 'dec_error_systematic']].to_numpy() # MAS
@@ -233,20 +210,18 @@ def plot_normalized_residuals(observation_collection,
     uncertainties[:, 0] /= np.cos(observation_table.loc[:, 'dec'].to_numpy())
     uncertainties = uncertainties / (1000 * rad_to_arcsec) # in Radians
     uncertainties = np.ravel(uncertainties) # RA, DEC, RA, DEC etc.
-
-    uncertainties_fp = residuals_to_focal_plane_coords(observation_table,
-                                                       residual_vector=uncertainties)
+    assert np.all(uncertainties >= 0)
+    uncertainties_fp = radec_to_alac(observation_table,
+                                     residuals=uncertainties)
 
     fig, axs = plt.subplots(1, 2)
     ax1, ax2 = axs
 
     residual_vector = observation_collection.get_concatenated_residuals()
-    residual_vector_fp = residuals_to_focal_plane_coords(observation_table,
-                                                         residual_vector)
+    residual_vector_fp = radec_to_alac(observation_table,
+                                       residual_vector)
 
     residual_vector_fp /= uncertainties_fp
-
-    residual_times = observation_collection.concatenated_times
 
     ax1.hist(residual_vector_fp[::2], bins=400)
     ax2.hist(residual_vector_fp[1::2], bins=400)
@@ -262,8 +237,8 @@ def plot_normalized_residuals(observation_collection,
 
     plt.show()
 
-
-obs_collection, obs_table = residuals_from_horizons_orbit(779,
+asteroid = 779
+obs_collection, obs_table = residuals_from_horizons_orbit(asteroid,
                                                           datetime(2015, 1, 1),
                                                           datetime(2020, 1, 1),
                                                           True,
