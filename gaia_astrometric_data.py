@@ -18,6 +18,39 @@ from datetime import datetime
 TIME_SCALE_CORRECTION = 1 - 1.550519768e-8
 DAY_IN_S = 86400.0  # seconds
 
+def radec_to_alac(observation_table, residuals):
+    """
+    Rotate a concatenated vector of RA/DEC residuals to AC/AL residuals
+
+    :param observation_table: Dataframe containing the observations and auxiliary info for current object
+    :param residuals: 1D vector of residuals. Epoch must be in the same order as observations
+    """
+    assert int(len(residuals) )== int(2 * len(observation_table)), "Observations and residuals not of equal length"
+
+    # Retrieve auxiliary quanitites
+    nr_of_observations = len(observation_table)
+    position_angles = observation_table['position_angle_scan'].to_numpy()
+    decls = observation_table['dec'].to_numpy()
+
+    # Loop over all observations and construct new residuals
+    residuals_focal_plane = []
+
+    for ii in range(nr_of_observations):
+
+        pa = position_angles[ii] # Position angle current observation [rad]
+
+        # Rotation matrix for single (RA/DEC) observation
+        rotation = np.array([[np.sin(pa), np.cos(pa)],
+                             [np.cos(pa), -np.sin(pa)]]) # Note: different from Gaia DR2 paper definition
+
+        residual = residuals[[(2 * ii), (2 * ii + 1)]]
+        dec = decls[ii]
+        residual[0] *= np.cos(dec) # Necessary if RA residual is not already scaled by cos dec
+        residual_focal_plane = rotation @ residual
+        residuals_focal_plane.append(residual_focal_plane)
+
+    # Concatenate all individual residuals into one long vector
+    return np.concatenate(residuals_focal_plane)
 
 class GaiaQuery:
 
