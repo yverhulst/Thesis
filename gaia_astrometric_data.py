@@ -31,6 +31,15 @@ class GaiaQuery:
         self._mpc_numbers = []
         self._table = pd.DataFrame()
 
+    @property
+    def observation_table(self):
+        """
+        Return a copy of the observation table
+
+        :return:
+        """
+        return self._table.copy()
+
     def to_tudat(self,
                  bodies,
                  apply_pcb_correction=False):
@@ -113,14 +122,14 @@ class GaiaQuery:
             horizons_query = HorizonsQuery(
                 query_id=f'{mpc_number};',
                 location=f'@SSB', # Should be WRT sun, but difference probably small
-                epoch_list=current_asteroid_data['epoch'].to_list(),
+                epoch_list=current_asteroid_data['epoch'].to_list(), # Strictly speaking, you need times at emission
                 extended_query=True
             )
             asteroid_ephemeris = horizons_query.cartesian(frame_orientation='J2000') # aberrations?
             asteroid_ssb = asteroid_ephemeris[:, 1:4] # Get cartesian position
 
             # Gaia barycentric states
-            gaia_ssb = current_asteroid_data[['x_gaia', 'y_gaia', 'z_gaia']].to_numpy()
+            gaia_ssb = current_asteroid_data[['x_gaia', 'y_gaia', 'z_gaia']].to_numpy() # Should be heliocentric
 
             # Get gaia centric asteroid states
             asteroid_gaia_centric = asteroid_ssb - gaia_ssb
@@ -316,36 +325,3 @@ class GaiaQuery:
             frame_orientation = 'J2000'
         )
         return settings
-
-
-
-def residuals_to_focal_plane_coords(gaia_obj: GaiaQuery,
-                                    residual_vector: np.ndarray,
-                                    mpc_number: int)->np.ndarray:
-    """
-    Rotate RA/DEC residuals to along-scan (AL)/across-scan (AC)
-
-    :param gaia_obj: GaiaQuery object to retrieve observations
-    :param residual_vector: Residual vector in ra/dec
-    :param mpc_number: MPC number of object
-    :return:
-    """
-    # Retrieve position scan angles from observation table
-    table_mp = gaia_obj._table.query('number_mp == @mpc_number')
-    position_angles = table_mp['position_angle_scan'].to_numpy()
-    declinations = table_mp['dec'].to_numpy()
-
-    residual_vector_focal_plane = []
-    for ii in range(len(position_angles)):
-
-        pa = position_angles[ii]
-        # Rotation matrix for single (RA/DEC) observation
-        rotation_matrix = np.array([[np.sin(pa), np.cos(pa)],
-                                    [-np.cos(pa), np.sin(pa)]])
-        residual_radec = residual_vector[[2*ii, 2*ii+1]] * np.array([np.cos(declinations[ii]), 1])
-        residual_focal_plane = rotation_matrix @ residual_radec
-        residual_vector_focal_plane.append(residual_focal_plane)
-
-    residual_vector_focal_plane = np.concatenate(residual_vector_focal_plane)
-
-    return residual_vector_focal_plane
