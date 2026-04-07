@@ -48,7 +48,7 @@ class GaiaQuery:
 
         :return:
         """
-        return self._table['epoch'].iloc[0] # Table is ordered by epoch
+        return self.observation_table['epoch'].iloc[0] # Table is ordered by epoch
 
     @property
     def epoch_end(self):
@@ -57,7 +57,7 @@ class GaiaQuery:
 
         :return:
         """
-        return self._table['epoch'].iloc[-1] # Table is ordered by epoch
+        return self.observation_table['epoch'].iloc[-1] # Table is ordered by epoch
 
     def to_tudat(self,
                  bodies,
