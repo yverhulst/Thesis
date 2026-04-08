@@ -168,7 +168,10 @@ class GaiaQuery:
 
             # Retrieve asteroid diameter from SBDB
             sbdb = SBDBquery(mpc_number)
-            diameter = sbdb.diameter
+            try:
+                diameter = sbdb.diameter
+            except ValueError:
+                diameter = 100 # Assume 100 meters for now TODO
 
             # Retrieve asteroid states from JPL Horizons
             horizons_query = HorizonsQuery(
@@ -376,12 +379,16 @@ class GaiaQuery:
         if geocentric:
             state_vector_labels = [label + '_geocentric' for label in state_vector_labels]
 
-        # Only take 1 observation per transit to avoid memory issues
-        temp = self._table.drop_duplicates(subset=['transit_id'])
+        # Only 1 state vector per transit is stored to prevent memory issues, except first and last epoch
+        first_row = self._table.iloc[[0]]
+        last_row = self._table.iloc[[-1]]
 
-        for ii in range(len(temp)):
-            epoch = temp['epoch'].iloc[ii]
-            state = temp[state_vector_labels].iloc[ii]
+        temp = self._table.drop_duplicates(subset=['transit_id']) # Saves 1 per transit
+        unique_transits = pd.concat([first_row, temp, last_row]).drop_duplicates(['epoch'])
+
+        for ii in range(len(unique_transits)):
+            epoch = unique_transits['epoch'].iloc[ii]
+            state = unique_transits[state_vector_labels].iloc[ii]
             gaia_state_history[epoch] = state.to_numpy()
 
         settings = ephemeris.tabulated(
