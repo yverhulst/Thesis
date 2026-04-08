@@ -376,10 +376,12 @@ class GaiaQuery:
         if geocentric:
             state_vector_labels = [label + '_geocentric' for label in state_vector_labels]
 
-        # Use Gaia state vectors from ALL observations to form tabulated ephemeris
-        for ii in range(len(self._table)):
-            epoch = self._table['epoch'].iloc[ii]
-            state = self._table[state_vector_labels].iloc[ii]
+        # Only take 1 observation per transit to avoid memory issues
+        temp = self._table.drop_duplicates(subset=['transit_id'])
+
+        for ii in range(len(temp)):
+            epoch = temp['epoch'].iloc[ii]
+            state = temp[state_vector_labels].iloc[ii]
             gaia_state_history[epoch] = state.to_numpy()
 
         settings = ephemeris.tabulated(
