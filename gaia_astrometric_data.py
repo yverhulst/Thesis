@@ -13,6 +13,8 @@ from tudatpy.estimation.observable_models_setup import model_settings, links
 from tudatpy.constants import ASTRONOMICAL_UNIT
 from tudatpy.dynamics.environment_setup import ephemeris
 from datetime import datetime
+from scipy.linalg import block_diag
+from scipy.constants import arcsec
 
 # Time scale correction due to TCB to TDB conversion
 TIME_SCALE_CORRECTION = 1 - 1.550519768e-8
@@ -166,24 +168,64 @@ class GaiaQuery:
             link_ends[links.receiver] = links.body_origin_link_end_id('Gaia')
             link_definition = links.link_definition(link_ends)
 
-            # Get observations and convert to arrays
-            observation_angles = (self._table
-                                  .query('number_mp == @mpc_number')
-                                  .loc[:, ['ra', 'dec']]
-                                  .to_numpy())
-            observation_times = (self._table
-                                 .query('number_mp == @mpc_number')['epoch']
-                                 .to_numpy())
+            # Get the data for current asteroid
+            temp = self.observation_table.query('number_mp == @mpc_number')
+            observation_angles = temp.loc[:, ['ra', 'dec']].to_numpy()
+            observation_times = temp['epoch'].to_numpy()
 
-            observation_set = observations.single_observation_set(
+            observation_set = observations.create_single_observation_set(
                 model_settings.angular_position_type,
-                link_definition,
+                link_ends,
                 observation_angles,
                 observation_times,
                 links.receiver
             )
 
-            # Set observation weights...
+            # Transit IDs for current asteroid
+            transit_ids_unique = np.unique(temp['transit_id'].to_numpy())
+
+            # Build covariance matrix
+            measurement_covariance_matrix = []
+            for id in transit_ids_unique:
+
+                transit = temp[temp['transit_id'] == id] # Observations in transit
+                assert 2 <= len(transit) <= 9, 'Transit length off'
+
+                # Error components
+                uncertainty_random = transit[
+                    ['ra_error_random',
+                     'dec_error_random',
+                     'ra_dec_correlation_random']
+                ]
+                sigma_ra_r, sigma_dec_r, corr_r = uncertainty_random.to_numpy().T
+
+                sigma_ra_s = np.mean(transit['ra_error_systematic']) # Take means since there are small diffs due to numerical instability (?)
+                sigma_dec_s = np.mean(transit['dec_error_systematic'])
+                corr_s = np.mean(transit['ra_dec_correlation_systematic'])
+
+                # Random component for observation AF1-9
+                covariance_random = [
+                    np.array([[sigma_ra_r[ii] ** 2, corr_r[ii]*sigma_ra_r[ii]*sigma_dec_r[ii]],
+                              [corr_r[ii] * sigma_ra_r[ii] * sigma_dec_r[ii], sigma_dec_r[ii]**2]])
+                    for ii in range(len(transit))
+                ]
+                covariance_random = block_diag(*covariance_random)
+                assert len(covariance_random) == 2 * len(transit)
+
+                # Systematic component
+                covariance_systematic_sub = np.array(
+                    [[sigma_ra_s**2, corr_s * sigma_ra_s * sigma_dec_s],
+                     [corr_s * sigma_ra_s * sigma_dec_s, sigma_dec_s ** 2]]
+                )
+                covariance_systematic = np.tile(covariance_systematic_sub, (len(transit), len(transit)))
+
+                assert covariance_random.size == covariance_systematic.size, 'Size mismatch'
+                measurement_covariance_matrix.append(covariance_random + covariance_systematic)
+
+            measurement_covariance_matrix = block_diag(*measurement_covariance_matrix)
+            weight_matrix = np.linalg.inv(measurement_covariance_matrix)
+
+            observation_set.set_full_weight_matrix(weight_matrix)
 
             # Add SingleObservationSet to list
             observation_set_list.append(observation_set)
@@ -291,6 +333,8 @@ class GaiaQuery:
         table['dec'] = np.deg2rad(table['dec'])
         table['ra'] *= np.cos(table['dec'])  # Normalize right ascension values
         table['position_angle_scan'] = np.deg2rad(table['position_angle_scan'])
+
+        table[['ra_error_random','dec_error_random','ra_error_systematic','dec_error_systematic']] *= arcsec/1e3
 
         # Add an entry for the rotation matrix to Along/Across scan
         rotation_matrices = [np.array([[np.sin(pa), np.cos(pa)], [-np.cos(pa), np.sin(pa)]])
