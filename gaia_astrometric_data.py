@@ -18,39 +18,78 @@ from datetime import datetime
 TIME_SCALE_CORRECTION = 1 - 1.550519768e-8
 DAY_IN_S = 86400.0  # seconds
 
-def radec_to_alac(observation_table, residuals):
+def estimate_photocenter_offset(table: pd.DataFrame,):
     """
-    Rotate a concatenated vector of RA/DEC residuals to AC/AL residuals
+    Function to estimate the photocenter-barycenter offset correction assuming a spherical shape, taking state vectors
+    from pre-generated ephemerides
 
-    :param observation_table: Dataframe containing the observations and auxiliary info for current object
-    :param residuals: 1D vector of residuals. Epoch must be in the same order as observations
+    :table: DataFrame containing the astrometry for one object only
+    :return:
     """
-    assert int(len(residuals) )== int(2 * len(observation_table)), "Observations and residuals not of equal length"
+    cot = lambda x: np.cos(x) / np.sin(x)
 
-    # Retrieve auxiliary quanitites
-    nr_of_observations = len(observation_table)
-    position_angles = observation_table['position_angle_scan'].to_numpy()
-    decls = observation_table['dec'].to_numpy()
+    # Retrieve asteroid diameter from SBDB
+    mpc_number = table.loc[0, 'number_mp']
+    sbdb = SBDBquery(mpc_number)
 
-    # Loop over all observations and construct new residuals
-    residuals_focal_plane = []
+    try:
+        diameter = sbdb.diameter
+    except ValueError:
+        diameter = 1e-15 # TODO: different ways of obtaining a diameter
 
-    for ii in range(nr_of_observations):
+    # Retrieve asteroid states from JPL Horizons TODO: obtain ephemeris from gaia data or other source
+    # TODO: make it so that the offset is only calculated once per transfer for much faster performance
+    horizons_query = HorizonsQuery(
+        query_id=f'{mpc_number};',
+        location=f'@SSB',  # Should be WRT sun, but difference probably small
+        epoch_list=table['epoch'].to_list(),  # Strictly speaking, you need times at emission
+        extended_query=True
+    )
+    asteroid_ephemeris = horizons_query.cartesian(frame_orientation='J2000')  # aberrations?
+    asteroid_ssb = asteroid_ephemeris[:, 1:4]  # Get cartesian position
 
-        pa = position_angles[ii] # Position angle current observation [rad]
+    # Gaia barycentric states
+    gaia_ssb = table[['x_gaia', 'y_gaia', 'z_gaia']].to_numpy()  # Should be heliocentric
 
-        # Rotation matrix for single (RA/DEC) observation
-        rotation = np.array([[np.sin(pa), np.cos(pa)],
-                             [np.cos(pa), -np.sin(pa)]]) # Note: different from Gaia DR2 paper definition
+    # Get gaia centric asteroid states
+    asteroid_gaia_centric = asteroid_ssb - gaia_ssb
+    asteroid_gaia_centric_unit = asteroid_gaia_centric / (
+        np.linalg.norm(asteroid_gaia_centric, axis=1).reshape(-1, 1))
+    asteroid_ssb_unit = asteroid_ssb / np.linalg.norm(asteroid_ssb, axis=1).reshape(-1, 1)
 
-        residual = residuals[[(2 * ii), (2 * ii + 1)]]
-        dec = decls[ii]
-        residual[0] *= np.cos(dec) # Necessary if RA residual is not already scaled by cos dec
-        residual_focal_plane = rotation @ residual
-        residuals_focal_plane.append(residual_focal_plane)
+    # Loop over observations
+    ra_offset_list = []
+    dec_offset_list = []
 
-    # Concatenate all individual residuals into one long vector
-    return np.concatenate(residuals_focal_plane)
+    for ii in range(len(table)):
+        # Calculate solar phase angle for current observations time
+        solar_phase_angle = np.arccos(
+            np.dot(asteroid_gaia_centric_unit[ii], asteroid_ssb_unit[ii])
+        )
+
+        # Calculate offset vector
+        upper = 2 * (np.sin(solar_phase_angle) + (np.pi - solar_phase_angle) * np.cos(solar_phase_angle))
+        lower = 3 * np.pi * (
+                    cot(solar_phase_angle / 2) - np.sin(solar_phase_angle / 2) * np.log(cot(solar_phase_angle / 4)))
+        offset_norm = diameter / 2 * upper / lower
+
+        offset_dir = - (asteroid_ssb_unit[ii] - np.dot(asteroid_ssb_unit[ii], asteroid_gaia_centric_unit[ii])
+                        * asteroid_gaia_centric_unit[ii]) / np.sin(solar_phase_angle)
+        offset_vec = offset_norm / np.linalg.norm(asteroid_gaia_centric[ii]) * offset_dir
+
+        # Calculate corrections
+        ra, dec = table.iloc[ii][['ra', 'dec']]
+        dir_ra = np.array([-np.sin(ra), np.cos(ra), 0])
+        dir_dec = np.array([-np.sin(dec) * np.cos(ra), -np.sin(dec) * np.sin(ra), np.cos(dec)])
+
+        ra_offset = np.dot(offset_vec, dir_ra) # / np.cos(dec) # For a normalized RA value
+        dec_offset = np.dot(offset_vec, dir_dec)
+
+        ra_offset_list.append(ra_offset)
+        dec_offset_list.append(dec_offset)
+
+    return np.column_stack((ra_offset_list, dec_offset_list))
+
 
 class GaiaQuery:
 
@@ -94,7 +133,7 @@ class GaiaQuery:
 
     def to_tudat(self,
                  bodies,
-                 apply_pcb_correction=False):
+                 apply_approximate_photocenter_correction=False):
         """
         Convert observations into Tudat ObservationCollection
         :return:
@@ -107,8 +146,12 @@ class GaiaQuery:
             raise Exception('Gaia satellite must be in bodies')
 
         # Apply Photocenter correction
-        if apply_pcb_correction:
-            self._apply_pcb_correction()
+        if apply_approximate_photocenter_correction:
+            for mpc_number in self._mpc_numbers:
+                temp = self.observation_table.query('number_mp == @mpc_number')
+                approximate_offsets = estimate_photocenter_offset(temp)
+
+                self._table.loc[self._table['number_mp'] == mpc_number, ['ra', 'dec']] -= approximate_offsets
 
         observation_set_list = []
         for mpc_number in self._mpc_numbers:
@@ -151,91 +194,11 @@ class GaiaQuery:
 
         return observation_collection
 
-
-    def _apply_pcb_correction(self):
-        """
-        Calculate the photocenter-barycenter correction in RA and DEC
-
-        :return:
-        """
-        cot = lambda x: np.cos(x) / np.sin(x)
-
-        # Loop over all asteroids in the dataset
-        for mpc_number in self._mpc_numbers:
-
-            # Filter table for current asteroid
-            current_asteroid_data = self._table.query('number_mp == @mpc_number')
-
-            # Retrieve asteroid diameter from SBDB
-            sbdb = SBDBquery(mpc_number)
-            try:
-                diameter = sbdb.diameter
-            except ValueError:
-                diameter = 100 # Assume 100 meters for now TODO
-
-            # Retrieve asteroid states from JPL Horizons
-            horizons_query = HorizonsQuery(
-                query_id=f'{mpc_number};',
-                location=f'@SSB', # Should be WRT sun, but difference probably small
-                epoch_list=current_asteroid_data['epoch'].to_list(), # Strictly speaking, you need times at emission
-                extended_query=True
-            )
-            asteroid_ephemeris = horizons_query.cartesian(frame_orientation='J2000') # aberrations?
-            asteroid_ssb = asteroid_ephemeris[:, 1:4] # Get cartesian position
-
-            # Gaia barycentric states
-            gaia_ssb = current_asteroid_data[['x_gaia', 'y_gaia', 'z_gaia']].to_numpy() # Should be heliocentric
-
-            # Get gaia centric asteroid states
-            asteroid_gaia_centric = asteroid_ssb - gaia_ssb
-            asteroid_gaia_centric_unit = asteroid_gaia_centric / (
-                np.linalg.norm(asteroid_gaia_centric, axis=1).reshape(-1,1))
-            asteroid_ssb_unit = asteroid_ssb / np.linalg.norm(asteroid_ssb, axis=1).reshape(-1,1)
-
-            # Loop over observations
-            ra_corrections = []
-            dec_corrections = []
-            solar_phase_angles = []
-            for ii in range(len(current_asteroid_data)):
-
-                # Calculate solar phase angle for current observations time
-                solar_phase_angle = np.arccos(
-                    np.dot(asteroid_gaia_centric_unit[ii], asteroid_ssb_unit[ii])
-                )
-
-                # Calculate offset vector
-                upper = 2 * (np.sin(solar_phase_angle) + (np.pi-solar_phase_angle) * np.cos(solar_phase_angle))
-                lower = 3 * np.pi * (cot(solar_phase_angle/2) - np.sin(solar_phase_angle/2)*np.log(cot(solar_phase_angle/4)))
-                offset_norm = diameter / 2 * upper / lower
-
-                offset_dir = - (asteroid_ssb_unit[ii] - np.dot(asteroid_ssb_unit[ii], asteroid_gaia_centric_unit[ii])
-                                * asteroid_gaia_centric_unit[ii]) / np.sin(solar_phase_angle)
-                offset_vec = offset_norm / np.linalg.norm(asteroid_gaia_centric[ii]) * offset_dir
-
-                # Calculate corrections
-                ra, dec = current_asteroid_data.iloc[ii][['ra', 'dec']]
-                dir_ra = np.array([-np.sin(ra), np.cos(ra), 0])
-                dir_dec = np.array([-np.sin(dec)*np.cos(ra), -np.sin(dec)*np.sin(ra), np.cos(dec)])
-
-                ra_corr = np.dot(offset_vec, dir_ra) / np.cos(dec)
-                dec_corr = np.dot(offset_vec, dir_dec)
-
-                ra_corrections.append(ra_corr)
-                dec_corrections.append(dec_corr)
-                solar_phase_angles.append(solar_phase_angle)
-
-            # Add corrections to observations
-            mask = self._table['number_mp'] == mpc_number
-            self._table.loc[mask, 'ra'] -= np.array(ra_corrections)
-            self._table.loc[mask, 'dec'] -= np.array(dec_corrections)
-
-            self._table.loc[mask, 'ra'] = (self._table.loc[mask, 'ra'] + np.pi) % (2 * np.pi) - np.pi
-
-            # Add solar phase angle to observation table for post-processing
-            self._table.loc[mask, 'solar_phase_angle'] = np.array(solar_phase_angles)
-
     def retrieve_data(self,
-                      mpc_numbers: list[int]):
+                      mpc_numbers: list[int],
+                      login_username: str = None,
+                      login_password: str = None,
+                      local_file_path: str = None):
         """
         Retrieve the astrometric observations
 
@@ -249,36 +212,71 @@ class GaiaQuery:
         if not isinstance(mpc_numbers, list):
             mpc_numbers = [mpc_numbers]
 
-        # Define MPC numbers to retrieve data for
+        # Values which define which data to retrieve
         self._mpc_numbers = [int(mpc_number) for mpc_number in mpc_numbers]
         selected_asteroids = ", ".join(str(mpc_number) for mpc_number in mpc_numbers)
+        columns_to_retrieve_list = ['epoch', 'ra', 'dec', 'number_mp', 'transit_id', 'position_angle_scan',
+                               'ra_error_systematic', 'dec_error_systematic', 'ra_dec_correlation_systematic',
+                               'ra_error_random', 'dec_error_random', 'ra_dec_correlation_random',
+                               'x_gaia', 'y_gaia', 'z_gaia', 'vx_gaia', 'vy_gaia', 'vz_gaia',
+                               'x_gaia_geocentric', 'y_gaia_geocentric', 'z_gaia_geocentric',
+                               'vx_gaia_geocentric', 'vy_gaia_geocentric', 'vz_gaia_geocentric', 'astrometric_outcome_ccd']
+        columns_to_retrieve = ', '.join(columns_to_retrieve_list)
 
-        # Retrieve observation table from archives for each minor planet
-        query = f"""
-        SELECT 
-            epoch, 
-            ra, 
-            dec, 
-            number_mp,
-            transit_id,
-            position_angle_scan,
-            ra_error_systematic, 
-            dec_error_systematic, 
-            ra_dec_correlation_systematic,
-            ra_error_random, 
-            dec_error_random, 
-            ra_dec_correlation_random,
-            x_gaia, y_gaia, z_gaia,
-            vx_gaia, vy_gaia, vz_gaia,
-            x_gaia_geocentric, y_gaia_geocentric, z_gaia_geocentric,
-            vx_gaia_geocentric, vy_gaia_geocentric, vz_gaia_geocentric
-        FROM {self.catalog}
-        WHERE number_mp IN ({selected_asteroids}) 
-        AND astrometric_outcome_ccd = 1
-        ORDER BY epoch ASC
+        # Get data from astroquery
+        if not local_file_path:
+
+            # Login if username is provided
+            if login_username is not None and login_password is not None:
+                Gaia.login(user=login_username, password=login_password)
+
+            query = f"""
+            SELECT {columns_to_retrieve}
+            FROM {self.catalog}
+            WHERE number_mp IN ({selected_asteroids}) 
+            AND astrometric_outcome_ccd = 1
+            ORDER BY epoch ASC
+            """
+            job = Gaia.launch_job_async(query)
+            table = job.get_results().to_pandas()
+
+            if login_username is not None and login_password is not None:
+                Gaia.logout()
+
+        # Load data from local files
+        else:
+            table = pd.DataFrame()
+
+            for ii in range(20):
+                print(f'Loading file number {ii}/19...')
+                file_number = str(ii) if ii >= 10 else '0' + str(ii)
+                file_name = 'SsoObservation_' + file_number + '.csv'
+                table_chunk = pd.read_csv(local_file_path + file_name,
+                                          comment='#',
+                                          usecols=columns_to_retrieve_list)
+                table_chunk = table_chunk[
+                    table_chunk['number_mp'].isin(self._mpc_numbers)
+                ]
+                table_chunk = table_chunk[table_chunk['astrometric_outcome_ccd'] == 1]
+                table = pd.concat([table, table_chunk], ignore_index=True)
+
+            table = table.sort_values(by='epoch')
+
+        # Pre-process data
+        table = self._preprocess_data(table)
+
+        # Store
+        self._table = table
+
+
+    def _preprocess_data(self,
+                         table: pd.DataFrame) -> pd.DataFrame:
         """
-        job = Gaia.launch_job_async(query)
-        table = job.get_results().to_pandas()
+        Convert the table columns into correct format for Tudat
+
+        :return:
+        """
+        assert isinstance(table, pd.DataFrame), 'table not of type DataFrame'
 
         # Convert epoch to seconds since J2000 TODO: check if conversion is accurate enough
         j2010 = 2455197.5  # Reference time J2010.0 in Julian days
@@ -291,10 +289,11 @@ class GaiaQuery:
         # Convert angles to rad
         table['ra'] = (np.deg2rad(table['ra']) + np.pi) % (2 * np.pi) - np.pi
         table['dec'] = np.deg2rad(table['dec'])
+        table['ra'] *= np.cos(table['dec'])  # Normalize right ascension values
         table['position_angle_scan'] = np.deg2rad(table['position_angle_scan'])
 
         # Add an entry for the rotation matrix to Along/Across scan
-        rotation_matrices = [np.array([[np.sin(pa), np.cos(pa)], [-np.cos(pa),np.sin(pa)]])
+        rotation_matrices = [np.array([[np.sin(pa), np.cos(pa)], [-np.cos(pa), np.sin(pa)]])
                              for pa in table['position_angle_scan']]
         table['rotation_matrix'] = rotation_matrices
 
@@ -305,8 +304,8 @@ class GaiaQuery:
                      'vz_gaia_geocentric']
         table.loc[:, vel_names] *= ASTRONOMICAL_UNIT / DAY_IN_S
 
-        # Store
-        self._table = table
+        return table
+
 
     def filter(self,
                epoch_start: float | datetime | DateTime,
@@ -397,3 +396,9 @@ class GaiaQuery:
             frame_orientation = 'J2000'
         )
         return settings
+
+class GaiaOrbits:
+
+    def __init__(self,):
+
+        pass
