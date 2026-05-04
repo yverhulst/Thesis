@@ -96,15 +96,21 @@ def estimate_photocenter_offset(table: pd.DataFrame,):
 class GaiaQuery:
 
     def __init__(self,
-                 catalog = 'gaiafpr.sso_observation'):
+                 catalog = 'gaiafpr.sso_observation',
+                 user_credentials = None,
+                 use_local_file_path=None):
         """
         Gaia archive query object
 
         :param catalog: catalog to select observations from
+        :param user_credentials: login username and password in a list if needed
+        :param use_local_file_path: if given, data is loaded from local files instead
         """
-        self.catalog = catalog
+        self._catalog = catalog
         self._mpc_numbers = []
         self._table = pd.DataFrame()
+        self._user_credentials = user_credentials
+        self._use_local_file_path = use_local_file_path
 
     @property
     def observation_table(self):
@@ -238,10 +244,7 @@ class GaiaQuery:
         return observation_collection
 
     def retrieve_data(self,
-                      mpc_numbers: list[int],
-                      login_username: str = None,
-                      login_password: str = None,
-                      local_file_path: str = None):
+                      mpc_numbers: list[int]):
         """
         Retrieve the astrometric observations
 
@@ -267,15 +270,16 @@ class GaiaQuery:
         columns_to_retrieve = ', '.join(columns_to_retrieve_list)
 
         # Get data from astroquery
-        if not local_file_path:
+        if not self._use_local_file_path:
 
             # Login if username is provided
-            if login_username is not None and login_password is not None:
-                Gaia.login(user=login_username, password=login_password)
+            if self._user_credentials is not None:
+                Gaia.login(user=self._user_credentials[0],
+                           password=self._user_credentials[1])
 
             query = f"""
             SELECT {columns_to_retrieve}
-            FROM {self.catalog}
+            FROM {self._catalog}
             WHERE number_mp IN ({selected_asteroids}) 
             AND astrometric_outcome_ccd = 1
             ORDER BY epoch ASC
@@ -283,7 +287,7 @@ class GaiaQuery:
             job = Gaia.launch_job_async(query)
             table = job.get_results().to_pandas()
 
-            if login_username is not None and login_password is not None:
+            if self._user_credentials is not None:
                 Gaia.logout()
 
         # Load data from local files
@@ -294,7 +298,7 @@ class GaiaQuery:
                 print(f'Loading file number {ii}/19...')
                 file_number = str(ii) if ii >= 10 else '0' + str(ii)
                 file_name = 'SsoObservation_' + file_number + '.csv'
-                table_chunk = pd.read_csv(local_file_path + file_name,
+                table_chunk = pd.read_csv(self._use_local_file_path + file_name,
                                           comment='#',
                                           usecols=columns_to_retrieve_list)
                 table_chunk = table_chunk[
