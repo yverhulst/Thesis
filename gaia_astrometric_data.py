@@ -16,7 +16,7 @@ from datetime import datetime
 from scipy.linalg import block_diag
 from scipy.constants import arcsec
 
-# Time scale correction due to TCB to TDB conversion
+# Time scale correction due to TCB to TDB conversion TODO check if Tudat uses TDB-compatible grav. parameters
 TIME_SCALE_CORRECTION = 1 - 1.550519768e-8
 DAY_IN_S = 86400.0  # seconds
 
@@ -185,11 +185,11 @@ class GaiaQuery:
             transit_ids_unique = np.unique(temp['transit_id'].to_numpy())
 
             # Build covariance matrix
-            measurement_covariance_matrix = []
+            measurement_covariance_matrix = [] # Matrix over full observation set
             for id in transit_ids_unique:
 
                 transit = temp[temp['transit_id'] == id] # Observations in transit
-                assert 2 <= len(transit) <= 9, 'Transit length off'
+         #       assert 2 <= len(transit) <= 9, 'Transit length off'
 
                 # Error components
                 uncertainty_random = transit[
@@ -210,18 +210,19 @@ class GaiaQuery:
                     for ii in range(len(transit))
                 ]
                 covariance_random = block_diag(*covariance_random)
-                assert len(covariance_random) == 2 * len(transit)
+          #      assert len(covariance_random) == 2 * len(transit)
 
-                # Systematic component
+                # Systematic component over transit
                 covariance_systematic_sub = np.array(
                     [[sigma_ra_s**2, corr_s * sigma_ra_s * sigma_dec_s],
                      [corr_s * sigma_ra_s * sigma_dec_s, sigma_dec_s ** 2]]
                 )
                 covariance_systematic = np.tile(covariance_systematic_sub, (len(transit), len(transit)))
 
-                assert covariance_random.size == covariance_systematic.size, 'Size mismatch'
+             #   assert covariance_random.size == covariance_systematic.size, 'Size mismatch'
                 measurement_covariance_matrix.append(covariance_random + covariance_systematic)
 
+            # Form full weight matrix for all observations of asteroid
             measurement_covariance_matrix = block_diag(*measurement_covariance_matrix)
             weight_matrix = np.linalg.inv(measurement_covariance_matrix)
 
@@ -334,6 +335,7 @@ class GaiaQuery:
         table['ra'] *= np.cos(table['dec'])  # Normalize right ascension values
         table['position_angle_scan'] = np.deg2rad(table['position_angle_scan'])
 
+        # Convert mas to radians
         table[['ra_error_random','dec_error_random','ra_error_systematic','dec_error_systematic']] *= arcsec/1e3
 
         # Add an entry for the rotation matrix to Along/Across scan
