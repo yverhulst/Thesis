@@ -272,7 +272,7 @@ class GaiaQuery:
             mpc_numbers = [mpc_numbers]
 
         # Values which define which data to retrieve
-        self._mpc_numbers = [int(mpc_number) for mpc_number in mpc_numbers]
+        mpc_numbers = [int(mpc_number) for mpc_number in mpc_numbers]
         selected_asteroids = ", ".join(str(mpc_number) for mpc_number in mpc_numbers)
         columns_to_retrieve_list = ['epoch', 'ra', 'dec', 'number_mp', 'transit_id', 'position_angle_scan',
                                'ra_error_systematic', 'dec_error_systematic', 'ra_dec_correlation_systematic',
@@ -315,7 +315,7 @@ class GaiaQuery:
                                           comment='#',
                                           usecols=columns_to_retrieve_list)
                 table_chunk = table_chunk[
-                    table_chunk['number_mp'].isin(self._mpc_numbers)
+                    table_chunk['number_mp'].isin(mpc_numbers)
                 ]
                 table_chunk = table_chunk[table_chunk['astrometric_outcome_ccd'] == 1]
                 table = pd.concat([table, table_chunk], ignore_index=True)
@@ -327,6 +327,7 @@ class GaiaQuery:
 
         # Store
         self._table = table
+        self._mpc_numbers = np.unique(table['number_mp'])
 
 
     def _preprocess_data(self,
@@ -395,6 +396,7 @@ class GaiaQuery:
 
         if not obs_in_timespan.empty:
             self._table = obs_in_timespan
+            self._mpc_numbers = np.unique(self._table['number_mp'])
 
         else:
             raise Exception('No observations left after filtering')
@@ -409,12 +411,20 @@ class GaiaQuery:
             print('Observations not loaded')
 
         # Check mpc numbers in table (after filtering)
-        mpc_numbers_in_obs = self._table['number_mp'].unique()
+        print('Summary:')
+        mpc_numbers = np.unique(self.observation_table['number_mp'])
 
-        for mpc_number in mpc_numbers_in_obs:
+        print(f'Observations for {len(mpc_numbers)} objects:')
+
+        first_epoch = DateTime.from_epoch(self.epoch_start)
+        final_epoch = DateTime.from_epoch(self.epoch_end)
+        print(f'First observation yy/mm/dd: {first_epoch.year}, {first_epoch.month}, {first_epoch.day}')
+        print(f'Final observation yy/mm/dd: {final_epoch.year}, {final_epoch.month}, {final_epoch.day}')
+
+        for mpc_number in mpc_numbers:
 
             print(f'\nMinor planet {mpc_number}:')
-            table_single_obj = self._table.query('number_mp == @mpc_number')
+            table_single_obj = self.observation_table.query('number_mp == @mpc_number')
 
             nr_of_observations = len(table_single_obj)
             print(f'Number of observations: {nr_of_observations}')
