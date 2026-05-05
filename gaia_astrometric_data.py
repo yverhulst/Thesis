@@ -31,39 +31,48 @@ def estimate_photocenter_offset(table: pd.DataFrame,):
     cot = lambda x: np.cos(x) / np.sin(x)
 
     # Retrieve asteroid diameter from SBDB
-    mpc_number = table.loc[0, 'number_mp']
+    mpc_number = table['number_mp'].iloc[0]
     sbdb = SBDBquery(mpc_number)
 
+    # Get the diameter straight from SBDB
     try:
-        diameter = sbdb.diameter
+        diameter = sbdb.diameter # Meters
+    # Calculate from magnitude if not available
     except ValueError:
-        diameter = 1e-15 # TODO: different ways of obtaining a diameter
+        try:
+            magnitude_absolute = sbdb.query['phys_par']['H']
+            diameter = 1329000 / np.sqrt(0.125) * 10 ** (-0.2 * magnitude_absolute) # Meters
+        # Assume diameter of zero (no offset)
+        except ValueError:
+            diameter = 0
+            print(f'No diameter for object {mpc_number}')
 
-    # Retrieve asteroid states from JPL Horizons TODO: obtain ephemeris from gaia data or other source
-    # TODO: make it so that the offset is only calculated once per transfer for much faster performance
+    # Retrieve asteroid state once per transit from Horizons
+    table_transit_only = table.drop_duplicates(subset=['transit_id'])
+
     horizons_query = HorizonsQuery(
         query_id=f'{mpc_number};',
         location=f'@SSB',  # Should be WRT sun, but difference probably small
-        epoch_list=table['epoch'].to_list(),  # Strictly speaking, you need times at emission
+        epoch_list=table_transit_only['epoch'].to_list(),  # Strictly speaking, you need times at emission
         extended_query=True
     )
     asteroid_ephemeris = horizons_query.cartesian(frame_orientation='J2000')  # aberrations?
     asteroid_ssb = asteroid_ephemeris[:, 1:4]  # Get cartesian position
 
     # Gaia barycentric states
-    gaia_ssb = table[['x_gaia', 'y_gaia', 'z_gaia']].to_numpy()  # Should be heliocentric
+    gaia_ssb = table_transit_only[['x_gaia', 'y_gaia', 'z_gaia']].to_numpy()  # Should be heliocentric
 
     # Get gaia centric asteroid states
-    asteroid_gaia_centric = asteroid_ssb - gaia_ssb
-    asteroid_gaia_centric_unit = asteroid_gaia_centric / (
+    asteroid_gaia_centric = asteroid_ssb - gaia_ssb # Columns X, Y, Z
+    asteroid_gaia_centric_unit = asteroid_gaia_centric / ( # \rho hat
         np.linalg.norm(asteroid_gaia_centric, axis=1).reshape(-1, 1))
-    asteroid_ssb_unit = asteroid_ssb / np.linalg.norm(asteroid_ssb, axis=1).reshape(-1, 1)
+    asteroid_ssb_unit = asteroid_ssb / np.linalg.norm(asteroid_ssb, axis=1).reshape(-1, 1) # \r hat
 
-    # Loop over observations
+    # Loop over observations at the transit level
     ra_offset_list = []
     dec_offset_list = []
 
-    for ii in range(len(table)):
+    for ii in range(len(table_transit_only)):
         # Calculate solar phase angle for current observations time
         solar_phase_angle = np.arccos(
             np.dot(asteroid_gaia_centric_unit[ii], asteroid_ssb_unit[ii])
@@ -73,22 +82,26 @@ def estimate_photocenter_offset(table: pd.DataFrame,):
         upper = 2 * (np.sin(solar_phase_angle) + (np.pi - solar_phase_angle) * np.cos(solar_phase_angle))
         lower = 3 * np.pi * (
                     cot(solar_phase_angle / 2) - np.sin(solar_phase_angle / 2) * np.log(cot(solar_phase_angle / 4)))
-        offset_norm = diameter / 2 * upper / lower
+        offset_norm = diameter / 2 * upper / lower # D_L-S in paper
 
         offset_dir = - (asteroid_ssb_unit[ii] - np.dot(asteroid_ssb_unit[ii], asteroid_gaia_centric_unit[ii])
                         * asteroid_gaia_centric_unit[ii]) / np.sin(solar_phase_angle)
         offset_vec = offset_norm / np.linalg.norm(asteroid_gaia_centric[ii]) * offset_dir
 
         # Calculate corrections
-        ra, dec = table.iloc[ii][['ra', 'dec']]
+        ra, dec = table_transit_only.iloc[ii][['ra', 'dec']]
         dir_ra = np.array([-np.sin(ra), np.cos(ra), 0])
         dir_dec = np.array([-np.sin(dec) * np.cos(ra), -np.sin(dec) * np.sin(ra), np.cos(dec)])
 
-        ra_offset = np.dot(offset_vec, dir_ra) # / np.cos(dec) # For a normalized RA value
+        ra_offset = np.dot(offset_vec, dir_ra)
         dec_offset = np.dot(offset_vec, dir_dec)
 
-        ra_offset_list.append(ra_offset)
-        dec_offset_list.append(dec_offset)
+        # Retrieve number of observations in the transit to create offset vectors
+        transit_id = table_transit_only['transit_id'].iloc[ii]
+        transit_length = len(table[table['transit_id'] == transit_id])
+
+        ra_offset_list.extend([ra_offset] * transit_length)
+        dec_offset_list.extend([dec_offset] * transit_length)
 
     return np.column_stack((ra_offset_list, dec_offset_list))
 
