@@ -337,7 +337,7 @@ def orbit_determination_analysis(asteroid_list : list,
         assert np.array_equal(times_from_collection, table['epoch'].to_numpy()), 'Times do not match'
 
         residuals = observation_collection.get_concatenated_residuals(parser)
-        post_fit_residuals[mpc] = residuals
+        post_fit_residuals[int(mpc)] = residuals
 
     results = (post_fit_residuals, observation_table)
 
