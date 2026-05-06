@@ -90,6 +90,7 @@ def estimate_photocenter_offset(table: pd.DataFrame,):
 
         # Calculate corrections
         ra, dec = table_transit_only.iloc[ii][['ra', 'dec']]
+        ra /= np.cos(dec) # Since the observable is ra * cos dec
         dir_ra = np.array([-np.sin(ra), np.cos(ra), 0])
         dir_dec = np.array([-np.sin(dec) * np.cos(ra), -np.sin(dec) * np.sin(ra), np.cos(dec)])
 
