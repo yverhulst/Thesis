@@ -351,11 +351,14 @@ class GaiaQuery:
         # Convert angles to rad
         table['ra'] = (np.deg2rad(table['ra']) + np.pi) % (2 * np.pi) - np.pi
         table['dec'] = np.deg2rad(table['dec'])
-        table['ra'] *= np.cos(table['dec'])  # Normalize right ascension values
         table['position_angle_scan'] = np.deg2rad(table['position_angle_scan'])
 
         # Convert mas to radians
         table[['ra_error_random','dec_error_random','ra_error_systematic','dec_error_systematic']] *= arcsec/1e3
+
+        # Remove the cos delta factor from the right ascension uncertainty values
+        table['ra_error_random'] /= np.cos(table['dec'])
+        table['ra_error_systematic'] /= np.cos(table['dec'])
 
         # Add an entry for the rotation matrix to Along/Across scan
         rotation_matrices = [np.array([[np.sin(pa), np.cos(pa)], [-np.cos(pa), np.sin(pa)]])

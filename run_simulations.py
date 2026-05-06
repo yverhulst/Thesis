@@ -119,7 +119,7 @@ def pre_fit_analysis(asteroid_list: list,
     # Create observable model settings using existing link definitions. Simulated observations will be normalized
     for link in link_list:
         observation_settings_list.append(
-            observable_models_setup.model_settings.angular_position(link, normalize_right_ascension=True)
+            observable_models_setup.model_settings.angular_position(link)
         )
 
     # Simulator has observation models, defining type and link ends
@@ -228,7 +228,7 @@ def orbit_determination_analysis(asteroid_list : list,
     )
     for link in link_list:
         observation_settings_list.append(
-            observable_models_setup.model_settings.angular_position(link, normalize_right_ascension=True)
+            observable_models_setup.model_settings.angular_position(link)
         )
 
     # Accelerations
