@@ -98,29 +98,35 @@ def relativistic_light_deflection(table: pd.DataFrame,
                                   bodies_to_include: list = ['Sun']):
     """
     Function that calculates offset due to relativistic bending of light around massive bodies.
-    Uses JPL Horizons ephemerides to retrieve the state of the asteroid
+    Uses pre-loaded ephemerides of asteroids and major bodies to calculate deflection
 
     :param table: Pandas DataFrame containing observations
+    :param bodies: List of bodies names to include. MUST must have pre-loaded ephemerides of asteroids and major bodies
+
     :return:
     """
     mpc_number = table['number_mp'].iloc[0]
-    state_from_horizons = lambda epoch: HorizonsQuery(query_id=f'{mpc_number};', # Retrieve asteroid position from Horizons
-            location='@SSB', epoch_list = [epoch]).cartesian(frame_orientation='J2000')[0,1:4]
     norm = np.linalg.norm
 
     ra_corrections = []
     dec_corrections = []
+
+    # Retrieve asteroid ephemeris
+    asteroid_ephemeris = bodies.get(str(mpc_number)).ephemeris
+
     # Loop over observations
     for ii in range(len(table)):
         current_epoch = table['epoch'].iloc[ii]
 
         # Calculate light-time from observer to asteroid (one iteration)
         gaia_state = table[['x_gaia', 'y_gaia', 'z_gaia']].iloc[ii].to_numpy() # WRT SSB
-        light_time_observer_asteroid = np.linalg.norm(gaia_state - state_from_horizons(current_epoch))
+        light_time_observer_asteroid = np.linalg.norm(
+            gaia_state - asteroid_ephemeris.cartesian_position(current_epoch)
+        )
         light_time_observer_asteroid /= SPEED_OF_LIGHT
 
         # Retrieve asteroid state at time of emission
-        asteroid_state = state_from_horizons(current_epoch - light_time_observer_asteroid)
+        asteroid_state = asteroid_ephemeris.cartesian_position(current_epoch - light_time_observer_asteroid)
 
         delta_k_pn_total = [] # Total deflection from all bodies
         # Loop over light-deflecting bodies
@@ -162,14 +168,15 @@ def relativistic_light_deflection(table: pd.DataFrame,
         observed_unit_vector = np.array( # Vector n
             [np.cos(ra_obs)*np.cos(dec_obs), np.sin(ra_obs)*np.cos(dec_obs), np.sin(dec_obs)])
         true_unit_vector = observed_unit_vector - delta_k_pn_total # Vector k
+        true_unit_vector /= norm(true_unit_vector)
 
-        # Convert to RA/DEC observables
-        ra_corr = np.arctan2(true_unit_vector[1], true_unit_vector[0])
-        dec_corr = true_unit_vector[2] / np.sqrt(true_unit_vector[0]**2 + true_unit_vector[1]**2)
+        # Convert to true RA/DEC observables
+        ra_true = np.arctan2(true_unit_vector[1], true_unit_vector[0])
+        dec_true = np.arctan2(true_unit_vector[2], np.sqrt(true_unit_vector[0]**2 + true_unit_vector[1]**2))
 
         # Save differences
-        ra_corrections.append(ra_corr)
-        dec_corrections.append(dec_corr)
+        ra_corrections.append(ra_true - ra_obs)
+        dec_corrections.append(dec_true - dec_obs)
 
     return np.column_stack((ra_corrections, dec_corrections))
 
