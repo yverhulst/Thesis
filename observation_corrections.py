@@ -1,8 +1,12 @@
+"""
+Functions to correct observations by biases
+"""
 import numpy as np
 import pandas as pd
+from soupsieve.util import lower
 from tudatpy.data.sbdb import SBDBquery
 from tudatpy.data.horizons import HorizonsQuery
-
+from tudatpy.constants import SPEED_OF_LIGHT
 def photocenter_offset_spherical(table: pd.DataFrame, ):
     """
     Estimate the photocenter offset assuming a spherical shape with isotropic scattering properties.
@@ -87,3 +91,76 @@ def photocenter_offset_spherical(table: pd.DataFrame, ):
         dec_offset_list.extend([dec_offset] * transit_length)
 
     return np.column_stack((ra_offset_list, dec_offset_list))
+
+def relativistic_light_deflection(table: pd.DataFrame,
+                                  bodies,
+                                  bodies_to_include: list = ['Sun']):
+    """
+    Function that calculates offset due to relativistic bending of light around massive bodies.
+    Uses JPL Horizons ephemerides to retrieve the state of the asteroid
+
+    :param table: Pandas DataFrame containing observations
+    :return:
+    """
+    mpc_number = table['number_mp'].iloc[0]
+    state_from_horizons = lambda epoch: HorizonsQuery(query_id=f'{mpc_number};', # Retrieve asteroid position from Horizons
+            location='@SSB', epoch_list = [epoch]).cartesian(frame_orientation='J2000')[0,1:4]
+    norm = np.linalg.norm
+
+    # Loop over observations
+    for ii in range(len(table)):
+        current_epoch = table['epoch'].iloc[ii]
+
+        # Calculate light-time from observer to asteroid (one iteration)
+        gaia_state = table[['x_gaia', 'y_gaia', 'z_gaia']].iloc[ii].to_numpy() # WRT SSB
+        light_time_observer_asteroid = np.linalg.norm(gaia_state - state_from_horizons(current_epoch))
+        light_time_observer_asteroid /= SPEED_OF_LIGHT
+
+        # Retrieve asteroid state at time of emission
+        asteroid_state = state_from_horizons(current_epoch - light_time_observer_asteroid)
+
+        delta_k_pn_total = [] # Total deflection from all bodies
+        # Loop over light-deflecting bodies
+        for body in bodies_to_include:
+
+            # Retrieve body environment models
+            body_ephemeris = bodies.get(body).ephemeris
+            mu_body = bodies.get(body).gravitational_parameter
+
+            # Calculate reference time for light-deflecting body (one iteration)
+            light_time_observer_body = np.linalg.norm(
+                gaia_state - body_ephemeris.cartesian_position(current_epoch)
+            )
+            light_time_observer_body /= SPEED_OF_LIGHT
+
+            # Retrieve body state at reference time
+            body_state = body_ephemeris.cartesian_position(current_epoch - light_time_observer_body)
+
+            # Define vectors
+            r_upper = gaia_state - asteroid_state # R
+            r_ea = asteroid_state - body_state
+            r_oa = gaia_state - body_state
+
+            # Calculate contribution of deflection from body
+            factor = (2 * mu_body)/(SPEED_OF_LIGHT**2)
+            num = np.cross(r_upper, np.cross(r_ea, r_oa))
+            denom = norm(r_upper) * norm(r_oa) * (norm(r_ea)*norm(r_oa) + np.dot(r_oa, r_ea))
+            delta_k_pn = factor * num / denom
+
+            assert delta_k_pn.shape == (3,)
+            delta_k_pn_total.append(delta_k_pn)
+
+        # Add contributions from all bodies
+        delta_k_pn_total = - np.sum(delta_k_pn_total, axis=0) # 1 x 3 vector
+        assert delta_k_pn_total.shape == (3,)
+
+
+
+
+
+
+
+
+
+
+
