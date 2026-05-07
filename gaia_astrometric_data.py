@@ -15,95 +15,11 @@ from tudatpy.dynamics.environment_setup import ephemeris
 from datetime import datetime
 from scipy.linalg import block_diag
 from scipy.constants import arcsec
+from observation_corrections import photocenter_offset_spherical
 
 # Time scale correction due to TCB to TDB conversion TODO check if Tudat uses TDB-compatible grav. parameters
 TIME_SCALE_CORRECTION = 1 - 1.550519768e-8
 DAY_IN_S = 86400.0  # seconds
-
-def estimate_photocenter_offset(table: pd.DataFrame,):
-    """
-    Function to estimate the photocenter-barycenter offset correction assuming a spherical shape, taking state vectors
-    from pre-generated ephemerides
-
-    :table: DataFrame containing the astrometry for one object only
-    :return:
-    """
-    cot = lambda x: np.cos(x) / np.sin(x)
-
-    # Retrieve asteroid diameter from SBDB
-    mpc_number = table['number_mp'].iloc[0]
-    sbdb = SBDBquery(mpc_number)
-
-    # Get the diameter straight from SBDB
-    try:
-        diameter = sbdb.diameter # Meters
-    # Calculate from magnitude if not available
-    except ValueError:
-        try:
-            magnitude_absolute = sbdb.query['phys_par']['H']
-            diameter = 1329000 / np.sqrt(0.125) * 10 ** (-0.2 * magnitude_absolute) # Meters
-        # Assume diameter of zero (no offset)
-        except ValueError:
-            diameter = 0
-            print(f'No diameter for object {mpc_number}')
-
-    # Retrieve asteroid state once per transit from Horizons
-    table_transit_only = table.drop_duplicates(subset=['transit_id'])
-
-    horizons_query = HorizonsQuery(
-        query_id=f'{mpc_number};',
-        location=f'@SSB',  # Should be WRT sun, but difference probably small
-        epoch_list=table_transit_only['epoch'].to_list(),  # Strictly speaking, you need times at emission
-        extended_query=True
-    )
-    asteroid_ephemeris = horizons_query.cartesian(frame_orientation='J2000')  # aberrations?
-    asteroid_ssb = asteroid_ephemeris[:, 1:4]  # Get cartesian position
-
-    # Gaia barycentric states
-    gaia_ssb = table_transit_only[['x_gaia', 'y_gaia', 'z_gaia']].to_numpy()  # Should be heliocentric
-
-    # Get gaia centric asteroid states
-    asteroid_gaia_centric = asteroid_ssb - gaia_ssb # Columns X, Y, Z
-    asteroid_gaia_centric_unit = asteroid_gaia_centric / ( # \rho hat
-        np.linalg.norm(asteroid_gaia_centric, axis=1).reshape(-1, 1))
-    asteroid_ssb_unit = asteroid_ssb / np.linalg.norm(asteroid_ssb, axis=1).reshape(-1, 1) # \r hat
-
-    # Loop over observations at the transit level
-    ra_offset_list = []
-    dec_offset_list = []
-
-    for ii in range(len(table_transit_only)):
-        # Calculate solar phase angle for current observations time
-        solar_phase_angle = np.arccos(
-            np.dot(asteroid_gaia_centric_unit[ii], asteroid_ssb_unit[ii])
-        )
-
-        # Calculate offset vector
-        upper = 2 * (np.sin(solar_phase_angle) + (np.pi - solar_phase_angle) * np.cos(solar_phase_angle))
-        lower = 3 * np.pi * (
-                    cot(solar_phase_angle / 2) - np.sin(solar_phase_angle / 2) * np.log(cot(solar_phase_angle / 4)))
-        offset_norm = diameter / 2 * upper / lower # D_L-S in paper
-
-        offset_dir = - (asteroid_ssb_unit[ii] - np.dot(asteroid_ssb_unit[ii], asteroid_gaia_centric_unit[ii])
-                        * asteroid_gaia_centric_unit[ii]) / np.sin(solar_phase_angle)
-        offset_vec = offset_norm / np.linalg.norm(asteroid_gaia_centric[ii]) * offset_dir
-
-        # Calculate corrections
-        ra, dec = table_transit_only.iloc[ii][['ra', 'dec']]
-        dir_ra = np.array([-np.sin(ra), np.cos(ra), 0])
-        dir_dec = np.array([-np.sin(dec) * np.cos(ra), -np.sin(dec) * np.sin(ra), np.cos(dec)])
-
-        ra_offset = np.dot(offset_vec, dir_ra)
-        dec_offset = np.dot(offset_vec, dir_dec)
-
-        # Retrieve number of observations in the transit to create offset vectors
-        transit_id = table_transit_only['transit_id'].iloc[ii]
-        transit_length = len(table[table['transit_id'] == transit_id])
-
-        ra_offset_list.extend([ra_offset] * transit_length)
-        dec_offset_list.extend([dec_offset] * transit_length)
-
-    return np.column_stack((ra_offset_list, dec_offset_list))
 
 
 class GaiaQuery:
@@ -154,9 +70,12 @@ class GaiaQuery:
 
     def to_tudat(self,
                  bodies,
-                 apply_approximate_photocenter_correction=False):
+                 correct_photocenter=False):
         """
         Convert observations into Tudat ObservationCollection
+
+        :param bodies: SystemOfBodies object
+        :param correct_photocenter: Correct the observations by the photocenter offset
         :return:
         """
         if len(self._table) == 0:
@@ -167,10 +86,10 @@ class GaiaQuery:
             raise Exception('Gaia satellite must be in bodies')
 
         # Apply Photocenter correction
-        if apply_approximate_photocenter_correction:
+        if correct_photocenter:
             for mpc_number in self._mpc_numbers:
                 temp = self.observation_table.query('number_mp == @mpc_number')
-                approximate_offsets = estimate_photocenter_offset(temp)
+                approximate_offsets = photocenter_offset_spherical(temp)
 
                 self._table.loc[self._table['number_mp'] == mpc_number, ['ra', 'dec']] -= approximate_offsets
 
