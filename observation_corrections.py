@@ -8,7 +8,8 @@ from tudatpy.data.sbdb import SBDBquery
 from tudatpy.data.horizons import HorizonsQuery
 from tudatpy.constants import SPEED_OF_LIGHT
 
-def photocenter_offset_spherical(table: pd.DataFrame, ):
+def photocenter_offset_spherical(table: pd.DataFrame,
+                                 bodies):
     """
     Estimate the photocenter offset assuming a spherical shape with isotropic scattering properties.
     State vectors to calculate the solar phase angle are retrieved from JPL Horizons
@@ -38,17 +39,18 @@ def photocenter_offset_spherical(table: pd.DataFrame, ):
     # Retrieve asteroid state once per transit from Horizons
     table_transit_only = table.drop_duplicates(subset=['transit_id'])
 
-    horizons_query = HorizonsQuery(
-        query_id=f'{mpc_number};',
-        location=f'@SSB',  # Should be WRT sun, but difference probably small
-        epoch_list=table_transit_only['epoch'].to_list(),  # Strictly speaking, you need times at emission
-        extended_query=True
-    )
-    asteroid_ephemeris = horizons_query.cartesian(frame_orientation='J2000')  # aberrations?
-    asteroid_ssb = asteroid_ephemeris[:, 1:4]  # Get cartesian position
+    # Retrieve ephemeris
+    asteroid_ephemeris = bodies.get(str(mpc_number)).ephemeris
+    asteroid_ssb = []
+    for epoch in table_transit_only['epoch']:
+        asteroid_ssb.append(
+            asteroid_ephemeris.cartesian_position(epoch)
+        )
+        # Note: states are w.r.t. SSB. Strictly speaking they should be wrt the sun.
+    asteroid_ssb = np.array(asteroid_ssb)
 
     # Gaia barycentric states
-    gaia_ssb = table_transit_only[['x_gaia', 'y_gaia', 'z_gaia']].to_numpy()  # Should be heliocentric
+    gaia_ssb = table_transit_only[['x_gaia', 'y_gaia', 'z_gaia']].to_numpy()
 
     # Get gaia centric asteroid states
     asteroid_gaia_centric = asteroid_ssb - gaia_ssb # Columns X, Y, Z
@@ -81,7 +83,7 @@ def photocenter_offset_spherical(table: pd.DataFrame, ):
         dir_ra = np.array([-np.sin(ra), np.cos(ra), 0])
         dir_dec = np.array([-np.sin(dec) * np.cos(ra), -np.sin(dec) * np.sin(ra), np.cos(dec)])
 
-        ra_offset = np.dot(offset_vec, dir_ra)
+        ra_offset = np.dot(offset_vec, dir_ra) / np.cos(dec) # RA offset is \Delta RA * cos(DEC)
         dec_offset = np.dot(offset_vec, dir_dec)
 
         # Retrieve number of observations in the transit to create offset vectors
