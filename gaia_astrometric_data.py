@@ -183,15 +183,15 @@ class GaiaQuery:
             mask = self.observation_table['number_mp'] == mpc_number
             temp = self.observation_table[mask] # Table containing current asteroid observations
 
-            # Apply photocenter corrections to the table
-            if correct_photocenter:
-                photocenter_offsets = photocenter_offset_spherical(temp)
-                self._table.loc[mask, ['ra', 'dec']] -= photocenter_offsets
-
             # Apply light-bending corrections
             if light_bending_bodies is not None:
                 light_bending_offsets = relativistic_light_deflection(temp, bodies, light_bending_bodies)
                 self._table.loc[mask, ['ra', 'dec']] += light_bending_offsets
+
+            # Apply photocenter corrections to the table
+            if correct_photocenter:
+                photocenter_offsets = photocenter_offset_spherical(temp, bodies)
+                self._table.loc[mask, ['ra', 'dec']] -= photocenter_offsets
 
 
     def retrieve_data(self,
