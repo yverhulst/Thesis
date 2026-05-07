@@ -15,7 +15,7 @@ from tudatpy.dynamics.environment_setup import ephemeris
 from datetime import datetime
 from scipy.linalg import block_diag
 from scipy.constants import arcsec
-from observation_corrections import photocenter_offset_spherical
+from observation_corrections import photocenter_offset_spherical, relativistic_light_deflection
 
 # Time scale correction due to TCB to TDB conversion TODO check if Tudat uses TDB-compatible grav. parameters
 TIME_SCALE_CORRECTION = 1 - 1.550519768e-8
@@ -69,13 +69,11 @@ class GaiaQuery:
         return self.observation_table['epoch'].iloc[-1] # Table is ordered by epoch
 
     def to_tudat(self,
-                 bodies,
-                 correct_photocenter=False):
+                 bodies):
         """
         Convert observations into Tudat ObservationCollection
 
         :param bodies: SystemOfBodies object
-        :param correct_photocenter: Correct the observations by the photocenter offset
         :return:
         """
         if len(self._table) == 0:
@@ -84,14 +82,6 @@ class GaiaQuery:
         # Check if Gaia is in bodies
         if not bodies.does_body_exist('Gaia'):
             raise Exception('Gaia satellite must be in bodies')
-
-        # Apply Photocenter correction
-        if correct_photocenter:
-            for mpc_number in self._mpc_numbers:
-                temp = self.observation_table.query('number_mp == @mpc_number')
-                approximate_offsets = photocenter_offset_spherical(temp)
-
-                self._table.loc[self._table['number_mp'] == mpc_number, ['ra', 'dec']] -= approximate_offsets
 
         observation_set_list = []
         for mpc_number in self._mpc_numbers:
@@ -104,7 +94,7 @@ class GaiaQuery:
             link_ends = {}
             link_ends[links.transmitter] = links.body_origin_link_end_id(str(mpc_number))
             link_ends[links.receiver] = links.body_origin_link_end_id('Gaia')
-            link_definition = links.link_definition(link_ends)
+       #     link_definition = links.link_definition(link_ends)
 
             # Get the data for current asteroid
             temp = self.observation_table.query('number_mp == @mpc_number')
@@ -174,6 +164,35 @@ class GaiaQuery:
         )
 
         return observation_collection
+
+    def correct_observations(self,
+                             bodies,
+                             light_bending_bodies=None,
+                             correct_photocenter=True):
+        """
+        Apply corrections to the observations (in-place).
+
+        :param bodies: SystemOfBodies object
+        :param correct_photocenter: Apply an approximate photocenter offset correction
+        :param light_bending_bodies: Apply a light bending correction for these bodies
+
+        :return:
+        """
+        # Loop over all asteroids
+        for mpc_number in self._mpc_numbers:
+            mask = self.observation_table['number_mp'] == mpc_number
+            temp = self.observation_table[mask] # Table containing current asteroid observations
+
+            # Apply photocenter corrections to the table
+            if correct_photocenter:
+                photocenter_offsets = photocenter_offset_spherical(temp)
+                self._table.loc[mask, ['ra', 'dec']] -= photocenter_offsets
+
+            # Apply light-bending corrections
+            if light_bending_bodies is not None:
+                light_bending_offsets = relativistic_light_deflection(temp, bodies, light_bending_bodies)
+                self._table.loc[mask, ['ra', 'dec']] += light_bending_offsets
+
 
     def retrieve_data(self,
                       mpc_numbers: list[int]):
