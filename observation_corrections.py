@@ -165,10 +165,10 @@ def relativistic_light_deflection(table: pd.DataFrame,
 
         # Find corrected unit observation vector
         ra_obs, dec_obs = table[['ra', 'dec']].iloc[ii]
-        observed_unit_vector = np.array( # Vector n
+        observed_unit_vector = - np.array( # Minus because of Klioner sign convention
             [np.cos(ra_obs)*np.cos(dec_obs), np.sin(ra_obs)*np.cos(dec_obs), np.sin(dec_obs)])
         true_unit_vector = observed_unit_vector - delta_k_pn_total # Vector k
-        true_unit_vector /= norm(true_unit_vector)
+        true_unit_vector = -true_unit_vector/norm(true_unit_vector) # Flip sign again
 
         # Convert to true RA/DEC observables
         ra_true = np.arctan2(true_unit_vector[1], true_unit_vector[0])
