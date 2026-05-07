@@ -7,6 +7,7 @@ from soupsieve.util import lower
 from tudatpy.data.sbdb import SBDBquery
 from tudatpy.data.horizons import HorizonsQuery
 from tudatpy.constants import SPEED_OF_LIGHT
+
 def photocenter_offset_spherical(table: pd.DataFrame, ):
     """
     Estimate the photocenter offset assuming a spherical shape with isotropic scattering properties.
@@ -107,6 +108,8 @@ def relativistic_light_deflection(table: pd.DataFrame,
             location='@SSB', epoch_list = [epoch]).cartesian(frame_orientation='J2000')[0,1:4]
     norm = np.linalg.norm
 
+    ra_corrections = []
+    dec_corrections = []
     # Loop over observations
     for ii in range(len(table)):
         current_epoch = table['epoch'].iloc[ii]
@@ -153,6 +156,24 @@ def relativistic_light_deflection(table: pd.DataFrame,
         # Add contributions from all bodies
         delta_k_pn_total = - np.sum(delta_k_pn_total, axis=0) # 1 x 3 vector
         assert delta_k_pn_total.shape == (3,)
+
+        # Find corrected unit observation vector
+        ra_obs, dec_obs = table[['ra', 'dec']].iloc[ii]
+        observed_unit_vector = np.array( # Vector n
+            [np.cos(ra_obs)*np.cos(dec_obs), np.sin(ra_obs)*np.cos(dec_obs), np.sin(dec_obs)])
+        true_unit_vector = observed_unit_vector - delta_k_pn_total # Vector k
+
+        # Convert to RA/DEC observables
+        ra_corr = np.arctan2(true_unit_vector[1], true_unit_vector[0])
+        dec_corr = true_unit_vector[2] / np.sqrt(true_unit_vector[0]**2 + true_unit_vector[1]**2)
+
+        # Save differences
+        ra_corrections.append(ra_corr)
+        dec_corrections.append(dec_corr)
+
+    return np.column_stack((ra_corrections, dec_corrections))
+
+
 
 
 
