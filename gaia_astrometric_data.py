@@ -16,6 +16,7 @@ from datetime import datetime
 from scipy.linalg import block_diag
 from scipy.constants import arcsec
 from observation_corrections import photocenter_offset_spherical, relativistic_light_deflection
+import os
 
 # Time scale correction due to TCB to TDB conversion TODO check if Tudat uses TDB-compatible grav. parameters
 TIME_SCALE_CORRECTION = 1 - 1.550519768e-8
@@ -246,19 +247,24 @@ class GaiaQuery:
         else:
             table = pd.DataFrame()
 
-            for ii in range(20):
-                print(f'Loading file number {ii}/19...')
-                file_number = str(ii) if ii >= 10 else '0' + str(ii)
-                file_name = 'SsoObservation_' + file_number + '.csv'
-                table_chunk = pd.read_csv(self._use_local_file_path + file_name,
-                                          comment='#',
-                                          usecols=columns_to_retrieve_list)
-                table_chunk = table_chunk[
-                    table_chunk['number_mp'].isin(mpc_numbers)
-                ]
-                table_chunk = table_chunk[table_chunk['astrometric_outcome_ccd'] == 1]
-                table = pd.concat([table, table_chunk], ignore_index=True)
+            # Load in the complete archive either from pkl or csv files
+            if os.path.exists(self._use_local_file_path + 'gaia_archive_dataframe.pkl'):
+                table = pd.read_pickle(self._use_local_file_path + 'gaia_archive_dataframe.pkl')
 
+            else:
+                for ii in range(20):
+                    print(f'Loading file number {ii}/19...')
+                    file_number = str(ii) if ii >= 10 else '0' + str(ii)
+                    file_name = 'SsoObservation_' + file_number + '.csv'
+                    table_chunk = pd.read_csv(self._use_local_file_path + file_name,
+                                              comment='#',
+                                              usecols=columns_to_retrieve_list)
+                    table = pd.concat([table, table_chunk], ignore_index=True)
+
+                table.to_pickle(self._use_local_file_path + 'gaia_archive_dataframe.pkl')
+
+            table = table[table['number_mp'].isin(mpc_numbers)]
+            table = table[table['astrometric_outcome_ccd'] == 1]
             table = table.sort_values(by='epoch')
 
         # Pre-process data
