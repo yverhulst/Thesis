@@ -61,6 +61,7 @@ def photocenter_offset_spherical(table: pd.DataFrame,
     # Loop over observations at the transit level
     ra_offset_list = []
     dec_offset_list = []
+    solar_phase_angle_list = []
 
     for ii in range(len(table_transit_only)):
         # Calculate solar phase angle for current observations time
@@ -90,10 +91,16 @@ def photocenter_offset_spherical(table: pd.DataFrame,
         transit_id = table_transit_only['transit_id'].iloc[ii]
         transit_length = len(table[table['transit_id'] == transit_id])
 
+        # Save results and output
         ra_offset_list.extend([ra_offset] * transit_length)
         dec_offset_list.extend([dec_offset] * transit_length)
+        solar_phase_angle_list.extend([solar_phase_angle] * transit_length)
 
-    return np.column_stack((ra_offset_list, dec_offset_list))
+    output = (
+        np.column_stack((ra_offset_list, dec_offset_list)),
+        solar_phase_angle_list, # Output solar phase angle for post-processing
+    )
+    return output
 
 def relativistic_light_deflection(table: pd.DataFrame,
                                   bodies,

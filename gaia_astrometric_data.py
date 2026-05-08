@@ -190,8 +190,9 @@ class GaiaQuery:
 
             # Apply photocenter corrections to the table
             if correct_photocenter:
-                photocenter_offsets = photocenter_offset_spherical(temp, bodies)
+                photocenter_offsets, solar_phase_angles = photocenter_offset_spherical(temp, bodies)
                 self._table.loc[mask, ['ra', 'dec']] -= photocenter_offsets
+                self._table.loc[mask, 'solar_phase_angle'] = solar_phase_angles # For post-processing
 
 
     def retrieve_data(self,
