@@ -4,10 +4,7 @@ Retrieve Gaia FPR astrometry from the archives
 import numpy as np
 from astroquery.gaia import Gaia
 import pandas as pd
-from tudatpy.constants import JULIAN_DAY_ON_J2000
 from tudatpy.astro.time_representation import julian_day_to_seconds_since_epoch, TCB_to_TDB, DateTime
-from tudatpy.data.horizons import HorizonsQuery
-from tudatpy.data.sbdb import SBDBquery
 from tudatpy.estimation import observations
 from tudatpy.estimation.observable_models_setup import model_settings, links
 from tudatpy.constants import ASTRONOMICAL_UNIT

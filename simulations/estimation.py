@@ -5,9 +5,6 @@ from tudatpy.dynamics import propagation_setup, parameters_setup
 from tudatpy import estimation
 from tudatpy.estimation import observable_models_setup, estimation_analysis
 from tudatpy.data.horizons import HorizonsQuery
-from tudatpy.estimation.observations_setup.observations_simulation_settings import create_observation_simulators
-from tudatpy.estimation.observations import compute_residuals_and_dependent_variables
-from tudatpy.estimation.observations.observations_processing import observation_parser
 import pickle as pkl
 
 # other useful modules
