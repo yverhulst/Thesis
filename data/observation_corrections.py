@@ -3,9 +3,7 @@ Functions to correct observations by biases
 """
 import numpy as np
 import pandas as pd
-from soupsieve.util import lower
 from tudatpy.data.sbdb import SBDBquery
-from tudatpy.data.horizons import HorizonsQuery
 from tudatpy.constants import SPEED_OF_LIGHT
 
 def photocenter_offset_spherical(table: pd.DataFrame,

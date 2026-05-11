@@ -7,7 +7,11 @@ import pandas as pd
 
 def plot_residual_over_time(residual_times,
                             residuals,
-                            color='blue',
+                            label=None,
+                            xlabel=None,
+                            ylabel=None,
+                            title=None,
+                            color='red',
                             ax=None):
     """
     Plot residual values over time
@@ -24,14 +28,24 @@ def plot_residual_over_time(residual_times,
         residuals,
         marker='+',
         color=color,
-        s=60
+        s=60,
+        label=label
     )
+    ax.grid(True)
+    ax.set_xlabel(xlabel)
+    ax.set_ylabel(ylabel)
+    ax.set_title(title)
+
     return ax
 
 def plot_residual_histogram(residuals,
-                            uncertainties = None,
+                            label=None,
+                            xlabel='Residual (mas)',
+                            ylabel='Probability density (-)',
+                            title=None,
                             color='blue',
-                            ax=None):
+                            ax=None,
+                            bins=100):
     """
     Plot a histogram of the residuals
 
@@ -41,15 +55,16 @@ def plot_residual_histogram(residuals,
     :param ax:
     :return:
     """
-    # Normalize the residuals if necessary
-    if uncertainties is not None:
-        residuals = residuals / uncertainties
-
     ax.hist(
         residuals,
-        bins=100,
+        label=label,
+        bins=bins,
         color=color,
         density=True,
     )
+    ax.grid(True)
+    ax.set_xlabel(xlabel)
+    ax.set_ylabel(ylabel)
+    ax.set_title(title)
     return ax
 

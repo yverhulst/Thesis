@@ -15,7 +15,7 @@ from tudatpy.dynamics.environment_setup import ephemeris
 from datetime import datetime
 from scipy.linalg import block_diag
 from scipy.constants import arcsec
-from observation_corrections import photocenter_offset_spherical, relativistic_light_deflection
+from Code.data.observation_corrections import photocenter_offset_spherical, relativistic_light_deflection
 import os
 
 # Time scale correction due to TCB to TDB conversion TODO check if Tudat uses TDB-compatible grav. parameters
