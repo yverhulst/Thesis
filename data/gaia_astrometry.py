@@ -260,12 +260,14 @@ class GaiaQuery:
 
                 table.to_pickle(self._use_local_file_path + 'gaia_archive_dataframe.pkl')
 
-            table = table[table['number_mp'].isin(mpc_numbers)]
-            table = table[table['astrometric_outcome_ccd'] == 1]
+            table = table[table['number_mp'].isin(mpc_numbers)] # Retrieve data for mpc_numbers
+            table = table[table['astrometric_outcome_ccd'] == 1] # Filter faulty data
             table = table.sort_values(by='epoch')
+            table = table[columns_to_retrieve_list] # Reorder columns
 
         # Pre-process data
         table = self._preprocess_data(table)
+        table = table.reset_index(drop=True)
 
         # Store
         self._table = table
@@ -279,8 +281,6 @@ class GaiaQuery:
 
         :return:
         """
-        assert isinstance(table, pd.DataFrame), 'table not of type DataFrame'
-
         # Convert epoch to seconds since J2000 TODO: check if conversion is accurate enough
         j2010 = 2455197.5  # Reference time J2010.0 in Julian days
         func = lambda jd: julian_day_to_seconds_since_epoch(jd + j2010)
