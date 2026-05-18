@@ -7,6 +7,7 @@ from tudatpy.estimation import observable_models_setup, estimation_analysis
 from tudatpy.data.horizons import HorizonsQuery
 import pickle as pkl
 from tudatpy.constants import ASTRONOMICAL_UNIT
+from tudatpy.estimation.observations.observations_processing import observation_filter, ObservationFilterType
 
 # other useful modules
 import numpy as np
@@ -41,6 +42,146 @@ kernels_to_load = ['de440.bsp',
                    'sb441-n373.bsp']
 for kernel in kernels_to_load:
     spice.load_kernel(kernel_file_path + kernel)
+
+def estimator_with_outlier_rejection(bodies,
+                                     parameters_to_estimate,
+                                     observation_model_settings,
+                                     propagator_settings,
+                                     observation_collection,
+                                     observation_table,
+                                     max_iterations,
+                                     chi2_rec=7,
+                                     chi2_rej = 8):
+    """
+    Function that acts as the estimator but rejects outliers in the process, according to Carpino et al. (2003)
+    :return:
+    """
+    original_full_weight_matrix = observation_collection.get_concatenated_weight_matrix().toarray()
+    original_measurement_covariance = np.linalg.inv(original_full_weight_matrix)
+    rejection_mask = np.full(len(observation_table), False)
+    for iter in range(max_iterations):
+
+        # Set up the estimator
+        estimator = estimation_analysis.Estimator(
+            bodies=bodies,
+            estimated_parameters=parameters_to_estimate,
+            observation_settings=observation_model_settings,
+            propagator_settings=propagator_settings,
+        )
+
+        # Adjust weight matrix to exclude rejected observations
+        if iter != 0:
+            # Get valid observation indices (0 to N)
+            accepted_obs_indices = np.argwhere(rejection_mask == False).ravel()
+
+            # FIX 1: Map observation indices to matrix indices (0 to 2N)
+            # Every obs 'i' corresponds to matrix index '2i' (RA) and '2i+1' (DEC)
+            accepted_matrix_indices = np.empty(2 * len(accepted_obs_indices), dtype=int)
+            accepted_matrix_indices[0::2] = 2 * accepted_obs_indices
+            accepted_matrix_indices[1::2] = 2 * accepted_obs_indices + 1
+
+            ix_valid = np.ix_(accepted_matrix_indices, accepted_matrix_indices)
+
+            # Extract from the pristine original covariance matrix
+            full_measurement_covariance_reduced = original_measurement_covariance[ix_valid]
+            full_weight_matrix_reduced = np.linalg.inv(full_measurement_covariance_reduced)
+
+            # Enforce strict numerical symmetry to prevent 1e-16 float errors crashing TUDAT
+            full_weight_matrix_reduced = (full_weight_matrix_reduced + full_weight_matrix_reduced.T) / 2.0
+
+            # Reconstruct the padded matrix
+            full_weight_matrix = np.zeros_like(original_measurement_covariance)
+            full_weight_matrix[ix_valid] = full_weight_matrix_reduced
+
+            observation_collection.set_full_weight_matrix(full_weight_matrix)
+
+        # Define estmiation input
+        pod_input = estimation_analysis.EstimationInput(
+            observations_and_times=observation_collection,
+            convergence_checker=estimation.estimation_analysis.estimation_convergence_checker(
+                maximum_iterations=1 # Iterations are handled externally
+            )
+        )
+
+        # Perform estimation
+        pod_output = estimator.perform_estimation(pod_input)
+
+        # Retrieve results
+        jacobian_matrix = pod_output.design_matrix
+        parameter_covariance = pod_output.covariance
+        concat_times = np.array(observation_collection.get_concatenated_observation_times())
+        concat_residuals = observation_collection.get_concatenated_residuals().reshape(-1, 2)
+        concat_observations = observation_collection.get_concatenated_observations()
+
+        assert np.array_equal(concat_times, np.sort(concat_times))
+        assert len(jacobian_matrix) == 2 * len(concat_residuals)
+
+        chi2_array = []
+        for i in range(len(concat_times)):
+
+            # Retrieve data from observation table
+            temp = observation_table.iloc[i]
+            ra_r = temp['ra_error_random']
+            dec_r = temp['dec_error_random']
+            corr_r = temp['ra_dec_correlation_random']
+            ra_s = temp['ra_error_systematic']
+            dec_s = temp['dec_error_systematic']
+            corr_s = temp['ra_dec_correlation_systematic']
+
+            # Get measurement covariance
+            measurement_covariance = np.array(
+                [
+                    [ra_r ** 2, ra_r * dec_r * corr_r],
+                    [ra_r * dec_r * corr_r, dec_r ** 2]
+                ]
+            )
+            measurement_covariance += np.array(
+                [
+                    [ra_s ** 2, ra_s * dec_s * corr_s],
+                    [ra_s * dec_s * corr_s, dec_s ** 2]
+                ]
+            )
+
+            # Get residual covariance
+            measurement_is_rejected = rejection_mask[i]
+            partials = jacobian_matrix[[2*i,2*i+1], :]
+            if not measurement_is_rejected: # Measurement not rejected
+                residual_covariance = measurement_covariance - partials @ parameter_covariance @ partials.T
+            else:
+                residual_covariance = measurement_covariance + partials @ parameter_covariance @ partials.T
+
+            # Compute normalized residual value
+            residual_vector = concat_residuals[i]
+            chi2 = residual_vector @ np.linalg.inv(residual_covariance) @ residual_vector.T
+            chi2_array.append(chi2)
+
+        chi2_array = np.array(chi2_array)
+        chi2_max = max(chi2_array)
+        number_of_accepted_obs = len(np.argwhere(rejection_mask == False).ravel())
+        fudge_term = 400 * 1.2 ** (- number_of_accepted_obs)
+
+        # Reject/accept measurements
+        for i in range(len(concat_times)):
+
+            measurement_is_rejected = rejection_mask[i]
+            chi2 = chi2_array[i]
+
+            # Check if measurement should be rejected
+            if not measurement_is_rejected:
+                if chi2 > max(0.25 * chi2_max + fudge_term, chi2_rej + fudge_term):
+                    rejection_mask[i] = True
+            # Check if measurement should be recovered
+            else:
+                if chi2 < chi2_rec:
+                    rejection_mask[i] = False
+
+    # Filter from observation collection
+    times_to_filter = concat_times[~rejection_mask]
+    print(len(times_to_filter))
+    filter = observation_filter(ObservationFilterType.epochs_filtering, times_to_filter, use_opposite_condition=True)
+    observation_collection.filter_observations(filter)
+    table = observation_table[observation_table['epoch'].isin(times_to_filter)]
+    return pod_output, table
 
 
 def perform_estimation(
@@ -151,7 +292,7 @@ def perform_estimation(
 
         for ii in range(max_idx):
             desig, sb_mpc, spkid, gm = sb441_asteroids.iloc[ii]
-            name = sb_mpc[ii] if pd.notna(sb_mpc[ii]) else desig[ii]
+            name = sb_mpc if pd.notna(sb_mpc) else desig
             if str(name) == str(mpc_number):
                 continue  # Body is being estimated
             perturbing_bodies.append(str(name))
@@ -260,29 +401,33 @@ def perform_estimation(
     )
 
     # Set up the estimator
-    estimator = estimation_analysis.Estimator(
-        bodies=bodies,
-        estimated_parameters=parameters_to_estimate,
-        observation_settings=observation_settings_list,
-        propagator_settings=propagator_settings,
-        integrate_on_creation=True # necessary?
-    )
-    pod_input = estimation_analysis.EstimationInput(
-        observations_and_times=observation_collection,
-        convergence_checker=estimation.estimation_analysis.estimation_convergence_checker(
-            maximum_iterations=number_of_iterations
-        )
-    )
-    pod_input.define_estimation_settings(reintegrate_variational_equations=True)
-
-    # Perform estimation
-    pod_output = estimator.perform_estimation(pod_input)
+    pod_output, observation_table = estimator_with_outlier_rejection(bodies, parameters_to_estimate, observation_settings_list, propagator_settings,
+                                     observation_collection, gaia_batch.observation_table, 6)
+    # estimator = estimation_analysis.Estimator(
+    #     bodies=bodies,
+    #     estimated_parameters=parameters_to_estimate,
+    #     observation_settings=observation_settings_list,
+    #     propagator_settings=propagator_settings,
+    #     integrate_on_creation=True # necessary?
+    # )
+    # pod_input = estimation_analysis.EstimationInput(
+    #     observations_and_times=observation_collection,
+    #     convergence_checker=estimation.estimation_analysis.estimation_convergence_checker(
+    #         maximum_iterations=number_of_iterations
+    #     )
+    # )
+    # pod_input.define_estimation_settings(reintegrate_variational_equations=True)
+    #
+    # # Perform estimation
+    # pod_output = estimator.perform_estimation(pod_input)
 
     # Save results
     times = observation_collection.get_concatenated_observation_times()
     residuals_concatenated = observation_collection.get_concatenated_residuals()
+    print(len(residuals_concatenated))
+    print(len(observation_table))
     residual_array = np.column_stack((times, residuals_concatenated[::2], residuals_concatenated[1::2]))
-    observation_table = gaia_batch.observation_table
+    #observation_table = gaia_batch.observation_table
 
     if write_results_to_file:
         file_name = 'estimation' + str(mpc_number) + '.pkl'
