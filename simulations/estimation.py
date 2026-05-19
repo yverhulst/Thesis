@@ -154,7 +154,7 @@ def estimator_with_outlier_rejection(bodies,
 
         # Compute threshold values for rejection
         chi2_array = np.array(chi2_array)
-        chi2_max = max(chi2_array)
+        chi2_max = max(chi2_array[accepted_observation_flags])
         number_of_accepted_obs = len(np.argwhere(accepted_observation_flags).ravel())
         fudge_term = 400 * 1.2 ** (- number_of_accepted_obs)
         thres1 = 0.25 * chi2_max + fudge_term
@@ -404,7 +404,7 @@ def perform_estimation(
 
     # Set up the estimator
     pod_output, observation_table = estimator_with_outlier_rejection(bodies, parameters_to_estimate, observation_settings_list, propagator_settings,
-                                     observation_collection, gaia_batch.observation_table, 6)
+                                     observation_collection, gaia_batch.observation_table, 10)
     # estimator = estimation_analysis.Estimator(
     #     bodies=bodies,
     #     estimated_parameters=parameters_to_estimate,
