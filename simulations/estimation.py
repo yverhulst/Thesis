@@ -129,55 +129,57 @@ def estimator_with_outlier_rejection(bodies,
         if iter == max_iterations - 1:
             converged = True
 
+        if converged: # Skip the residual calculation and exit for loop
+            break
+
         # Mark new outliers
-        if not converged:
-            # Retrieve results
-            jacobian_matrix = pod_output.design_matrix
-            parameter_covariance = pod_output.covariance
-            residuals_array = observation_collection.get_concatenated_residuals().reshape(-1, 2)
+        # Retrieve results
+        jacobian_matrix = pod_output.design_matrix
+        parameter_covariance = pod_output.covariance
+        residuals_array = observation_collection.get_concatenated_residuals().reshape(-1, 2)
 
-           # assert np.array_equal(concat_times, np.sort(concat_times))
-           # assert len(jacobian_matrix) == 2 * len(concat_residuals)
-            chi2_array = [] # Store Chi^2 values for all individual observations
-            for i in range(len(residuals_array)):
+       # assert np.array_equal(concat_times, np.sort(concat_times))
+       # assert len(jacobian_matrix) == 2 * len(concat_residuals)
+        chi2_array = [] # Store Chi^2 values for all individual observations
+        for i in range(len(residuals_array)):
 
-                # Obtain the measurement covariance matrix (gamma_i)
-                measurement_indices = np.array([2*i, 2*i + 1])
-                single_measurement_covariance = measurement_covariance[np.ix_(measurement_indices, measurement_indices)]
+            # Obtain the measurement covariance matrix (gamma_i)
+            measurement_indices = np.array([2*i, 2*i + 1])
+            single_measurement_covariance = measurement_covariance[np.ix_(measurement_indices, measurement_indices)]
 
-                # Calculate residual covariance (gamma_chi)
-                partials = jacobian_matrix[measurement_indices, :]
-                if accepted_observation_flags[i]: # Measurement was accepted into the fit
-                    residual_covariance = single_measurement_covariance - partials @ parameter_covariance @ partials.T
-                else: # Measurement was not included in fit
-                    residual_covariance = single_measurement_covariance + partials @ parameter_covariance @ partials.T
+            # Calculate residual covariance (gamma_chi)
+            partials = jacobian_matrix[measurement_indices, :]
+            if accepted_observation_flags[i]: # Measurement was accepted into the fit
+                residual_covariance = single_measurement_covariance - partials @ parameter_covariance @ partials.T
+            else: # Measurement was not included in fit
+                residual_covariance = single_measurement_covariance + partials @ parameter_covariance @ partials.T
 
-                # Compute normalized residual value
-                residual_vector = residuals_array[i]
-                chi2 = residual_vector @ np.linalg.inv(residual_covariance) @ residual_vector.T
-                chi2_array.append(chi2)
+            # Compute normalized residual value
+            residual_vector = residuals_array[i]
+            chi2 = residual_vector @ np.linalg.inv(residual_covariance) @ residual_vector.T
+            chi2_array.append(chi2)
 
-            # Compute threshold values for rejection
-            chi2_array = np.array(chi2_array)
-            chi2_max = max(chi2_array[accepted_observation_flags])
-            number_of_accepted_obs = len(np.argwhere(accepted_observation_flags).ravel())
-            fudge_term = 400 * 1.2 ** (- number_of_accepted_obs)
-            thres1 = 0.25 * chi2_max + fudge_term
-            thres2 = chi2_rej + fudge_term
+        # Compute threshold values for rejection
+        chi2_array = np.array(chi2_array)
+        chi2_max = max(chi2_array[accepted_observation_flags])
+        number_of_accepted_obs = len(np.argwhere(accepted_observation_flags).ravel())
+        fudge_term = 400 * 1.2 ** (- number_of_accepted_obs)
+        thres1 = 0.25 * chi2_max + fudge_term
+        thres2 = chi2_rej + fudge_term
 
-            # Reject/accept measurements for the following iteration
-            # Loop over all observations
-            for i, chi2 in enumerate(chi2_array):
+        # Reject/accept measurements for the following iteration
+        # Loop over all observations
+        for i, chi2 in enumerate(chi2_array):
 
-                # Check if previously accepted measurement should be rejected
-                if accepted_observation_flags[i]:
-                    if chi2 > max(thres1, thres2):
-                        accepted_observation_flags[i] = False
+            # Check if previously accepted measurement should be rejected
+            if accepted_observation_flags[i]:
+                if chi2 > max(thres1, thres2):
+                    accepted_observation_flags[i] = False
 
-                # Check if measurement should be recovered
-                else:
-                    if chi2 < chi2_rec:
-                        accepted_observation_flags[i] = True
+            # Check if measurement should be recovered
+            else:
+                if chi2 < chi2_rec:
+                    accepted_observation_flags[i] = True
 
     # Filter all rejected observations from the observationCollection for post-processing
     times_to_filter = times_from_collection[~accepted_observation_flags]
