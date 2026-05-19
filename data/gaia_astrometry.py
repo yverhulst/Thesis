@@ -108,7 +108,8 @@ class GaiaQuery:
             )
 
             # Transit IDs for current asteroid
-            transit_ids_unique = np.unique(temp['transit_id'].to_numpy())
+            assert temp['transit_id'].is_monotonic_increasing # Ensure no faulty transit_ids
+            transit_ids_unique = pd.unique(temp['transit_id'])
 
             # Build covariance matrix
             measurement_covariance_matrix = [] # Matrix over full observation set
