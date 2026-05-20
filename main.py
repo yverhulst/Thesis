@@ -1,26 +1,50 @@
 from Code.simulations.estimation import perform_estimation
 from postprocessing.plotters import *
 from Code.postprocessing.helpers import residuals_radec_to_alac
-RAD_TO_ARCSEC = 206264.8
+
 
 ##################################
 # Generate/Load results
 ##################################
-residuals, table = perform_estimation(
-    779,
-    small_body_perturbations=0,
+# Options
+mpc_number = 779
+correct_photocenter = True
+small_body_perturbations = 1 # 16 most massive
+relativistic_bodies = ['Sun','Earth','Mercury','Venus','Moon','Mars','Jupiter','Saturn','Uranus','Neptune']
+
+# Run
+output = perform_estimation(
+    mpc_number=mpc_number,
+    correct_photocenter=correct_photocenter,
+    small_body_perturbations=small_body_perturbations,
+    relativistic_effects_body_list=relativistic_bodies,
 )
 
 ##################################
 # Plot results
 ##################################
+residuals_array_accepted, residuals_array_rejected, _, observation_table = output
+number_of_accepted_obs = len(residuals_array_accepted)
+number_of_rejected_obs = len(residuals_array_rejected)
+print(f'Number of accepted observations {number_of_accepted_obs}')
+print(f'Number of rejected observations {number_of_rejected_obs}')
 
-# Plot residuals for one asteroid
-residual_vector_alac = residuals_radec_to_alac(residuals, table) * RAD_TO_ARCSEC * 1000
-epochs = table['epoch'].to_numpy()
+# Convert to RA/DEC
+residuals_acc_alac = residuals_radec_to_alac(residuals_array_accepted, observation_table)
+residuals_rej_alac = residuals_radec_to_alac(residuals_array_rejected, observation_table)
 
-fig, axs = plt.subplots(1,2)
-plot_residual_over_time(epochs, residual_vector_alac[::2], title='AL', ax=axs[0])
-plot_residual_over_time(epochs, residual_vector_alac[1::2], title='AC', ax=axs[1])
+# Convert units to MAS
+RAD_TO_ARCSEC = 206264.8
+residuals_acc_alac[:, 1:] *= RAD_TO_ARCSEC * 1e3
+residuals_rej_alac[:, 1:] *= RAD_TO_ARCSEC * 1e3
 
+# Convert time to year
+epoch_to_yr = 1/(365.25*24*86400) + 2000
+residuals_acc_alac[:, 0] *= epoch_to_yr
+residuals_rej_alac[:, 0] *= epoch_to_yr
+
+# Plot residuals over time
+fig, ax = plt.subplots()
+plot_residual_over_time(residuals_acc_alac[:, 0], residuals_acc_alac[:,1], label='Accepted', marker='o', ax=ax, facecolors='none')
+plot_residual_over_time(residuals_rej_alac[:,0], residuals_rej_alac[:,1], label='Rejected', marker='x', ax=ax)
 plt.show()
