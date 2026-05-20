@@ -49,7 +49,7 @@ def estimator_with_outlier_rejection(bodies,
                                      propagator_settings,
                                      observation_collection,
                                      observation_table,
-                                     max_iterations = 6,
+                                     max_iterations = 10,
                                      chi2_rec=7,
                                      chi2_rej = 8):
     """
@@ -211,7 +211,8 @@ def perform_estimation(
         correct_photocenter: bool = True,
         relativistic_effects_body_list : list = ['Sun'],
         small_body_perturbations: int = 0,
-        write_results_to_file: bool = False,):
+        results_file_name: str = '',
+        ):
     """
     Run an orbit estimation on a single object
 
@@ -231,13 +232,13 @@ def perform_estimation(
     global_frame_orientation = 'J2000'
 
     # Load astrometry
-    # try: # From astroquery
-    #     gaia_batch = GaiaQuery()
-    #     gaia_batch.retrieve_data(mpc_number)
-    #
-    # except Exception as e:  # Load local files
-    gaia_batch = GaiaQuery(use_local_file_path=astrometry_local_path)
-    gaia_batch.retrieve_data(mpc_number)
+    try: # From astroquery
+        gaia_batch = GaiaQuery()
+        gaia_batch.retrieve_data(mpc_number)
+
+    except Exception as e:  # Load local files
+        gaia_batch = GaiaQuery(use_local_file_path=astrometry_local_path)
+        gaia_batch.retrieve_data(mpc_number)
 
     gaia_batch.filter(start_time, end_time)
     print('Gaia astrometry loaded...')
@@ -420,7 +421,7 @@ def perform_estimation(
         parameter_settings, bodies, propagator_settings
     )
 
-    # Set up the estimator
+    # Set up and run estimator
     observation_table = gaia_batch.observation_table
     pod_output, accepted_obs, rejected_obs = estimator_with_outlier_rejection(
         bodies=bodies,
@@ -431,18 +432,20 @@ def perform_estimation(
         observation_table=observation_table,
         max_iterations=10
     )
-    return accepted_obs, rejected_obs, observation_table
-    # # Save results
-    # times = observation_collection.get_concatenated_observation_times()
-    # residuals_concatenated = observation_collection.get_concatenated_residuals()
-    # print(len(residuals_concatenated))
-    # print(len(observation_table))
-    # residual_array = np.column_stack((times, residuals_concatenated[::2], residuals_concatenated[1::2]))
-    # #observation_table = gaia_batch.observation_table
-    #
-    # if write_results_to_file:
-    #     file_name = 'estimation' + str(mpc_number) + '.pkl'
-    #     with open(file_name, 'wb') as f:
-    #         pkl.dump((residual_array, observation_table), f)
-    #
-    # return residuals_concatenated, observation_table
+
+    # Save results
+    epochs_accepted_obs = np.array(accepted_obs.get_concatenated_observation_times())
+    epochs_rejected_obs = np.array(rejected_obs.get_concatenated_observation_times())
+    residuals_accepted_obs = accepted_obs.get_concatenated_residuals()
+    residuals_rejected_obs = rejected_obs.get_concatenated_residuals()
+    residuals_array_accepted = np.hstack((epochs_accepted_obs.reshape(-1,1), residuals_accepted_obs.reshape(-1,2)))
+    residuals_array_rejected = np.hstack((epochs_rejected_obs.reshape(-1,1), residuals_rejected_obs.reshape(-1,2)))
+    parameter_values = pod_output.parameter_history[:,-1]
+
+    output = (residuals_array_accepted, residuals_array_rejected, parameter_values, observation_table)
+    if len(results_file_name) != 0: # Write arrays to pickle
+        dir = 'output/'
+        with open(dir + results_file_name, 'wb') as f:
+            pkl.dump(output, f)
+
+    return output
