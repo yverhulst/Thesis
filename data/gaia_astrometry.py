@@ -302,11 +302,6 @@ class GaiaQuery:
         table['ra_error_random'] /= np.cos(table['dec'])
         table['ra_error_systematic'] /= np.cos(table['dec'])
 
-        # Add an entry for the rotation matrix to Along/Across scan
-        rotation_matrices = [np.array([[np.sin(pa), np.cos(pa)], [-np.cos(pa), np.sin(pa)]])
-                             for pa in table['position_angle_scan']]
-        table['rotation_matrix'] = rotation_matrices
-
         # Convert Gaia state vectors to SI, apply correction to position vectors due to time scale change
         pos_names = ['x_gaia', 'y_gaia', 'z_gaia', 'x_gaia_geocentric', 'y_gaia_geocentric', 'z_gaia_geocentric']
         table.loc[:, pos_names] *= ASTRONOMICAL_UNIT * TIME_SCALE_CORRECTION
