@@ -8,17 +8,21 @@ import pandas as pd
 def plot_residual_over_time(residual_times,
                             residuals,
                             label=None,
-                            xlabel=None,
-                            ylabel=None,
-                            title=None,
+                            xlabel='Epoch (y)',
+                            ylabel='Residual (mas)',
+                            title='Observation residuals',
                             color='red',
-                            ax=None):
+                            ax=None,
+                            marker='+',
+                            marker_size = 60,
+                            **kwargs):
     """
     Plot residual values over time
 
-    :param residual_times:
-    :param residuals:
-    :return:
+    Args:
+        residual_times: X-value (times)
+        residuals: Y-value (residuals)
+        label (str): Label to associate with residual values
     """
     if ax is None:
         fig, ax = plt.subplots()
@@ -26,15 +30,18 @@ def plot_residual_over_time(residual_times,
     ax.scatter(
         residual_times,
         residuals,
-        marker='+',
+        marker=marker,
         color=color,
-        s=60,
-        label=label
+        s=marker_size,
+        label=label,
+        **kwargs
     )
     ax.grid(True)
     ax.set_xlabel(xlabel)
     ax.set_ylabel(ylabel)
     ax.set_title(title)
+
+    ax.legend()
 
     return ax
 
