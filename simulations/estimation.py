@@ -8,7 +8,7 @@ from tudatpy.data.horizons import HorizonsQuery
 import pickle as pkl
 from tudatpy.constants import ASTRONOMICAL_UNIT
 from tudatpy.estimation.observations.observations_processing import observation_filter, ObservationFilterType
-
+from tudatpy.estimation.observations import create_filtered_observation_collection
 # other useful modules
 import numpy as np
 import pandas as pd
@@ -136,12 +136,15 @@ def estimator_with_outlier_rejection(bodies,
         # Retrieve results
         jacobian_matrix = pod_output.design_matrix
         parameter_covariance = pod_output.covariance
-        residuals_array = observation_collection.get_concatenated_residuals().reshape(-1, 2)
+        pre_fit_residuals = pod_output.residual_history[:, -1]
+        parameter_change = pod_output.parameter_history[:, -1] - pod_output.parameter_history[:, 0]
+        post_fit_residuals = pre_fit_residuals - jacobian_matrix @ parameter_change
+        post_fit_residuals = post_fit_residuals.reshape(-1,2)
 
        # assert np.array_equal(concat_times, np.sort(concat_times))
        # assert len(jacobian_matrix) == 2 * len(concat_residuals)
         chi2_array = [] # Store Chi^2 values for all individual observations
-        for i in range(len(residuals_array)):
+        for i in range(len(post_fit_residuals)):
 
             # Obtain the measurement covariance matrix (gamma_i)
             measurement_indices = np.array([2*i, 2*i + 1])
@@ -155,7 +158,7 @@ def estimator_with_outlier_rejection(bodies,
                 residual_covariance = single_measurement_covariance + partials @ parameter_covariance @ partials.T
 
             # Compute normalized residual value
-            residual_vector = residuals_array[i]
+            residual_vector = post_fit_residuals[i]
             chi2 = residual_vector @ np.linalg.inv(residual_covariance) @ residual_vector.T
             chi2_array.append(chi2)
 
@@ -182,13 +185,23 @@ def estimator_with_outlier_rejection(bodies,
                     accepted_observation_flags[i] = True
 
     # Filter all rejected observations from the observationCollection for post-processing
-    times_to_filter = times_from_collection[~accepted_observation_flags]
-    filter = observation_filter(ObservationFilterType.epochs_filtering, times_to_filter)
-    observation_collection.filter_observations(filter)
+    times_to_filter = times_from_collection[accepted_observation_flags]
+    filter_accepted = observation_filter(ObservationFilterType.epochs_filtering, times_to_filter, use_opposite_condition=True)
+    filter_rejected = observation_filter(ObservationFilterType.epochs_filtering, times_to_filter)
 
-    # Add a flag in original observation table for post-processing
+    observation_collection_accepted = create_filtered_observation_collection(
+        observation_collection, filter_accepted
+    )
+    observation_collection_rejected = create_filtered_observation_collection(
+        observation_collection, filter_rejected
+    )
+    assert (
+        len(observation_collection_accepted.get_concatenated_observation_times()) +
+        len(observation_collection_rejected.get_concatenated_observation_times()) ==
+        len(observation_collection.get_concatenated_observation_times())
+    )
     observation_table['accepted_in_fit'] = accepted_observation_flags
-    return pod_output, observation_table
+    return pod_output, observation_collection_accepted, observation_collection_rejected
 
 
 def perform_estimation(
@@ -408,37 +421,28 @@ def perform_estimation(
     )
 
     # Set up the estimator
-    pod_output, observation_table = estimator_with_outlier_rejection(bodies, parameters_to_estimate, observation_settings_list, propagator_settings,
-                                     observation_collection, gaia_batch.observation_table, 10)
-    # estimator = estimation_analysis.Estimator(
-    #     bodies=bodies,
-    #     estimated_parameters=parameters_to_estimate,
-    #     observation_settings=observation_settings_list,
-    #     propagator_settings=propagator_settings,
-    #     integrate_on_creation=True # necessary?
-    # )
-    # pod_input = estimation_analysis.EstimationInput(
-    #     observations_and_times=observation_collection,
-    #     convergence_checker=estimation.estimation_analysis.estimation_convergence_checker(
-    #         maximum_iterations=number_of_iterations
-    #     )
-    # )
-    # pod_input.define_estimation_settings(reintegrate_variational_equations=True)
+    observation_table = gaia_batch.observation_table
+    pod_output, accepted_obs, rejected_obs = estimator_with_outlier_rejection(
+        bodies=bodies,
+        parameters_to_estimate=parameters_to_estimate,
+        observation_model_settings=observation_settings_list,
+        propagator_settings=propagator_settings,
+        observation_collection=observation_collection,
+        observation_table=observation_table,
+        max_iterations=10
+    )
+    return accepted_obs, rejected_obs, observation_table
+    # # Save results
+    # times = observation_collection.get_concatenated_observation_times()
+    # residuals_concatenated = observation_collection.get_concatenated_residuals()
+    # print(len(residuals_concatenated))
+    # print(len(observation_table))
+    # residual_array = np.column_stack((times, residuals_concatenated[::2], residuals_concatenated[1::2]))
+    # #observation_table = gaia_batch.observation_table
     #
-    # # Perform estimation
-    # pod_output = estimator.perform_estimation(pod_input)
-
-    # Save results
-    times = observation_collection.get_concatenated_observation_times()
-    residuals_concatenated = observation_collection.get_concatenated_residuals()
-    print(len(residuals_concatenated))
-    print(len(observation_table))
-    residual_array = np.column_stack((times, residuals_concatenated[::2], residuals_concatenated[1::2]))
-    #observation_table = gaia_batch.observation_table
-
-    if write_results_to_file:
-        file_name = 'estimation' + str(mpc_number) + '.pkl'
-        with open(file_name, 'wb') as f:
-            pkl.dump((residual_array, observation_table), f)
-
-    return residuals_concatenated, observation_table
+    # if write_results_to_file:
+    #     file_name = 'estimation' + str(mpc_number) + '.pkl'
+    #     with open(file_name, 'wb') as f:
+    #         pkl.dump((residual_array, observation_table), f)
+    #
+    # return residuals_concatenated, observation_table
