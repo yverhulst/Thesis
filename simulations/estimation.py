@@ -8,7 +8,7 @@ from tudatpy.data.horizons import HorizonsQuery
 import pickle as pkl
 from tudatpy.constants import ASTRONOMICAL_UNIT
 from tudatpy.estimation.observations.observations_processing import observation_filter, ObservationFilterType
-from tudatpy.estimation.observations import create_filtered_observation_collection
+from tudatpy.estimation.observations import create_filtered_observation_collection, create_new_observation_collection
 # other useful modules
 import numpy as np
 import pandas as pd
@@ -43,118 +43,96 @@ kernels_to_load = ['de440.bsp',
 for kernel in kernels_to_load:
     spice.load_kernel(kernel_file_path + kernel)
 
-def estimator_with_outlier_rejection(bodies,
-                                     parameters_to_estimate,
-                                     observation_model_settings,
-                                     propagator_settings,
-                                     observation_collection,
-                                     observation_table,
-                                     max_iterations = 10,
-                                     chi2_rec=7,
-                                     chi2_rej = 8):
+class EstimatorWithOutlierRejection:
     """
-    Function that acts as the estimator but rejects outliers in the process, according to Carpino et al. (2003)
-
-    Args:
-        bodies: SystemofBodies object
-        parameters_to_estimate: Parameter settings
-        observation_model_settings: Observation model settings
-        propagator_settings: Propagator settings
-        observation_collection: Observation collection object (input)
-        observation_table: Observation table object that matches observation collection
-        max_iterations: Maximum number of iterations
-        chi2_rec: Chi^2 recovery threshold
-        chi2_rej: Chi^2 rejection threshold
+    Object acting as the estimator, performing outlier rejecting internally according to Carpino (2003)
     """
-    # Input checks
-    assert chi2_rec <= chi2_rej, 'chi2 recovery cannot exceed chi2 rejection'
-    times_from_collection = np.array(observation_collection.get_concatenated_observation_times())
-    assert np.array_equal(
-        times_from_collection, observation_table['epoch'].to_numpy()
-    ), 'Observation collection and table mismatch'
+    def __init__(self,
+                 tudat_estimator: estimation_analysis.Estimator,
+                 observation_collection,
+                 chi2_rec: float = 7,
+                 chi2_rej: float = 8):
+        """
+        Object acting as the estimator, performing outlier rejecting internally according to Carpino (2003)
 
-    # Recover full measurement covariance matrix from observation Collection
-    weight_matrix = observation_collection.get_concatenated_weight_matrix().toarray()
-    measurement_covariance = np.linalg.inv(weight_matrix)
-  #  assert len(measurement_covariance) == 2 * len(times_from_collection)
+        Args:
+            tudat_estimator (Estimator): Regular Tudat estimator object
+            observation_collection: Observation collection input to the estimator
+            chi2_rec (float): Chi^2 recovery threshold
+            chi2_rej (float): Chi^2 rejection threshold
+        """
+        assert chi2_rec <= chi2_rej, "Chi2 recovery cannot exceed rejection threshold"
+        # Assign properties
+        self.estimator = tudat_estimator
+        self.observation_collection = observation_collection
+        self.chi2_rec = chi2_rec
+        self.chi2_rej = chi2_rej
 
-    # Array that holds boolean if measurement is accepted
-    number_of_obs = len(times_from_collection)
-    accepted_observation_flags = np.full(number_of_obs, True) # First, all measurement accepted
+        # Recover weight/covariance matrix from observation collection
+        weight_matrix = observation_collection.get_concatenated_weight_matrix().toarray()
+        self.measurement_covariance = np.linalg.inv(weight_matrix)
 
-    converged = False
-    # Start estimation
-    for iter in range(max_iterations):
 
-        # Set up the estimator
-        estimator = estimation_analysis.Estimator(
-            bodies=bodies,
-            estimated_parameters=parameters_to_estimate, # Gets updated automatically after perform_estimation
-            observation_settings=observation_model_settings,
-            propagator_settings=propagator_settings,
+    def _get_weight_matrix(self,
+                            accepted_observation_flags):
+        """
+        Re-calculate the weight matrix for the included observations, and add empty rows/columns to exclude
+        rejected observations from the least-squares fit.
+
+        Args:
+            accepted_observation_flags (np.ndarray): Array of accepted observations flags
+        """
+        accepted_obs_indices = np.argwhere(
+            np.repeat(accepted_observation_flags, 2)  # Repeat necessary because covariance is of size 2Nx2N
         )
+        accepted_obs_indices = accepted_obs_indices.ravel()
 
-        # After first iteration, start outlier rejection process
-        if iter != 0:
-            # Get matrix indices of accepted observations
-            accepted_obs_indices = np.argwhere(
-                np.repeat(accepted_observation_flags,2) # Repeat necessary because covariance is of size 2Nx2N
-            )
-            accepted_obs_indices = accepted_obs_indices.ravel()
+        # Create a submatrix for the covariance of only the accepted observations
+        ix = np.ix_(accepted_obs_indices, accepted_obs_indices)  # Selects rows and columns with these indices
+        measurement_covariance_accepted = self.measurement_covariance[ix]
 
-            # Create a submatrix for the covariance of only the accepted observations
-            ix = np.ix_(accepted_obs_indices,accepted_obs_indices) # Selects rows and columns with these indices
-            measurement_covariance_accepted = measurement_covariance[ix]
+        # Get weight matrix of the accepted measurements and cast back into original 2Nx2N shape
+        weight_matrix_accepted = np.linalg.inv(measurement_covariance_accepted)
+        weight_matrix_new = np.zeros_like(self.measurement_covariance)
+        weight_matrix_new[ix] = weight_matrix_accepted
 
-            # Get weight matrix of the accepted measurements and cast back into original 2Nx2N shape
-            weight_matrix_accepted = np.linalg.inv(measurement_covariance_accepted)
-            weight_matrix_new = np.zeros_like(weight_matrix)
-            weight_matrix_new[ix] = weight_matrix_accepted
+        # Force symmetry in weight matrix
+        weight_matrix_new = 0.5 * (weight_matrix_new + weight_matrix_new.T)
 
-            # Force symmetry in weight matrix
-            weight_matrix_new = 0.5 * (weight_matrix_new + weight_matrix_new.T)
-            observation_collection.set_full_weight_matrix(weight_matrix_new)
+        return weight_matrix_new
 
-        # Define estmiation input
-        pod_input = estimation_analysis.EstimationInput(
-            observations_and_times=observation_collection,
-            convergence_checker=estimation.estimation_analysis.estimation_convergence_checker(
-                maximum_iterations=1 # Iterations are handled externally
-            )
-        )
+    def _get_chi2_values(self,
+                            jacobian_matrix: np.ndarray,
+                            parameter_covariance: np.ndarray,
+                            pre_fit_residuals: np.ndarray,
+                            parameter_delta: np.ndarray,
+                            accepted_observation_flags: np.ndarray,):
+        """
+        Calculate Chi^2 (normalized squared residual) values of each observation
 
-        # Perform estimation
-        pod_output = estimator.perform_estimation(pod_input)
+        Args:
+            jacobian_matrix (np.ndarray): Jacobian (design) matrix
+            parameter_covariance (np.ndarray): Parameter covariance matrix (A^TWA)
+            pre_fit_residuals (np.ndarray): Pre-fit residuals (wrt the reference orbit)
+            parameter_delta (np.ndarray): Least-squares update to the estimated parameters
+            accepted_observation_flags (np.ndarray): Array of accepted observations flags
+        """
+        # Calculate the post-fit residuals (residuals wrt. the least-squares orbit)
+        post_fit_residuals = pre_fit_residuals - jacobian_matrix @ parameter_delta # linear approximation
+        post_fit_residuals = post_fit_residuals.reshape(-1, 2)
 
-        if iter == max_iterations - 1:
-            converged = True
-
-        if converged: # Skip the residual calculation and exit for loop
-            break
-
-        # Mark new outliers
-        # Retrieve results
-        jacobian_matrix = pod_output.design_matrix
-        parameter_covariance = pod_output.covariance
-        pre_fit_residuals = pod_output.residual_history[:, -1]
-        parameter_change = pod_output.parameter_history[:, -1] - pod_output.parameter_history[:, 0]
-        post_fit_residuals = pre_fit_residuals - jacobian_matrix @ parameter_change
-        post_fit_residuals = post_fit_residuals.reshape(-1,2)
-
-       # assert np.array_equal(concat_times, np.sort(concat_times))
-       # assert len(jacobian_matrix) == 2 * len(concat_residuals)
-        chi2_array = [] # Store Chi^2 values for all individual observations
+        chi2_array = []  # Store Chi^2 values for all individual observations
         for i in range(len(post_fit_residuals)):
 
             # Obtain the measurement covariance matrix (gamma_i)
-            measurement_indices = np.array([2*i, 2*i + 1])
-            single_measurement_covariance = measurement_covariance[np.ix_(measurement_indices, measurement_indices)]
+            measurement_indices = np.array([2 * i, 2 * i + 1])
+            single_measurement_covariance = self.measurement_covariance[np.ix_(measurement_indices, measurement_indices)]
 
             # Calculate residual covariance (gamma_chi)
             partials = jacobian_matrix[measurement_indices, :]
-            if accepted_observation_flags[i]: # Measurement was accepted into the fit
+            if accepted_observation_flags[i]:  # Measurement was accepted into the fit
                 residual_covariance = single_measurement_covariance - partials @ parameter_covariance @ partials.T
-            else: # Measurement was not included in fit
+            else:  # Measurement was not included in fit
                 residual_covariance = single_measurement_covariance + partials @ parameter_covariance @ partials.T
 
             # Compute normalized residual value
@@ -162,46 +140,123 @@ def estimator_with_outlier_rejection(bodies,
             chi2 = residual_vector @ np.linalg.inv(residual_covariance) @ residual_vector.T
             chi2_array.append(chi2)
 
-        # Compute threshold values for rejection
         chi2_array = np.array(chi2_array)
+        return chi2_array
+
+    def _get_accepted_observations(self,
+                                   accepted_observation_flags,
+                                   chi2_array,):
+        """
+        Compare computed chi^2 values against threshold to reject/recover observations
+
+        Args:
+            accepted_observation_flags (np.ndarray): Array of accepted observations flags
+            chi2_array (np.ndarray): Array of computed chi^2 values
+
+        Returns:
+            np.ndarray: Updated array of accepted observations
+        """
+        # Compute threshold values
         chi2_max = max(chi2_array[accepted_observation_flags])
         number_of_accepted_obs = len(np.argwhere(accepted_observation_flags).ravel())
         fudge_term = 400 * 1.2 ** (- number_of_accepted_obs)
         thres1 = 0.25 * chi2_max + fudge_term
-        thres2 = chi2_rej + fudge_term
+        thres2 = self.chi2_rej + fudge_term
 
-        # Reject/accept measurements for the following iteration
         # Loop over all observations
+        updated_flags = accepted_observation_flags.copy()
         for i, chi2 in enumerate(chi2_array):
 
             # Check if previously accepted measurement should be rejected
             if accepted_observation_flags[i]:
                 if chi2 > max(thres1, thres2):
-                    accepted_observation_flags[i] = False
+                    updated_flags[i] = False
 
             # Check if measurement should be recovered
             else:
-                if chi2 < chi2_rec:
-                    accepted_observation_flags[i] = True
+                if chi2 < self.chi2_rec:
+                    updated_flags[i] = True
 
-    # Filter all rejected observations from the observationCollection for post-processing
-    times_to_filter = times_from_collection[accepted_observation_flags]
-    filter_accepted = observation_filter(ObservationFilterType.epochs_filtering, times_to_filter, use_opposite_condition=True)
-    filter_rejected = observation_filter(ObservationFilterType.epochs_filtering, times_to_filter)
+        return updated_flags
 
-    observation_collection_accepted = create_filtered_observation_collection(
-        observation_collection, filter_accepted
-    )
-    observation_collection_rejected = create_filtered_observation_collection(
-        observation_collection, filter_rejected
-    )
-    assert (
-        len(observation_collection_accepted.get_concatenated_observation_times()) +
-        len(observation_collection_rejected.get_concatenated_observation_times()) ==
-        len(observation_collection.get_concatenated_observation_times())
-    )
-    observation_table['accepted_in_fit'] = accepted_observation_flags
-    return pod_output, observation_collection_accepted, observation_collection_rejected
+    def perform_estimation(self,
+                           iterations: int =10):
+        """
+        Perform estimation with outlier rejection
+
+        Args:
+            iterations (int): Number of iterations in the estimation
+
+        Returns:
+            EstimationOutput: Output object of the tudat estimator
+            ObservationCollection: Observation collection of accepted observations
+            ObservationCollection: Observation collection of rejected observations
+        """
+        # Initialize values
+        observation_times = np.array(self.observation_collection.get_concatenated_observation_times())
+        number_of_obs = len(observation_times)
+        accepted_observation_flags = np.full(number_of_obs, True)  # First, all measurement accepted
+
+        converged = False
+        for iter in range(iterations):
+
+            # Exclude observations by adjusting weight matrix
+            modified_observation_collection = create_new_observation_collection(self.observation_collection)
+            weight_matrix_update = self._get_weight_matrix(accepted_observation_flags)
+            modified_observation_collection.set_full_weight_matrix(weight_matrix_update) # Overwrite original weight matrix
+
+            # Define estmiation input
+            pod_input = estimation_analysis.EstimationInput(
+                observations_and_times=modified_observation_collection,
+                convergence_checker=estimation.estimation_analysis.estimation_convergence_checker(
+                    maximum_iterations=1  # Iterations are handled externally
+                )
+            )
+
+            # Perform estimation
+            pod_output = self.estimator.perform_estimation(pod_input)
+
+            # Check for convergence
+            if iter == iterations - 1:
+                converged = True
+
+            if converged:  # Skip the residual calculation and exit for loop
+                break
+
+            # Calculate chi^2 values
+            pre_fit_residuals = pod_output.residual_history[:,-1]
+            parameter_change = pod_output.parameter_history[:, -1] - pod_output.parameter_history[:, 0]
+            chi2_array = self._get_chi2_values(
+                pod_output.design_matrix,
+                pod_output.covariance,
+                pre_fit_residuals,
+                parameter_change,
+                accepted_observation_flags,
+            )
+
+            # Select observations to reject
+            accepted_observation_flags = self._get_accepted_observations(accepted_observation_flags, chi2_array)
+
+        # Save results
+        # Filter all rejected observations from the observationCollection for post-processing
+        times_to_filter = observation_times[accepted_observation_flags]
+        filter_accepted = observation_filter(ObservationFilterType.epochs_filtering, times_to_filter,
+                                             use_opposite_condition=True)
+        filter_rejected = observation_filter(ObservationFilterType.epochs_filtering, times_to_filter)
+
+        observation_collection_accepted = create_filtered_observation_collection(
+            modified_observation_collection, filter_accepted # Note these are pre-fit residuals
+        )
+        observation_collection_rejected = create_filtered_observation_collection(
+            modified_observation_collection, filter_rejected
+        )
+        assert (
+                len(observation_collection_accepted.get_concatenated_observation_times()) +
+                len(observation_collection_rejected.get_concatenated_observation_times()) ==
+                len(self.observation_collection.get_concatenated_observation_times())
+        )
+        #observation_table['accepted_in_fit'] = accepted_observation_flags
+        return pod_output, observation_collection_accepted, observation_collection_rejected
 
 
 def perform_estimation(
@@ -424,15 +479,20 @@ def perform_estimation(
 
     # Set up and run estimator
     observation_table = gaia_batch.observation_table
-    pod_output, accepted_obs, rejected_obs = estimator_with_outlier_rejection(
+
+    estimator = estimation_analysis.Estimator(
         bodies=bodies,
-        parameters_to_estimate=parameters_to_estimate,
-        observation_model_settings=observation_settings_list,
+        estimated_parameters=parameters_to_estimate,
+        observation_settings=observation_settings_list,
         propagator_settings=propagator_settings,
-        observation_collection=observation_collection,
-        observation_table=observation_table,
-        max_iterations=10
     )
+    estimator_with_outliers = EstimatorWithOutlierRejection(
+        tudat_estimator=estimator,
+        observation_collection=observation_collection,
+        chi2_rej=8,
+        chi2_rec=7
+    )
+    pod_output, accepted_obs, rejected_obs = estimator_with_outliers.perform_estimation(iterations=10)
 
     # Save results
     epochs_accepted_obs = np.array(accepted_obs.get_concatenated_observation_times())
