@@ -6,99 +6,128 @@ import pandas as pd
 from tudatpy.data.sbdb import SBDBquery
 from tudatpy.constants import SPEED_OF_LIGHT
 
-def photocenter_offset_spherical(table: pd.DataFrame,
-                                 bodies):
+def _retrieve_asteroid_diameter(mpc_number):
     """
-    Estimate the photocenter offset assuming a spherical shape with isotropic scattering properties.
-    State vectors to calculate the solar phase angle are retrieved from JPL Horizons
+    Retrieve asteroid diameter from JPL SBDB
 
-    :table: DataFrame containing the astrometry for one object only
-    :return:
+    Args:
+        mpc_number (int): MPC number of asteroid:
+
+    Returns:
+        float: Diameter in meters
     """
-    cot = lambda x: np.cos(x) / np.sin(x)
-
-    # Retrieve asteroid diameter from SBDB
-    mpc_number = table['number_mp'].iloc[0]
+    # Query SBDB
     sbdb = SBDBquery(mpc_number)
 
-    # Get the diameter straight from SBDB
+    # Option 1: diameter is in SBDB
     try:
-        diameter = sbdb.diameter # Meters
-    # Calculate from magnitude if not available
+        diameter = sbdb.diameter  # Meters
+
     except ValueError:
+
+        # Option 2: approximate from H magnitude
         try:
             magnitude_absolute = sbdb.query['phys_par']['H']
-            diameter = 1329000 / np.sqrt(0.125) * 10 ** (-0.2 * magnitude_absolute) # Meters
-        # Assume diameter of zero (no offset)
-        except ValueError:
+            diameter = 1329000 / np.sqrt(0.125) * 10 ** (-0.2 * magnitude_absolute)  # Meters
+
+        except ValueError: # Assume zero diameter if no data available
             diameter = 0
             print(f'No diameter for object {mpc_number}')
 
-    # Retrieve asteroid state once per transit from Horizons
-    table_transit_only = table.drop_duplicates(subset=['transit_id'])
+    return diameter
 
-    # Retrieve ephemeris
-    asteroid_ephemeris = bodies.get(str(mpc_number)).ephemeris
-    asteroid_ssb = []
-    for epoch in table_transit_only['epoch']:
-        asteroid_ssb.append(
-            asteroid_ephemeris.cartesian_position(epoch)
+
+def _calculate_spherical_pco_frac(solar_phase_angle):
+    """
+    Calculate photocenter offset fraction of the asteroid radius for the spherical case
+    Args:
+        solar_phase_angle:
+
+    Returns:
+        float: Photocenter offset fraction
+    """
+    cot = lambda x: np.cos(x) / np.sin(x)
+    num = 2 * (np.sin(solar_phase_angle) + (np.pi - solar_phase_angle) * np.cos(solar_phase_angle))
+    denom = 3 * np.pi * (
+            cot(solar_phase_angle / 2) - np.sin(solar_phase_angle / 2) * np.log(cot(solar_phase_angle / 4)))
+    return num / denom
+
+def photocenter_offset_spherical(mpc_number: int,
+                                 table: pd.DataFrame,
+                                 bodies):
+    """
+    Estimate the photocenter offset assuming a spherical shape with isotropic scattering properties.
+
+    Args:
+        mpc_number (int): MPC number of asteroid to calculate corrections for
+        table (pd.DataFrame): observation table dataframe containing observations for mpc_number
+        bodies (SystemOfBodies): bodies object which contains Gaia, asteroid and solar ephemeris
+    """
+    unit = lambda vec: vec / np.linalg.norm(vec)
+
+    # Get asteroid diameter
+    diameter = _retrieve_asteroid_diameter(mpc_number)
+
+    # Take one observation per transit as geometry is approx constant over 39 sec
+    table_reduced = table[table['number_mp'] == mpc_number].drop_duplicates(subset='transit_id', ignore_index=True)
+
+    # Retrieve heliocentric positions of asteroid and Gaia
+    asteroid_ephemeris = bodies.get(str(mpc_number)).ephemeris # WRT SSB
+    sun_ephemeris = bodies.get('Sun').ephemeris # WRT SSB
+    asteroid_wrt_sun = [] # Position of asteroid wrt. the sun
+    gaia_wrt_sun = []
+    for i, row in table_reduced.iterrows():
+        asteroid_wrt_sun.append(
+            asteroid_ephemeris.cartesian_position(row['epoch']) - sun_ephemeris.cartesian_position(row['epoch'])
         )
-        # Note: states are w.r.t. SSB. Strictly speaking they should be wrt the sun.
-    asteroid_ssb = np.array(asteroid_ssb)
+        gaia_wrt_sun.append(
+            row[['x_gaia', 'y_gaia', 'z_gaia']].to_numpy() - sun_ephemeris.cartesian_position(row['epoch'])
+        ) # Note: Gaia positions wrt SSB are from INPOP19a, slightly different SSB than DE441
+    asteroid_wrt_sun = np.array(asteroid_wrt_sun)
+    gaia_wrt_sun = np.array(gaia_wrt_sun)
+    asteroid_wrt_gaia = asteroid_wrt_sun - gaia_wrt_sun
 
-    # Gaia barycentric states
-    gaia_ssb = table_transit_only[['x_gaia', 'y_gaia', 'z_gaia']].to_numpy()
+    # Corrections to RA/DEC observations
+    ra_corr_list = []
+    dec_corr_list = []
+    solar_phase_angle_list = [] # Save for post-processing
 
-    # Get gaia centric asteroid states
-    asteroid_gaia_centric = asteroid_ssb - gaia_ssb # Columns X, Y, Z
-    asteroid_gaia_centric_unit = asteroid_gaia_centric / ( # \rho hat
-        np.linalg.norm(asteroid_gaia_centric, axis=1).reshape(-1, 1))
-    asteroid_ssb_unit = asteroid_ssb / np.linalg.norm(asteroid_ssb, axis=1).reshape(-1, 1) # \r hat
+    # Loop over the unique transit observations
+    for i, row in table_reduced.iterrows():
 
-    # Loop over observations at the transit level
-    ra_offset_list = []
-    dec_offset_list = []
-    solar_phase_angle_list = []
+        # Get direction vectors for current epoch
+        asteroid_wrt_gaia_unit = unit(asteroid_wrt_gaia[i]) # rho_hat
+        asteroid_wrt_sun_unit = unit(asteroid_wrt_sun[i]) # r_hat
+        asteroid_wrt_gaia_dist = np.linalg.norm(asteroid_wrt_gaia[i])
 
-    for ii in range(len(table_transit_only)):
-        # Calculate solar phase angle for current observations time
         solar_phase_angle = np.arccos(
-            np.dot(asteroid_gaia_centric_unit[ii], asteroid_ssb_unit[ii])
+            np.dot(asteroid_wrt_gaia_unit, asteroid_wrt_sun_unit)
         )
+        offset_frac = _calculate_spherical_pco_frac(solar_phase_angle)
+        offset_norm = diameter / 2 * offset_frac # D_L-S
 
-        # Calculate offset vector
-        upper = 2 * (np.sin(solar_phase_angle) + (np.pi - solar_phase_angle) * np.cos(solar_phase_angle))
-        lower = 3 * np.pi * (
-                    cot(solar_phase_angle / 2) - np.sin(solar_phase_angle / 2) * np.log(cot(solar_phase_angle / 4)))
-        offset_norm = diameter / 2 * upper / lower # D_L-S in paper
+        offset_dir = - (asteroid_wrt_sun_unit - np.dot(asteroid_wrt_sun_unit, asteroid_wrt_gaia_unit)
+                        * asteroid_wrt_gaia_unit) / np.sin(solar_phase_angle)
+        offset_vec = offset_norm / asteroid_wrt_gaia_dist * offset_dir # vector t
 
-        offset_dir = - (asteroid_ssb_unit[ii] - np.dot(asteroid_ssb_unit[ii], asteroid_gaia_centric_unit[ii])
-                        * asteroid_gaia_centric_unit[ii]) / np.sin(solar_phase_angle)
-        offset_vec = offset_norm / np.linalg.norm(asteroid_gaia_centric[ii]) * offset_dir
-
-        # Calculate corrections
-        ra, dec = table_transit_only.iloc[ii][['ra', 'dec']]
+        # Calculate unit vector directions of increasing RA and DEC
+        ra, dec = row[['ra', 'dec']]
         dir_ra = np.array([-np.sin(ra), np.cos(ra), 0])
         dir_dec = np.array([-np.sin(dec) * np.cos(ra), -np.sin(dec) * np.sin(ra), np.cos(dec)])
 
-        ra_offset = np.dot(offset_vec, dir_ra) / np.cos(dec) # RA offset is \Delta RA * cos(DEC)
-        dec_offset = np.dot(offset_vec, dir_dec)
+        # Corrections are negative since they are subtracted from the true observations
+        ra_corr = -np.dot(offset_vec, dir_ra) / np.cos(dec) # RA offset is \Delta RA * cos(DEC)
+        dec_corr = -np.dot(offset_vec, dir_dec)
 
-        # Retrieve number of observations in the transit to create offset vectors
-        transit_id = table_transit_only['transit_id'].iloc[ii]
+        # Apply corrections across all obs in a transit
+        transit_id = row['transit_id']
         transit_length = len(table[table['transit_id'] == transit_id])
-
-        # Save results and output
-        ra_offset_list.extend([ra_offset] * transit_length)
-        dec_offset_list.extend([dec_offset] * transit_length)
+        ra_corr_list.extend([ra_corr] * transit_length)
+        dec_corr_list.extend([dec_corr] * transit_length)
         solar_phase_angle_list.extend([solar_phase_angle] * transit_length)
 
-    output = (
-        np.column_stack((ra_offset_list, dec_offset_list)),
-        solar_phase_angle_list, # Output solar phase angle for post-processing
-    )
-    return output
+    return np.column_stack((ra_corr_list, dec_corr_list)), solar_phase_angle_list
+
 
 def relativistic_light_deflection(table: pd.DataFrame,
                                   bodies,
