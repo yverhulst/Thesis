@@ -335,6 +335,7 @@ def perform_estimation(
 
     # Apply corrections
     gaia_batch.correct_observations(
+        mpc_number,
         bodies, # Must contain pre-loaded ephemerides
         relativistic_effects_body_list, # All light-bending bodies must have ephemeris loaded
         correct_photocenter=correct_photocenter
