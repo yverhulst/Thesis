@@ -12,7 +12,8 @@ from tudatpy.dynamics.environment_setup import ephemeris
 from datetime import datetime
 from scipy.linalg import block_diag
 from scipy.constants import arcsec
-from Code.data.observation_corrections import photocenter_offset_spherical, relativistic_light_deflection
+from Code.data.photocenter_correction import photocenter_offset_spherical
+from Code.data.light_deflection_correction import relativistic_light_deflection
 import os
 
 # Time scale correction due to TCB to TDB conversion TODO check if Tudat uses TDB-compatible grav. parameters
@@ -165,34 +166,38 @@ class GaiaQuery:
         return observation_collection
 
     def correct_observations(self,
+                             mpc_numbers,
                              bodies,
                              light_bending_bodies=None,
                              correct_photocenter=True):
         """
         Apply corrections to the observations (in-place).
 
-        :param bodies: SystemOfBodies object
-        :param correct_photocenter: Apply an approximate photocenter offset correction
-        :param light_bending_bodies: Apply a light bending correction for these bodies
+        Args:
+            mpc_numbers: List of asteroids to apply corrections to
+            bodies (SystemOfBodies): Bodies object which must have appropriate ephemerides loaded
+            light_bending_bodies (list): Body objects which exert relativistic light bending
+            correct_photocenter (bool): Apply a photocenter correction
 
-        :return:
+        Returns:
+            None
         """
-        # Loop over all asteroids
-        for mpc_number in self._mpc_numbers:
-            mask = self.observation_table['number_mp'] == mpc_number
-            temp = self.observation_table[mask] # Table containing current asteroid observations
+        if not isinstance(mpc_numbers, list):
+            mpc_numbers = [mpc_numbers]
 
-            # Apply light-bending corrections
-            if light_bending_bodies is not None:
-                light_bending_offsets = relativistic_light_deflection(temp, bodies, light_bending_bodies)
-                self._table.loc[mask, ['ra', 'dec']] += light_bending_offsets
+        for mpc_number in mpc_numbers:
 
             # Apply photocenter corrections to the table
             if correct_photocenter:
-                photocenter_offsets, solar_phase_angles = photocenter_offset_spherical(temp, bodies)
-                self._table.loc[mask, ['ra', 'dec']] -= photocenter_offsets
-                self._table.loc[mask, 'solar_phase_angle'] = solar_phase_angles # For post-processing
+                photocenter_corrections, _ = photocenter_offset_spherical(mpc_number,self.observation_table, bodies)
+                self._table.loc[self._table['number_mp'] == mpc_number, ['ra', 'dec']] += photocenter_corrections
+              #  self._table.loc[mask, 'solar_phase_angle'] = solar_phase_angles  # For post-processing
 
+            # Apply light-bending corrections
+            if light_bending_bodies is not None:
+                light_bending_offsets = relativistic_light_deflection(mpc_number, self.observation_table,
+                                            bodies, light_bending_bodies)
+                self._table.loc[self._table['number_mp'] == mpc_number, ['ra', 'dec']] += light_bending_offsets
 
     def retrieve_data(self,
                       mpc_numbers: list[int]):
