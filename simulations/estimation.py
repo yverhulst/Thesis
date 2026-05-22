@@ -158,6 +158,7 @@ class EstimatorWithOutlierRejection:
         # Compute threshold values
         chi2_max = max(chi2_array[accepted_observation_flags])
         number_of_accepted_obs = accepted_observation_flags.sum()
+        total_number_of_obs = len(accepted_observation_flags)
         fudge_term = 400 * 1.2 ** (- number_of_accepted_obs)
         thres1 = 0.25 * chi2_max + fudge_term
         thres2 = self.chi2_rej + fudge_term
@@ -168,7 +169,7 @@ class EstimatorWithOutlierRejection:
         recover_observation_flags = ~accepted_observation_flags & (chi2_array < self.chi2_rec)
 
         # Limit number of rejections if larger than 20% of total number of available observations
-        max_number_of_rejections = int(0.2 * number_of_accepted_obs)
+        max_number_of_rejections = int(0.2 * total_number_of_obs)
         number_of_rejected_obs = reject_observation_flags.sum()
         if number_of_rejected_obs > max_number_of_rejections:
             # Get new observation indices to reject
