@@ -27,10 +27,9 @@ sb441_asteroids = pd.read_csv('data/ephemerides/sb441gm.txt',
                               delimiter=' ',
                               names=['designation','mpc_number','spkid','gm'],
                               na_values='?')
-sb441_asteroids = sb441_asteroids.sort_values(by='gm', ascending=False) # Sort highest to lowest mass
 sb441_asteroids['gm'] *= ASTRONOMICAL_UNIT ** 3 / 86400 ** 2 # Convert to SI
 kernel_file_path = 'data/ephemerides/'
-kernels_to_load = ['de440.bsp',
+kernels_to_load = ['de441.bsp',
                    'gm_de440.tpc',
                    'jup348.bsp',
                    'mar099s.bsp',
@@ -368,8 +367,8 @@ def perform_estimation(
 
         for ii in range(max_idx):
             desig, sb_mpc, spkid, gm = sb441_asteroids.iloc[ii]
-            name = sb_mpc if pd.notna(sb_mpc) else desig
-            if str(name) == str(mpc_number):
+            name = int(sb_mpc) if pd.notna(sb_mpc) else desig
+            if name == mpc_number:
                 continue  # Body is being estimated
             perturbing_bodies.append(str(name))
             body_settings.add_empty_settings(str(name))
@@ -492,7 +491,7 @@ def perform_estimation(
         chi2_rej=8,
         chi2_rec=7
     )
-    pod_output, accepted_obs, rejected_obs = estimator_with_outliers.perform_estimation(iterations=10)
+    pod_output, accepted_obs, rejected_obs = estimator_with_outliers.perform_estimation(iterations=15)
 
     # Save results
     epochs_accepted_obs = np.array(accepted_obs.get_concatenated_observation_times())
