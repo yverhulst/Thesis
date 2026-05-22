@@ -157,24 +157,29 @@ class EstimatorWithOutlierRejection:
         """
         # Compute threshold values
         chi2_max = max(chi2_array[accepted_observation_flags])
-        number_of_accepted_obs = len(np.argwhere(accepted_observation_flags).ravel())
+        number_of_accepted_obs = accepted_observation_flags.sum()
         fudge_term = 400 * 1.2 ** (- number_of_accepted_obs)
         thres1 = 0.25 * chi2_max + fudge_term
         thres2 = self.chi2_rej + fudge_term
 
-        # Loop over all observations
+        # Get update flags
         updated_flags = accepted_observation_flags.copy()
-        for i, chi2 in enumerate(chi2_array):
+        reject_observation_flags = accepted_observation_flags & (chi2_array > max(thres1, thres2))
+        recover_observation_flags = ~accepted_observation_flags & (chi2_array < self.chi2_rec)
 
-            # Check if previously accepted measurement should be rejected
-            if accepted_observation_flags[i]:
-                if chi2 > max(thres1, thres2):
-                    updated_flags[i] = False
+        # Limit number of rejections if larger than 20% of total number of available observations
+        max_number_of_rejections = int(0.2 * number_of_accepted_obs)
+        number_of_rejected_obs = reject_observation_flags.sum()
+        if number_of_rejected_obs > max_number_of_rejections:
+            # Get new observation indices to reject
+            rejected_obs_chi2 = np.where(reject_observation_flags, chi2_array, -np.inf)
+            chi2_indices_sorted = np.argsort(rejected_obs_chi2)[::-1] # Highest to lowest
+            obs_indices_to_reject = chi2_indices_sorted[:max_number_of_rejections]
+            reject_observation_flags = np.zeros_like(reject_observation_flags, dtype=bool)
+            reject_observation_flags[obs_indices_to_reject] = True
 
-            # Check if measurement should be recovered
-            else:
-                if chi2 < self.chi2_rec:
-                    updated_flags[i] = True
+        updated_flags[reject_observation_flags] = False
+        updated_flags[recover_observation_flags] = True
 
         return updated_flags
 
@@ -491,7 +496,7 @@ def perform_estimation(
         chi2_rej=8,
         chi2_rec=7
     )
-    pod_output, accepted_obs, rejected_obs = estimator_with_outliers.perform_estimation(iterations=15)
+    pod_output, accepted_obs, rejected_obs = estimator_with_outliers.perform_estimation(iterations=20)
 
     # Save results
     epochs_accepted_obs = np.array(accepted_obs.get_concatenated_observation_times())
