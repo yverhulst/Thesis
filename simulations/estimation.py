@@ -266,7 +266,7 @@ class EstimatorWithOutlierRejection:
 
 def perform_estimation(
         mpc_number : int,
-        start_time : datetime = datetime(2015, 1, 1),
+        start_time : datetime = datetime(2010, 1, 1),
         end_time : datetime = datetime(2025, 1, 1),
         correct_photocenter: bool = True,
         relativistic_effects_body_list : list = ['Sun'],
