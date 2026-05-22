@@ -270,7 +270,7 @@ class GaiaQuery:
 
             table = table[table['number_mp'].isin(mpc_numbers)] # Retrieve data for mpc_numbers
             table = table[table['astrometric_outcome_ccd'] == 1] # Filter faulty data
-            table = table[table['astroemetric_outcome_transit'] == 1]
+            table = table[table['astrometric_outcome_transit'] == 1]
             table = table.sort_values(by='epoch')
             table = table[columns_to_retrieve_list] # Reorder columns
 
