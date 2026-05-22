@@ -222,7 +222,8 @@ class GaiaQuery:
                                'ra_error_random', 'dec_error_random', 'ra_dec_correlation_random',
                                'x_gaia', 'y_gaia', 'z_gaia', 'vx_gaia', 'vy_gaia', 'vz_gaia',
                                'x_gaia_geocentric', 'y_gaia_geocentric', 'z_gaia_geocentric',
-                               'vx_gaia_geocentric', 'vy_gaia_geocentric', 'vz_gaia_geocentric', 'astrometric_outcome_ccd']
+                               'vx_gaia_geocentric', 'vy_gaia_geocentric', 'vz_gaia_geocentric',
+                                'astrometric_outcome_ccd', 'astrometric_outcome_transit']
         columns_to_retrieve = ', '.join(columns_to_retrieve_list)
 
         # Get data from astroquery
@@ -238,6 +239,7 @@ class GaiaQuery:
             FROM {self._catalog}
             WHERE number_mp IN ({selected_asteroids}) 
             AND astrometric_outcome_ccd = 1
+            AND astrometric_outcome_transit = 1
             ORDER BY epoch ASC
             """
             job = Gaia.launch_job_async(query)
@@ -268,6 +270,7 @@ class GaiaQuery:
 
             table = table[table['number_mp'].isin(mpc_numbers)] # Retrieve data for mpc_numbers
             table = table[table['astrometric_outcome_ccd'] == 1] # Filter faulty data
+            table = table[table['astroemetric_outcome_transit'] == 1]
             table = table.sort_values(by='epoch')
             table = table[columns_to_retrieve_list] # Reorder columns
 
