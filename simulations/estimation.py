@@ -323,10 +323,26 @@ def perform_estimation(
         "Neptune",
         "Pluto"
     ]
-
+    barycenters = [
+        'Mercury Barycenter',
+        'Venus Barycenter',
+        'Mars Barycenter',
+        'Jupiter Barycenter',
+        'Saturn Barycenter',
+        'Uranus Barycenter',
+        'Neptune Barycenter',
+        'Pluto Barycenter'
+    ]
     body_settings = environment_setup.get_default_body_settings(
         main_bodies, global_frame_origin, global_frame_orientation
     )
+    # Add barycenters of major planets to be used for propagation
+    for body in barycenters:
+        body_settings.add_empty_settings(body)
+        body_settings.get(body).gravity_field_settings = environment_setup.gravity_field.central_spice(body)
+        body_settings.get(body).ephemeris_settings = environment_setup.ephemeris.direct_spice(
+            global_frame_origin,global_frame_orientation,body
+        )
     # Reset grav. parameter to correspond with those from DE440 ephemeris
     for body in main_bodies:
         body_settings.get(body).gravity_field_settings = environment_setup.gravity_field.central_spice(
@@ -427,16 +443,16 @@ def perform_estimation(
             propagation_setup.acceleration.point_mass_gravity(),
             propagation_setup.acceleration.relativistic_correction(use_schwarzschild=True),
         ],
-        "Mercury": [propagation_setup.acceleration.point_mass_gravity()],
-        "Venus": [propagation_setup.acceleration.point_mass_gravity()],
+        "Mercury Barycenter": [propagation_setup.acceleration.point_mass_gravity()],
+        "Venus Barycenter": [propagation_setup.acceleration.point_mass_gravity()],
         "Earth": [propagation_setup.acceleration.point_mass_gravity()],
         "Moon": [propagation_setup.acceleration.point_mass_gravity()],
-        "Mars": [propagation_setup.acceleration.point_mass_gravity()],
-        "Jupiter": [propagation_setup.acceleration.point_mass_gravity()],
-        "Saturn": [propagation_setup.acceleration.point_mass_gravity()],
-        "Uranus": [propagation_setup.acceleration.point_mass_gravity()],
-        "Neptune": [propagation_setup.acceleration.point_mass_gravity()],
-        "Pluto": [propagation_setup.acceleration.point_mass_gravity()],
+        "Mars Barycenter": [propagation_setup.acceleration.point_mass_gravity()],
+        "Jupiter Barycenter": [propagation_setup.acceleration.point_mass_gravity()],
+        "Saturn Barycenter": [propagation_setup.acceleration.point_mass_gravity()],
+        "Uranus Barycenter": [propagation_setup.acceleration.point_mass_gravity()],
+        "Neptune Barycenter": [propagation_setup.acceleration.point_mass_gravity()],
+        "Pluto Barycenter": [propagation_setup.acceleration.point_mass_gravity()],
     }
 
     for body in perturbing_bodies:
