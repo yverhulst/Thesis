@@ -379,6 +379,8 @@ def perform_estimation(
             global_frame_origin, global_frame_orientation
         )
     body_settings.get(str(mpc_number)).ephemeris_settings = ephemeris_tabulated
+    # Add a gravity field so that EIH formulation can be used
+    body_settings.get(str(mpc_number)).gravity_field_settings = environment_setup.gravity_field.central(0)
 
     # Add small body perturbations body settings
     perturbing_bodies = []
@@ -439,20 +441,17 @@ def perform_estimation(
         )
     # Accelerations
     accelerations = {
-        "Sun": [
-            propagation_setup.acceleration.point_mass_gravity(),
-            propagation_setup.acceleration.relativistic_correction(use_schwarzschild=True),
-        ],
-        "Mercury Barycenter": [propagation_setup.acceleration.point_mass_gravity()],
-        "Venus Barycenter": [propagation_setup.acceleration.point_mass_gravity()],
-        "Earth": [propagation_setup.acceleration.point_mass_gravity()],
-        "Moon": [propagation_setup.acceleration.point_mass_gravity()],
-        "Mars Barycenter": [propagation_setup.acceleration.point_mass_gravity()],
-        "Jupiter Barycenter": [propagation_setup.acceleration.point_mass_gravity()],
-        "Saturn Barycenter": [propagation_setup.acceleration.point_mass_gravity()],
-        "Uranus Barycenter": [propagation_setup.acceleration.point_mass_gravity()],
-        "Neptune Barycenter": [propagation_setup.acceleration.point_mass_gravity()],
-        "Pluto Barycenter": [propagation_setup.acceleration.point_mass_gravity()],
+        "Sun": [propagation_setup.acceleration.einstein_infeld_hofmann()],
+        "Mercury Barycenter": [propagation_setup.acceleration.einstein_infeld_hofmann()],
+        "Venus Barycenter": [propagation_setup.acceleration.einstein_infeld_hofmann()],
+        "Earth": [propagation_setup.acceleration.einstein_infeld_hofmann()],
+        "Moon": [propagation_setup.acceleration.einstein_infeld_hofmann()],
+        "Mars Barycenter": [propagation_setup.acceleration.einstein_infeld_hofmann()],
+        "Jupiter Barycenter": [propagation_setup.acceleration.einstein_infeld_hofmann()],
+        "Saturn Barycenter": [propagation_setup.acceleration.einstein_infeld_hofmann()],
+        "Uranus Barycenter": [propagation_setup.acceleration.einstein_infeld_hofmann()],
+        "Neptune Barycenter": [propagation_setup.acceleration.einstein_infeld_hofmann()],
+        "Pluto Barycenter": [propagation_setup.acceleration.einstein_infeld_hofmann()],
     }
 
     for body in perturbing_bodies:
@@ -513,7 +512,7 @@ def perform_estimation(
         chi2_rej=8,
         chi2_rec=7
     )
-    pod_output, accepted_obs, rejected_obs = estimator_with_outliers.perform_estimation(iterations=20)
+    pod_output, accepted_obs, rejected_obs = estimator_with_outliers.perform_estimation(iterations=15)
 
     # Save results
     epochs_accepted_obs = np.array(accepted_obs.get_concatenated_observation_times())
