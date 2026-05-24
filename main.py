@@ -39,12 +39,21 @@ residuals_acc_alac[:, 1:] *= RAD_TO_ARCSEC * 1e3
 residuals_rej_alac[:, 1:] *= RAD_TO_ARCSEC * 1e3
 
 # Convert time to year
-epoch_to_yr = 1/(365.25*24*86400) + 2000
+epoch_to_yr = 1/(365.25*86400)
 residuals_acc_alac[:, 0] *= epoch_to_yr
 residuals_rej_alac[:, 0] *= epoch_to_yr
+residuals_acc_alac[:,0] += 2000
+residuals_rej_alac[:,0] += 2000
 
 # Plot residuals over time
-fig, ax = plt.subplots()
-plot_residual_over_time(residuals_acc_alac[:, 0], residuals_acc_alac[:,1], label='Accepted', marker='o', ax=ax, facecolors='none')
-plot_residual_over_time(residuals_rej_alac[:,0], residuals_rej_alac[:,1], label='Rejected', marker='x', ax=ax)
+fig, ax = plt.subplots(1,2)
+plot_residual_over_time(residuals_acc_alac[:, 0], residuals_acc_alac[:,1],
+                        label='Accepted', marker='o', ax=ax[0],
+                        facecolors='none', marker_size=30, title=f'AL residuals for asteroid {mpc_number}')
+plot_residual_over_time(residuals_rej_alac[:,0], residuals_rej_alac[:,1], label='Rejected', marker='x', ax=ax[0],
+                        marker_size=30, title=f'AL residuals for asteroid {mpc_number}')
+plot_residual_over_time(residuals_acc_alac[:,0], residuals_acc_alac[:,2], label='Accepted', marker='o',
+                        facecolors='none', marker_size=30, title=f'AC residuals for asteroid {mpc_number}', ax=ax[1])
+plot_residual_over_time(residuals_rej_alac[:,0], residuals_rej_alac[:,2], label='Rejected', marker='x', ax=ax[1],
+                        marker_size=30, title=f'AC for asteroid {mpc_number}')
 plt.show()
