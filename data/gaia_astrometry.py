@@ -35,7 +35,7 @@ class GaiaQuery:
         :param use_local_file_path: if given, data is loaded from local files instead
         """
         self._catalog = catalog
-        self._mpc_numbers = []
+        self._mpc_numbers = np.array([])
         self._table = pd.DataFrame()
         self._user_credentials = user_credentials
         self._use_local_file_path = use_local_file_path
@@ -66,6 +66,15 @@ class GaiaQuery:
         :return:
         """
         return self.observation_table['epoch'].iloc[-1] # Table is ordered by epoch
+
+    @property
+    def mpc_numbers_in_table(self):
+        """
+        For which MPC numbers the observation table has observations loaded
+        Returns:
+
+        """
+        return self._mpc_numbers.copy()
 
     def to_tudat(self,
                  bodies):
@@ -213,9 +222,8 @@ class GaiaQuery:
         # Make sure mpc_numbers is a list
         if not isinstance(mpc_numbers, list):
             mpc_numbers = [mpc_numbers]
-
-        # Values which define which data to retrieve
         mpc_numbers = [int(mpc_number) for mpc_number in mpc_numbers]
+        # Values which define which data to retrieve
         selected_asteroids = ", ".join(str(mpc_number) for mpc_number in mpc_numbers)
         columns_to_retrieve_list = ['epoch', 'ra', 'dec', 'number_mp', 'transit_id', 'position_angle_scan',
                                'ra_error_systematic', 'dec_error_systematic', 'ra_dec_correlation_systematic',
@@ -274,6 +282,8 @@ class GaiaQuery:
             table = table.sort_values(by='epoch')
             table = table[columns_to_retrieve_list] # Reorder columns
 
+        if table.empty:
+            raise Exception(f'No observations found for mpc numbers {mpc_numbers}')
         # Pre-process data
         table = self._preprocess_data(table)
         table = table.reset_index(drop=True)
