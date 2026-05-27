@@ -39,6 +39,8 @@ class GaiaQuery:
         self._table = pd.DataFrame()
         self._user_credentials = user_credentials
         self._use_local_file_path = use_local_file_path
+        self._photocenter_corrected = False
+        self._relativity_corrected = False
 
     @property
     def observation_table(self):
@@ -197,16 +199,18 @@ class GaiaQuery:
         for mpc_number in mpc_numbers:
 
             # Apply photocenter corrections to the table
-            if correct_photocenter:
+            if correct_photocenter and not self._photocenter_corrected:
                 photocenter_corrections, _ = photocenter_offset_spherical(mpc_number,self.observation_table, bodies)
                 self._table.loc[self._table['number_mp'] == mpc_number, ['ra', 'dec']] += photocenter_corrections
               #  self._table.loc[mask, 'solar_phase_angle'] = solar_phase_angles  # For post-processing
+                self._photocenter_corrected = True
 
             # Apply light-bending corrections
-            if light_bending_bodies is not None:
+            if light_bending_bodies is not None and not self._relativity_corrected:
                 light_bending_offsets = relativistic_light_deflection(mpc_number, self.observation_table,
                                             bodies, light_bending_bodies)
                 self._table.loc[self._table['number_mp'] == mpc_number, ['ra', 'dec']] += light_bending_offsets
+                self._relativity_corrected = True
 
     def retrieve_data(self,
                       mpc_numbers: list[int]):
