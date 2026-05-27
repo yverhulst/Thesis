@@ -414,16 +414,11 @@ class GaiaQuery:
         if geocentric:
             state_vector_labels = [label + '_geocentric' for label in state_vector_labels]
 
-        # Only 1 state vector per transit is stored to prevent memory issues, except first and last epoch
-        first_row = self._table.iloc[[0]]
-        last_row = self._table.iloc[[-1]]
-
-        temp = self._table.drop_duplicates(subset=['transit_id']) # Saves 1 per transit
-        unique_transits = pd.concat([first_row, temp, last_row]).drop_duplicates(['epoch'])
-
-        for ii in range(len(unique_transits)):
-            epoch = unique_transits['epoch'].iloc[ii]
-            state = unique_transits[state_vector_labels].iloc[ii]
+        # Create dict of state vectors
+        table = self.observation_table
+        for i in range(len(table)):
+            epoch = table['epoch'].iloc[i]
+            state = table[state_vector_labels].iloc[i]
             gaia_state_history[epoch] = state.to_numpy()
 
         settings = ephemeris.tabulated(
