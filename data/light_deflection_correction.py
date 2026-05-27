@@ -89,6 +89,7 @@ def relativistic_light_deflection(mpc_number,
         np.ndarray: Corrections to RA and DEC, to be added to observations
     """
     table = table[table['number_mp'] == mpc_number]
+    table = table.reset_index(drop=True)
     norm = np.linalg.norm
 
     ra_corrections = []
