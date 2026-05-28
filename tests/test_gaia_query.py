@@ -2,9 +2,14 @@ from Code.data.gaia_astrometry import GaiaQuery
 import pandas.testing as pdt
 import pytest
 import numpy as np
-from tudatpy.astro.time_representation import date_time_components_to_epoch
+from unittest.mock import patch
+from tudatpy.astro.time_representation import date_time_components_to_epoch, DateTime
+from tudatpy.constants import ASTRONOMICAL_UNIT
+from datetime import datetime
+from tudatpy.dynamics.environment_setup import get_default_body_settings, create_system_of_bodies
+from tudatpy.interface import spice
 
-
+@pytest.mark.slow
 def test_local_astroquery_consistency():
     """
     Test whether data obtained from the local catalog and astroquery are consistent
@@ -30,8 +35,8 @@ def observation_table():
     Retrieve observation table for asteroid
     """
     gaia_local = GaiaQuery(use_local_file_path='data/SsoObservation/')
-    mpc_number = 779
-    gaia_local.retrieve_data([mpc_number])
+    mpc_numbers = [433, 779]
+    gaia_local.retrieve_data(mpc_numbers)
     return gaia_local.observation_table
 
 
@@ -75,12 +80,199 @@ def test_observation_table_is_filtered(observation_table):
     Test if the observation table only contains observations that passed Gaia filtering
     """
     ccd_filter_result = observation_table['astrometric_outcome_ccd']
-    transit_filter_result = observation_table['astrometric_transit_transit']
+    transit_filter_result = observation_table['astrometric_outcome_transit']
     assert np.all(ccd_filter_result == 1)
     assert np.all(transit_filter_result == 1)
 
-def test_observation_table_filters(observation_table):
-    pass
+def test_observation_table_epoch_filter():
+    """Test filtering of epochs"""
+    gaia_batch = GaiaQuery(use_local_file_path='data/SsoObservation/')
+    mpc_numbers = [433, 779]
+    gaia_batch.retrieve_data(mpc_numbers)
+    filter_start = date_time_components_to_epoch(
+        year=2017, month=1, day=1, hour=0, minute=0, seconds=0
+    )
+    filter_end = date_time_components_to_epoch(
+        year=2018, month=1, day=1, hour=0, minute=0, seconds=0
+    )
+    # Check that before this epoch, there are observations that can be filtered
+    assert gaia_batch.epoch_start < filter_start
+    assert gaia_batch.epoch_end > filter_end
+    gaia_batch.filter(epoch_start = filter_start, epoch_end = filter_end)
+    # Check if the observations are gone after filtering
+    assert gaia_batch.epoch_start >= filter_start
+    assert gaia_batch.epoch_end <= filter_end
+
+def test_observation_table_ordering(observation_table):
+    """
+    Test order of entries (ascending by epoch)
+    """
+    assert observation_table['epoch'].is_monotonic_increasing
+
+
+def test_data_retrieval_no_data():
+    """ Test that no data returned raises an error"""
+    gaia_batch = GaiaQuery(use_local_file_path='data/SsoObservation/')
+    asteroid_no_data = 250000
+    with pytest.raises(Exception):
+        gaia_batch.retrieve_data(asteroid_no_data)
+
+
+# ── fixture ───────────────────────────────────────────────────────────────────
+
+@pytest.fixture(scope='module')
+def gaia_loaded():
+    """GaiaQuery instance with two asteroids loaded, reused across multiple tests"""
+    gaia = GaiaQuery(use_local_file_path='data/SsoObservation/')
+    gaia.retrieve_data([433, 779])
+    return gaia
+
+
+# ── mpc_numbers_in_table ──────────────────────────────────────────────────────
+
+def test_mpc_numbers_in_table(gaia_loaded):
+    """mpc_numbers_in_table should return every asteroid number that was loaded"""
+    assert set(gaia_loaded.mpc_numbers_in_table) == {433, 779}
+
+
+# ── filter() ──────────────────────────────────────────────────────────────────
+
+def test_filter_float_epochs():
+    """filter() should accept plain float (seconds since J2000) epoch bounds"""
+    gaia = GaiaQuery(use_local_file_path='data/SsoObservation/')
+    gaia.retrieve_data([779])
+    filter_start = date_time_components_to_epoch(year=2018, month=1, day=1, hour=0, minute=0, seconds=0)
+    filter_end = date_time_components_to_epoch(year=2021, month=1, day=1, hour=0, minute=0, seconds=0)
+    assert gaia.epoch_start < filter_start
+    gaia.filter(epoch_start=filter_start, epoch_end=filter_end)
+    assert gaia.epoch_start >= filter_start
+    assert gaia.epoch_end <= filter_end
+
+
+def test_filter_datetime_objects():
+    """filter() should accept tudatpy DateTime epoch bounds"""
+    gaia = GaiaQuery(use_local_file_path='data/SsoObservation/')
+    gaia.retrieve_data([779])
+    epoch_start = DateTime.from_python_datetime(datetime(2018, 1, 1))
+    epoch_end = DateTime.from_python_datetime(datetime(2021, 1, 1))
+    gaia.filter(epoch_start=epoch_start, epoch_end=epoch_end)
+    assert gaia.epoch_start >= epoch_start.to_epoch()
+    assert gaia.epoch_end <= epoch_end.to_epoch()
+
+
+def test_filter_no_observations_loaded():
+    """filter() should raise when called before retrieve_data"""
+    gaia = GaiaQuery(use_local_file_path='data/SsoObservation/')
+    with pytest.raises(Exception):
+        gaia.filter(epoch_start=0.0, epoch_end=1.0)
+
+
+def test_filter_no_observations_remaining():
+    """filter() should raise when the epoch range excludes all loaded observations"""
+    gaia = GaiaQuery(use_local_file_path='data/SsoObservation/')
+    gaia.retrieve_data([779])
+    with pytest.raises(Exception):
+        gaia.filter(epoch_start=0.0, epoch_end=1.0)
+
+
+# ── correct_observations() ────────────────────────────────────────────────────
+
+def test_correct_observations_photocenter():
+    """correct_observations() should add the photocenter offset to ra/dec"""
+    gaia = GaiaQuery(use_local_file_path='data/SsoObservation/')
+    gaia.retrieve_data([779])
+    original = gaia.observation_table[['ra', 'dec']].to_numpy().copy()
+    offset = np.full((len(original), 2), 1e-9)
+
+    with patch('Code.data.gaia_astrometry.photocenter_offset_spherical', return_value=(offset, None)):
+        gaia.correct_observations([779], bodies=None, correct_photocenter=True)
+
+    corrected = gaia.observation_table[['ra', 'dec']].to_numpy()
+    assert np.allclose(corrected - original, offset)
+
+
+def test_correct_observations_light_bending():
+    """correct_observations() should add the light-bending offset to ra/dec"""
+    gaia = GaiaQuery(use_local_file_path='data/SsoObservation/')
+    gaia.retrieve_data([779])
+    original = gaia.observation_table[['ra', 'dec']].to_numpy().copy()
+    offset = np.full((len(original), 2), 1e-9)
+
+    with patch('Code.data.gaia_astrometry.relativistic_light_deflection', return_value=offset):
+        gaia.correct_observations([779], bodies=None, light_bending_bodies=['Sun'], correct_photocenter=False)
+
+    corrected = gaia.observation_table[['ra', 'dec']].to_numpy()
+    assert np.allclose(corrected - original, offset)
+
+
+def test_correct_observations_no_corrections():
+    """correct_observations() should leave ra/dec unchanged when all corrections are disabled"""
+    gaia = GaiaQuery(use_local_file_path='data/SsoObservation/')
+    gaia.retrieve_data([779])
+    original = gaia.observation_table[['ra', 'dec']].to_numpy().copy()
+    gaia.correct_observations([779], bodies=None, correct_photocenter=False, light_bending_bodies=None)
+    corrected = gaia.observation_table[['ra', 'dec']].to_numpy()
+    assert np.allclose(corrected, original)
+
+
+# ── get_gaia_ephemeris() ──────────────────────────────────────────────────────
+
+def test_get_gaia_ephemeris_geocentric(gaia_loaded):
+    """Test if states in catalog and ephemeris match (geocentric case)"""
+    bodies_to_create = ['Earth', 'Sun']
+    spice.load_kernel('data/ephemerides/de441.bsp')
+    spice.load_kernel('data/ephemerides/pck00011.tpc')
+    spice.load_kernel('data/ephemerides/gm_de440.tpc')
+    body_settings = get_default_body_settings(bodies_to_create, 'SSB', 'J2000')
+    body_settings.add_empty_settings('Gaia')
+    body_settings.get('Gaia').ephemeris_settings = gaia_loaded.get_gaia_ephemeris(geocentric=True)
+    bodies = create_system_of_bodies(body_settings)
+    gaia_ephemeris = bodies.get('Gaia').ephemeris
+    epochs_in_table = gaia_loaded.observation_table['epoch']
+    state_from_ephemeris = []
+    for epoch in epochs_in_table:
+        state_from_ephemeris.append(
+            gaia_ephemeris.cartesian_state(epoch)
+        )
+    state_from_ephemeris = np.array(state_from_ephemeris)
+    state_from_table = gaia_loaded.observation_table[['x_gaia_geocentric', 'y_gaia_geocentric', 'z_gaia_geocentric',
+                                                      'vx_gaia_geocentric', 'vy_gaia_geocentric', 'vz_gaia_geocentric']]
+    state_from_table = state_from_table.to_numpy()
+
+    assert np.allclose(state_from_table, state_from_ephemeris,rtol=0, atol=1e-15)
+
+
+def test_get_gaia_ephemeris_barycentric(gaia_loaded):
+    """Test if states in catalog and ephemeris match (SSB case)"""
+    bodies_to_create = ['Sun']
+    spice.load_kernel('data/ephemerides/de441.bsp')
+    spice.load_kernel('data/ephemerides/pck00011.tpc')
+    spice.load_kernel('data/ephemerides/gm_de440.tpc')
+    body_settings = get_default_body_settings(bodies_to_create, 'SSB', 'J2000')
+    body_settings.add_empty_settings('Gaia')
+    body_settings.get('Gaia').ephemeris_settings = gaia_loaded.get_gaia_ephemeris(geocentric=False)
+    bodies = create_system_of_bodies(body_settings)
+    gaia_ephemeris = bodies.get('Gaia').ephemeris
+    epochs_in_table = gaia_loaded.observation_table['epoch']
+    state_from_ephemeris = []
+    for epoch in epochs_in_table:
+        state_from_ephemeris.append(
+            gaia_ephemeris.cartesian_state(epoch)
+        )
+    state_from_ephemeris = np.array(state_from_ephemeris)
+    state_from_table = gaia_loaded.observation_table[['x_gaia', 'y_gaia', 'z_gaia',
+                                                      'vx_gaia', 'vy_gaia', 'vz_gaia']]
+    state_from_table = state_from_table.to_numpy()
+
+    assert np.allclose(state_from_table, state_from_ephemeris, rtol=0, atol=1e-15)
+
+
+# ── summary() ─────────────────────────────────────────────────────────────────
+
+def test_summary_does_not_raise(gaia_loaded, capsys):
+    """summary() should run without error and print a summary header"""
+    gaia_loaded.summary()
+    assert 'Summary' in capsys.readouterr().out
 
 
 
