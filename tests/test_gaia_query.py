@@ -188,6 +188,19 @@ def test_correct_observations_no_corrections(gaia_779):
     assert np.allclose(gaia_779.observation_table[['ra', 'dec']].to_numpy(), original)
 
 
+def test_correct_observations_angle_wrapping(gaia_779):
+    """RA should remain in [-pi, pi) and dec in [-pi/2, pi/2] after a correction that crosses a boundary"""
+    n = len(gaia_779.observation_table)
+    # Adding pi to all RA values pushes any positive RA past pi, requiring wrapping
+    offset = np.column_stack([np.full(n, np.pi), np.zeros(n)])
+    with patch('Code.data.gaia_astrometry.photocenter_offset_spherical', return_value=(offset, None)):
+        gaia_779.correct_observations([779], bodies=None, correct_photocenter=True)
+    ra = gaia_779.observation_table['ra'].to_numpy()
+    dec = gaia_779.observation_table['dec'].to_numpy()
+    assert np.all((ra >= -np.pi) & (ra < np.pi))
+    assert np.all((dec >= -np.pi / 2) & (dec <= np.pi / 2))
+
+
 # ── get_gaia_ephemeris() ──────────────────────────────────────────────────────
 
 def _states_from_tudat_ephemeris(gaia_loaded, geocentric):

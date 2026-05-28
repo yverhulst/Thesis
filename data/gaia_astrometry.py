@@ -39,8 +39,6 @@ class GaiaQuery:
         self._table = pd.DataFrame()
         self._user_credentials = user_credentials
         self._use_local_file_path = use_local_file_path
-        self._photocenter_corrected = False
-        self._relativity_corrected = False
 
     @property
     def observation_table(self):
@@ -198,19 +196,35 @@ class GaiaQuery:
 
         for mpc_number in mpc_numbers:
 
+            mask = self.observation_table['number_mp'] == mpc_number
+
             # Apply photocenter corrections to the table
-            if correct_photocenter and not self._photocenter_corrected:
-                photocenter_corrections, _ = photocenter_offset_spherical(mpc_number,self.observation_table, bodies)
-                self._table.loc[self._table['number_mp'] == mpc_number, ['ra', 'dec']] += photocenter_corrections
-              #  self._table.loc[mask, 'solar_phase_angle'] = solar_phase_angles  # For post-processing
-                self._photocenter_corrected = True
+            if correct_photocenter:
+                photocenter_corrections, _ = photocenter_offset_spherical(mpc_number, self.observation_table, bodies)
+                self._table.loc[mask, ['ra', 'dec']] += photocenter_corrections
 
             # Apply light-bending corrections
-            if light_bending_bodies is not None and not self._relativity_corrected:
+            if light_bending_bodies is not None:
                 light_bending_offsets = relativistic_light_deflection(mpc_number, self.observation_table,
                                             bodies, light_bending_bodies)
-                self._table.loc[self._table['number_mp'] == mpc_number, ['ra', 'dec']] += light_bending_offsets
-                self._relativity_corrected = True
+                self._table.loc[mask, ['ra', 'dec']] += light_bending_offsets
+
+        # Make sure angles are still properly wrapped after applying corrections
+        ra = self._table['ra'].to_numpy().copy()
+        dec = self._table['dec'].to_numpy().copy()
+
+        # Reflect dec over the poles, shifting RA by pi for affected observations
+        over_pole = dec > np.pi / 2
+        under_pole = dec < -np.pi / 2
+        ra[over_pole | under_pole] += np.pi
+        dec[over_pole] = np.pi - dec[over_pole]
+        dec[under_pole] = -np.pi - dec[under_pole]
+
+        # Wrap RA to [-pi, pi)
+        ra = (ra + np.pi) % (2 * np.pi) - np.pi
+
+        self._table['ra'] = ra
+        self._table['dec'] = dec
 
     def retrieve_data(self,
                       mpc_numbers: list[int]):
