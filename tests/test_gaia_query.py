@@ -180,24 +180,42 @@ def test_filter_no_observations_remaining():
 
 # ── correct_observations() ────────────────────────────────────────────────────
 
-def test_correct_observations_photocenter(gaia_779):
-    """correct_observations() should add the photocenter offset to ra/dec"""
-    original = gaia_779.observation_table[['ra', 'dec']].to_numpy().copy()
-    offset = np.full((len(original), 2), 1e-9)
+def test_correct_observations_photocenter():
+    """Photocenter correction should shift 779's ra/dec by the offset and leave 433 unchanged"""
+    gaia = GaiaQuery(use_local_file_path='data/SsoObservation/')
+    gaia.retrieve_data([433, 779])
+    table = gaia.observation_table
+    original_433 = table.loc[table['number_mp'] == 433, ['ra', 'dec']].to_numpy().copy()
+    original_779 = table.loc[table['number_mp'] == 779, ['ra', 'dec']].to_numpy().copy()
+    offset = np.full((len(original_779), 2), 1e-9)
+
     with patch('Code.data.gaia_astrometry.photocenter_offset_spherical', return_value=(offset, None)):
-        gaia_779.correct_observations([779], bodies=None, correct_photocenter=True)
-    corrected = gaia_779.observation_table[['ra', 'dec']].to_numpy()
-    assert np.allclose(corrected - original, offset)
+        gaia.correct_observations([779], bodies=None, correct_photocenter=True)
+
+    table_after = gaia.observation_table
+    corrected_779 = table_after.loc[table_after['number_mp'] == 779, ['ra', 'dec']].to_numpy()
+    unchanged_433 = table_after.loc[table_after['number_mp'] == 433, ['ra', 'dec']].to_numpy()
+    assert np.allclose(corrected_779 - original_779, offset)
+    assert np.allclose(unchanged_433, original_433)
 
 
-def test_correct_observations_light_bending(gaia_779):
-    """correct_observations() should add the light-bending offset to ra/dec"""
-    original = gaia_779.observation_table[['ra', 'dec']].to_numpy().copy()
-    offset = np.full((len(original), 2), 1e-9)
+def test_correct_observations_light_bending():
+    """Light-bending correction should shift 779's ra/dec by the offset and leave 433 unchanged"""
+    gaia = GaiaQuery(use_local_file_path='data/SsoObservation/')
+    gaia.retrieve_data([433, 779])
+    table = gaia.observation_table
+    original_433 = table.loc[table['number_mp'] == 433, ['ra', 'dec']].to_numpy().copy()
+    original_779 = table.loc[table['number_mp'] == 779, ['ra', 'dec']].to_numpy().copy()
+    offset = np.full((len(original_779), 2), 1e-9)
+
     with patch('Code.data.gaia_astrometry.relativistic_light_deflection', return_value=offset):
-        gaia_779.correct_observations([779], bodies=None, light_bending_bodies=['Sun'], correct_photocenter=False)
-    corrected = gaia_779.observation_table[['ra', 'dec']].to_numpy()
-    assert np.allclose(corrected - original, offset)
+        gaia.correct_observations([779], bodies=None, light_bending_bodies=['Sun'], correct_photocenter=False)
+
+    table_after = gaia.observation_table
+    corrected_779 = table_after.loc[table_after['number_mp'] == 779, ['ra', 'dec']].to_numpy()
+    unchanged_433 = table_after.loc[table_after['number_mp'] == 433, ['ra', 'dec']].to_numpy()
+    assert np.allclose(corrected_779 - original_779, offset)
+    assert np.allclose(unchanged_433, original_433)
 
 
 def test_correct_observations_no_corrections(gaia_779):
@@ -207,34 +225,29 @@ def test_correct_observations_no_corrections(gaia_779):
     assert np.allclose(gaia_779.observation_table[['ra', 'dec']].to_numpy(), original)
 
 
-def test_correct_observations_angle_wrapping(gaia_779):
-    """RA should remain in [-pi, pi) and dec in [-pi/2, pi/2] after a correction that crosses a boundary"""
+def test_correct_observations_ra_wrapping(gaia_779):
+    """RA should remain in [-pi, pi) after a correction that pushes it past pi"""
     n = len(gaia_779.observation_table)
     # Adding pi to all RA values pushes any positive RA past pi, requiring wrapping
     offset = np.column_stack([np.full(n, np.pi), np.zeros(n)])
     with patch('Code.data.gaia_astrometry.photocenter_offset_spherical', return_value=(offset, None)):
         gaia_779.correct_observations([779], bodies=None, correct_photocenter=True)
     ra = gaia_779.observation_table['ra'].to_numpy()
-    dec = gaia_779.observation_table['dec'].to_numpy()
     assert np.all((ra >= -np.pi) & (ra < np.pi))
-    assert np.all((dec >= -np.pi / 2) & (dec <= np.pi / 2))
 
 
-def test_correct_observations_only_affects_specified_asteroid():
-    """Corrections applied to one asteroid should leave the other asteroid's observations unchanged"""
-    gaia = GaiaQuery(use_local_file_path='data/SsoObservation/')
-    gaia.retrieve_data([433, 779])
-    table = gaia.observation_table
-    original_433 = table.loc[table['number_mp'] == 433, ['ra', 'dec']].to_numpy().copy()
-    n_779 = int((table['number_mp'] == 779).sum())
-    offset = np.full((n_779, 2), 1e-9)
-
+def test_correct_observations_dec_wrapping(gaia_779):
+    """Dec should be reflected over the pole when a correction pushes it past pi/2"""
+    original_dec = gaia_779.observation_table['dec'].to_numpy().copy()
+    n = len(original_dec)
+    # Adding pi to dec in (-pi/2, pi/2) gives values in (pi/2, 3pi/2), all above the pole
+    # Reflection formula: dec_reflected = pi - dec_new = pi - (dec_original + pi) = -dec_original
+    offset = np.column_stack([np.zeros(n), np.full(n, np.pi)])
     with patch('Code.data.gaia_astrometry.photocenter_offset_spherical', return_value=(offset, None)):
-        gaia.correct_observations([779], bodies=None, correct_photocenter=True)
-
-    table_after = gaia.observation_table
-    unchanged_433 = table_after.loc[table_after['number_mp'] == 433, ['ra', 'dec']].to_numpy()
-    assert np.allclose(unchanged_433, original_433)
+        gaia_779.correct_observations([779], bodies=None, correct_photocenter=True)
+    dec = gaia_779.observation_table['dec'].to_numpy()
+    assert np.all((dec >= -np.pi / 2) & (dec <= np.pi / 2))
+    assert np.allclose(dec, -original_dec)
 
 
 # ── get_gaia_ephemeris() ──────────────────────────────────────────────────────
