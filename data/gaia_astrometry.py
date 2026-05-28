@@ -35,7 +35,6 @@ class GaiaQuery:
         :param use_local_file_path: if given, data is loaded from local files instead
         """
         self._catalog = catalog
-        self._mpc_numbers = np.array([])
         self._table = pd.DataFrame()
         self._user_credentials = user_credentials
         self._use_local_file_path = use_local_file_path
@@ -68,13 +67,13 @@ class GaiaQuery:
         return self.observation_table['epoch'].iloc[-1] # Table is ordered by epoch
 
     @property
-    def mpc_numbers_in_table(self):
+    def mpc_numbers(self):
         """
         For which MPC numbers the observation table has observations loaded
         Returns:
 
         """
-        return self._mpc_numbers.copy()
+        return pd.unique(self.observation_table['number_mp'])
 
     def to_tudat(self,
                  bodies):
@@ -92,7 +91,7 @@ class GaiaQuery:
             raise Exception('Gaia satellite must be in bodies')
 
         observation_set_list = []
-        for mpc_number in self._mpc_numbers:
+        for mpc_number in self.mpc_numbers:
 
             # Add asteroids to bodies
             if not bodies.does_body_exist(str(mpc_number)):
@@ -196,6 +195,7 @@ class GaiaQuery:
 
         for mpc_number in mpc_numbers:
 
+            assert mpc_number in self.mpc_numbers, f'Correction on {mpc_number} not possible, not in observation table'
             mask = self.observation_table['number_mp'] == mpc_number
 
             # Apply photocenter corrections to the table
@@ -308,7 +308,6 @@ class GaiaQuery:
 
         # Store
         self._table = table
-        self._mpc_numbers = np.unique(table['number_mp'])
 
 
     def _preprocess_data(self,
@@ -373,7 +372,6 @@ class GaiaQuery:
 
         if not obs_in_timespan.empty:
             self._table = obs_in_timespan
-            self._mpc_numbers = np.unique(self._table['number_mp'])
 
         else:
             raise Exception('No observations left after filtering')
@@ -389,16 +387,14 @@ class GaiaQuery:
 
         # Check mpc numbers in table (after filtering)
         print('Summary:')
-        mpc_numbers = np.unique(self.observation_table['number_mp'])
-
-        print(f'Observations for {len(mpc_numbers)} objects:')
+        print(f'Observations for {len(self.mpc_numbers)} objects:')
 
         first_epoch = DateTime.from_epoch(self.epoch_start)
         final_epoch = DateTime.from_epoch(self.epoch_end)
         print(f'First observation yy/mm/dd: {first_epoch.year}, {first_epoch.month}, {first_epoch.day}')
         print(f'Final observation yy/mm/dd: {final_epoch.year}, {final_epoch.month}, {final_epoch.day}')
 
-        for mpc_number in mpc_numbers:
+        for mpc_number in self.mpc_numbers:
 
             print(f'\nMinor planet {mpc_number}:')
             table_single_obj = self.observation_table.query('number_mp == @mpc_number')
