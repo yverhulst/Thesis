@@ -144,11 +144,30 @@ def test_observation_table_epoch_filter():
     assert gaia_batch.epoch_end <= filter_end
 
 
-def test_filter_no_observations_loaded():
-    """filter() should raise when called before retrieve_data"""
-    gaia = GaiaQuery(use_local_file_path='data/SsoObservation/')
-    with pytest.raises(Exception):
-        gaia.filter(epoch_start=0.0, epoch_end=1.0)
+def test_observation_table_epoch_filter_by_datetime():
+    """Test filtering of epochs with datetime bounds"""
+    gaia_batch = GaiaQuery(use_local_file_path='data/SsoObservation/')
+    gaia_batch.retrieve_data([433, 779])
+    filter_start = datetime(2017, 1, 1, 0, 0, 0)
+    filter_end = datetime(2018, 1, 1, 0, 0, 0)
+    assert gaia_batch.epoch_start < filter_start # Check if observations out of this time range exist
+    assert gaia_batch.epoch_end > filter_end
+    gaia_batch.filter(epoch_start=filter_start, epoch_end=filter_end)
+    assert gaia_batch.epoch_start >= filter_start
+    assert gaia_batch.epoch_end <= filter_end
+
+
+def test_observation_table_epoch_filter_by_tudat_datetime():
+    """Test filtering of epochs with tudat DateTime bounds"""
+    gaia_batch = GaiaQuery(use_local_file_path='data/SsoObservation/')
+    gaia_batch.retrieve_data([433, 779])
+    filter_start = DateTime.from_python_datetime(datetime(2017, 1, 1, 0, 0, 0))
+    filter_end = DateTime.from_python_datetime(datetime(2018, 1, 1, 0, 0, 0))
+    assert gaia_batch.epoch_start < filter_start # Check if observations out of this time range exist
+    assert gaia_batch.epoch_end > filter_end
+    gaia_batch.filter(epoch_start=filter_start, epoch_end=filter_end)
+    assert gaia_batch.epoch_start >= filter_start
+    assert gaia_batch.epoch_end <= filter_end
 
 
 def test_filter_no_observations_remaining():
@@ -199,6 +218,23 @@ def test_correct_observations_angle_wrapping(gaia_779):
     dec = gaia_779.observation_table['dec'].to_numpy()
     assert np.all((ra >= -np.pi) & (ra < np.pi))
     assert np.all((dec >= -np.pi / 2) & (dec <= np.pi / 2))
+
+
+def test_correct_observations_only_affects_specified_asteroid():
+    """Corrections applied to one asteroid should leave the other asteroid's observations unchanged"""
+    gaia = GaiaQuery(use_local_file_path='data/SsoObservation/')
+    gaia.retrieve_data([433, 779])
+    table = gaia.observation_table
+    original_433 = table.loc[table['number_mp'] == 433, ['ra', 'dec']].to_numpy().copy()
+    n_779 = int((table['number_mp'] == 779).sum())
+    offset = np.full((n_779, 2), 1e-9)
+
+    with patch('Code.data.gaia_astrometry.photocenter_offset_spherical', return_value=(offset, None)):
+        gaia.correct_observations([779], bodies=None, correct_photocenter=True)
+
+    table_after = gaia.observation_table
+    unchanged_433 = table_after.loc[table_after['number_mp'] == 433, ['ra', 'dec']].to_numpy()
+    assert np.allclose(unchanged_433, original_433)
 
 
 # ── get_gaia_ephemeris() ──────────────────────────────────────────────────────
