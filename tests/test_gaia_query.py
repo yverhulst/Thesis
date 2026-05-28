@@ -8,6 +8,9 @@ from tudatpy.constants import ASTRONOMICAL_UNIT
 from datetime import datetime
 from tudatpy.dynamics.environment_setup import get_default_body_settings, create_system_of_bodies
 from tudatpy.interface import spice
+from tudatpy.estimation.observations.observations_processing import observation_parser
+import pandas as pd
+
 
 @pytest.mark.slow
 def test_local_astroquery_consistency():
@@ -273,6 +276,86 @@ def test_summary_does_not_raise(gaia_loaded, capsys):
     """summary() should run without error and print a summary header"""
     gaia_loaded.summary()
     assert 'Summary' in capsys.readouterr().out
+
+# to_tudat
+
+@pytest.fixture(scope='module')
+def bodies_mock(gaia_loaded):
+    """Bodies object to be used for testing to_tudat"""
+    bodies_to_create = ['Sun', 'Earth']
+    spice.load_kernel('data/ephemerides/de441.bsp')
+    spice.load_kernel('data/ephemerides/pck00011.tpc')
+    spice.load_kernel('data/ephemerides/gm_de440.tpc')
+    body_settings = get_default_body_settings(bodies_to_create, 'SSB', 'J2000')
+    body_settings.add_empty_settings('Gaia')
+    body_settings.get('Gaia').ephemeris_settings = gaia_loaded.get_gaia_ephemeris(geocentric=True)
+    bodies = create_system_of_bodies(body_settings)
+    return bodies
+
+def test_no_gaia_raises(gaia_loaded):
+    """Test that bodies without Gaia raises an error"""
+    bodies_to_create = ['Sun', 'Earth']
+    spice.load_kernel('data/ephemerides/de441.bsp')
+    spice.load_kernel('data/ephemerides/pck00011.tpc')
+    spice.load_kernel('data/ephemerides/gm_de440.tpc')
+    body_settings = get_default_body_settings(bodies_to_create, 'SSB', 'J2000')
+   # body_settings.add_empty_settings('Gaia')
+   # body_settings.get('Gaia').ephemeris_settings = gaia_loaded.get_gaia_ephemeris(geocentric=True)
+    bodies = create_system_of_bodies(body_settings)
+
+    with pytest.raises(Exception):
+        gaia_loaded.to_tudat(bodies)
+
+def test_weight_matrix_symmetry(bodies_mock, gaia_loaded):
+    observation_collection = gaia_loaded.to_tudat(bodies_mock)
+    weight_matrix = observation_collection.get_concatenated_weight_matrix().toarray()
+
+    assert np.allclose(weight_matrix, weight_matrix.T)
+
+def test_covariance_matrix_variance_consistency(bodies_mock, gaia_loaded):
+    """Test that the covariance matrix is consistent with the observation table"""
+    observation_collection = gaia_loaded.to_tudat(bodies_mock)
+    parser = observation_parser('433')
+    weight_matrix = observation_collection.get_concatenated_weight_matrix(parser).toarray()
+    covariance = np.linalg.inv(weight_matrix)
+    variance_from_obscol = np.diag(covariance)
+    table = gaia_loaded.observation_table
+    table=table[table['number_mp']==433]
+    random_variance_from_table = [[err_ra, err_dec] for err_ra, err_dec in zip(table['ra_error_random'], table['dec_error_random'])]
+    sys_variance_from_table = [[err_ra, err_dec] for err_ra, err_dec in zip(table['ra_error_systematic'],table['dec_error_systematic'])]
+    variance_from_table = np.concatenate(random_variance_from_table)**2 + np.concatenate(sys_variance_from_table)**2
+    assert np.allclose(variance_from_obscol, variance_from_table)
+
+def test_covariance_matrix_nonzero_entries(bodies_mock, gaia_loaded):
+    """Test if number of nonzero entries in covariance matrix is as expcected"""
+    observation_collection = gaia_loaded.to_tudat(bodies_mock)
+    parser = observation_parser('433')
+    table = gaia_loaded.observation_table
+    table=table[table['number_mp']==433]
+    weight_matrix = observation_collection.get_concatenated_weight_matrix(parser).toarray()
+    covariance = np.linalg.inv(weight_matrix)
+    print(covariance)
+    nonzeros_covariance_matrix = np.count_nonzero(covariance)
+    transit_ids = pd.unique(table['transit_id'])
+    transit_lengths = [2*len(table[table['transit_id'] == id]) for id in transit_ids]
+    nonzeros_table = sum([n * n for n in transit_lengths])
+    assert nonzeros_covariance_matrix == nonzeros_table
+
+def test_observation_consistency(bodies_mock, gaia_loaded):
+    """Test if observations in observation_table are consistent with those in observaton_collection"""
+    observation_collection = gaia_loaded.to_tudat(bodies_mock)
+    parser = observation_parser('433')
+    table = gaia_loaded.observation_table
+    table=table[table['number_mp']==433]
+    observations_from_collection = observation_collection.get_concatenated_observations(parser)
+    epochs_from_collection = observation_collection.get_concatenated_observation_times(parser)
+    epochs_from_table = table['epoch'].to_numpy()
+    observations_from_table = [(ra, dec) for ra, dec in zip(table['ra'], table['dec'])]
+    observations_from_table = np.concatenate(observations_from_table)
+    assert np.array_equal(epochs_from_collection, epochs_from_table)
+    assert np.array_equal(observations_from_collection, observations_from_table)
+
+
 
 
 
