@@ -10,7 +10,7 @@ from tudatpy.dynamics.environment_setup import get_default_body_settings, create
 from tudatpy.interface import spice
 from tudatpy.estimation.observations.observations_processing import observation_parser
 import pandas as pd
-
+import os
 
 @pytest.mark.slow
 def test_local_astroquery_consistency():
@@ -42,6 +42,23 @@ def observation_table():
     gaia_local.retrieve_data(mpc_numbers)
     return gaia_local.observation_table
 
+@pytest.mark.slow
+def test_local_cached_archive_consistency():
+    """Test consistency between local archive and cached archive"""
+    mpc_numbers = [433, 779]
+
+    cached_archive = 'data/SsoObservation/gaia_archive_dataframe.pkl'
+    assert os.path.exists(cached_archive)
+    cached = GaiaQuery(use_local_file_path='data/SsoObservation/')
+    cached.retrieve_data(mpc_numbers)
+    table_cached = cached.observation_table
+
+    os.remove(cached_archive)
+    local = GaiaQuery(use_local_file_path='data/SsoObservation/')
+    local.retrieve_data(mpc_numbers)
+    table_local = local.observation_table
+
+    pdt.assert_frame_equal(table_cached, table_local, check_dtype=False)
 
 def test_observation_table_ranges(observation_table):
     """
