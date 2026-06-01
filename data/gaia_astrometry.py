@@ -215,23 +215,6 @@ class GaiaQuery:
                                                                       bodies, light_deflection)
                 self._table.loc[mask, ['ra', 'dec']] += light_bending_offsets
 
-        # Make sure angles are still properly wrapped after applying corrections
-        ra = self.observation_table['ra']
-        dec = self.observation_table['dec']
-
-        # Reflect dec over the poles, shifting RA by pi for affected observations
-        over_pole = dec > np.pi / 2
-        under_pole = dec < -np.pi / 2
-        ra[over_pole | under_pole] += np.pi
-        dec[over_pole] = np.pi - dec[over_pole]
-        dec[under_pole] = -np.pi - dec[under_pole]
-
-        # Wrap RA to [-pi, pi)
-        ra = (ra + np.pi) % (2 * np.pi) - np.pi
-
-        self._table['ra'] = ra
-        self._table['dec'] = dec
-
     def retrieve_data(self,
                       mpc_numbers: list[int],
                       catalog: str = 'FPR',

@@ -95,8 +95,8 @@ def _offset_vector_to_corrections(offset_vec: np.ndarray,
                                        ra: float,
                                        dec: float):
     """
-    Convert plane-of-sky offset vector to corrections in right ascension and declination.
-    Corrections are to be added to the observations
+    Calculate corrections to observed right ascension and declination values from the offset vector. Note: corrections
+    take into account angle wrapping at RA/DEC boundaries.
 
     Args:
         offset_vec (np.ndarray): Offset vector in plane-of-sky (vector t)
@@ -107,13 +107,17 @@ def _offset_vector_to_corrections(offset_vec: np.ndarray,
         float: correction in right ascension
         float: correction in declination
     """
-    # Directions of increasing right ascensions and declination
-    dir_ra = np.array([-np.sin(ra), np.cos(ra), 0])
-    dir_dec = np.array([-np.sin(dec) * np.cos(ra), -np.sin(dec) * np.sin(ra), np.cos(dec)])
+    unit = lambda vec: vec / np.linalg.norm(vec)
+    observed_dir = np.array([np.cos(ra)*np.cos(dec), np.sin(ra)*np.cos(dec), np.sin(dec)])
+    # true dir. + offset = observed dir.
+    true_dir = observed_dir - offset_vec # Small angle approximation
+    true_dir = unit(true_dir)
 
-    # Corrections are negative since they are subtracted from the true observations
-    ra_corr = -np.dot(offset_vec, dir_ra) / np.cos(dec)  # RA offset is \Delta RA * cos(DEC)
-    dec_corr = -np.dot(offset_vec, dir_dec)
+    ra_true = np.arctan2(true_dir[1], true_dir[0])
+    dec_true = np.arctan2(true_dir[2], np.sqrt(true_dir[0] ** 2 + true_dir[1] ** 2))
+
+    ra_corr = ra_true - ra
+    dec_corr = dec_true - dec
 
     return ra_corr, dec_corr
 
