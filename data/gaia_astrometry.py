@@ -16,7 +16,7 @@ from Code.data.photocenter_correction import photocenter_offset_spherical
 from Code.data.light_deflection_correction import relativistic_light_deflection
 import os
 
-# Time scale correction due to TCB to TDB conversion TODO check if Tudat uses TDB-compatible grav. parameters
+# Time scale correction due to TCB to TDB conversion 
 TIME_SCALE_CORRECTION = 1 - 1.550519768e-8
 DAY_IN_S = 86400.0  # seconds
 
@@ -193,9 +193,10 @@ class GaiaQuery:
         if not isinstance(mpc_numbers, list):
             mpc_numbers = [mpc_numbers]
 
+        # Apply correction to specified asteroid bodies
         for mpc_number in mpc_numbers:
-
-            assert mpc_number in self.mpc_numbers, f'Correction on {mpc_number} not possible, not in observation table'
+            if mpc_number not in self.mpc_numbers:
+                raise ValueError(f'Correction not possible for {mpc_number}, no observations loaded')
             mask = self.observation_table['number_mp'] == mpc_number
 
             # Apply photocenter corrections to the table
@@ -205,13 +206,17 @@ class GaiaQuery:
 
             # Apply light-bending corrections
             if light_bending_bodies is not None:
+                # Check input
+                bodies_exist = [bodies.does_body_exist(body) for body in light_bending_bodies]
+                if not all(bodies_exist):
+                    raise ValueError(f'Relativistic light bending body not in bodies object')
                 light_bending_offsets = relativistic_light_deflection(mpc_number, self.observation_table,
                                             bodies, light_bending_bodies)
                 self._table.loc[mask, ['ra', 'dec']] += light_bending_offsets
 
         # Make sure angles are still properly wrapped after applying corrections
-        ra = self._table['ra'].to_numpy().copy()
-        dec = self._table['dec'].to_numpy().copy()
+        ra = self.observation_table['ra']
+        dec = self.observation_table['dec']
 
         # Reflect dec over the poles, shifting RA by pi for affected observations
         over_pole = dec > np.pi / 2
