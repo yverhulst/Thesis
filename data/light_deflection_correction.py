@@ -103,11 +103,11 @@ def relativistic_light_deflection(mpc_number,
     asteroid_ephemeris = bodies.get(str(mpc_number)).ephemeris
 
     # Loop over observations
-    for i, row in table.iterrows():
-        current_epoch = row['epoch']
+    for row in table.itertuples():
+        current_epoch = row.epoch
 
         # Calculate light-time from observer to asteroid (one iteration)
-        gaia_state = row[['x_gaia', 'y_gaia', 'z_gaia']].to_numpy()
+        gaia_state = np.array((row.x_gaia, row.y_gaia, row.z_gaia))
         # NOTE: possible small offset if geocentric ephemeris is used in estimation
         light_time_observer_asteroid = np.linalg.norm(
             gaia_state - asteroid_ephemeris.cartesian_position(current_epoch)
@@ -141,7 +141,7 @@ def relativistic_light_deflection(mpc_number,
         delta_k_pn_total = - np.sum(delta_k_pn_total, axis=0)
         assert delta_k_pn_total.shape == (3,)
 
-        ra_corr, dec_corr = _deflection_vector_to_corrections(row['ra'], row['dec'], delta_k_pn_total)
+        ra_corr, dec_corr = _deflection_vector_to_corrections(row.ra, row.dec, delta_k_pn_total)
 
         # Save differences
         ra_corrections.append(ra_corr)
