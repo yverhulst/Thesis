@@ -136,8 +136,6 @@ def photocenter_offset_spherical(mpc_number: int,
     Returns:
         np.ndarray: RA/DEC corrections to be added to observations
     """
-    unit = lambda vec: vec / np.linalg.norm(vec)
-
     # Get asteroid diameter
     diameter = _retrieve_asteroid_diameter(mpc_number)
 
