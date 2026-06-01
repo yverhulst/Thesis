@@ -5,6 +5,7 @@ import numpy as np
 from astroquery.gaia import Gaia
 import pandas as pd
 from tudatpy.astro.time_representation import julian_day_to_seconds_since_epoch, TCB_to_TDB, DateTime
+from tudatpy.dynamics.environment import SystemOfBodies
 from tudatpy.estimation import observations
 from tudatpy.estimation.observable_models_setup import model_settings, links
 from tudatpy.constants import ASTRONOMICAL_UNIT
@@ -16,28 +17,25 @@ from Code.data.photocenter_correction import photocenter_offset_spherical
 from Code.data.light_deflection_correction import relativistic_light_deflection
 import os
 
-# Time scale correction due to TCB to TDB conversion
-TIME_SCALE_CORRECTION = 1 - 1.550519768e-8
-DAY_IN_S = 86400.0  # seconds
-
+# Constants
+J2010 = 2455197.5  # Reference time J2010.0 in Julian days
+TIME_SCALE_CORRECTION = 1 - 1.550519768e-8 # See e.g. Klioner (2003)
+DAY_IN_S = 86400.0
+TABLE_COLUMNS = ['epoch', 'ra', 'dec', 'number_mp', 'transit_id', 'position_angle_scan',
+                   'ra_error_systematic', 'dec_error_systematic', 'ra_dec_correlation_systematic',
+                   'ra_error_random', 'dec_error_random', 'ra_dec_correlation_random',
+                   'x_gaia', 'y_gaia', 'z_gaia', 'vx_gaia', 'vy_gaia', 'vz_gaia',
+                   'x_gaia_geocentric', 'y_gaia_geocentric', 'z_gaia_geocentric',
+                   'vx_gaia_geocentric', 'vy_gaia_geocentric', 'vz_gaia_geocentric']
+CATALOG_NAMES = {'DR2': 'gaiadr2.sso_observation', 'DR3': 'gaiadr3.sso_observation', 'FPR': 'gaiafpr.sso_observation'}
 
 class GaiaQuery:
 
-    def __init__(self,
-                 catalog = 'gaiafpr.sso_observation',
-                 user_credentials = None,
-                 use_local_file_path=None):
+    def __init__(self,):
         """
-        Gaia archive query object
-
-        :param catalog: catalog to select observations from
-        :param user_credentials: login username and password in a list if needed
-        :param use_local_file_path: if given, data is loaded from local files instead
+        Create a Gaia query object
         """
-        self._catalog = catalog
-        self._table = pd.DataFrame()
-        self._user_credentials = user_credentials
-        self._use_local_file_path = use_local_file_path
+        self._table = pd.DataFrame() # Holds astrometry and metadata after calling retrieve_data
 
     @property
     def observation_table(self):
@@ -69,30 +67,27 @@ class GaiaQuery:
     @property
     def mpc_numbers(self):
         """
-        For which MPC numbers the observation table has observations loaded
-        Returns:
-
+        Which asteroid MPC numbers appear in the observations table
         """
         return pd.unique(self.observation_table['number_mp'])
 
     def to_tudat(self,
-                 bodies):
+                 bodies: SystemOfBodies):
         """
         Convert observations into Tudat ObservationCollection
 
-        :param bodies: SystemOfBodies object
-        :return:
+        Args:
+            bodies: SystemOfBodies object
+
+        Returns:
+            ObservationCollection: Tudat ObservationCollection containing observations of all asteroids
         """
-        if len(self._table) == 0:
-            raise Exception('No observations loaded')
+        if self._table.empty:
+            raise RuntimeError('No observations loaded')
 
         # Check if Gaia is in bodies
-        if not bodies.does_body_exist('Gaia'):
-            raise Exception('Gaia satellite must be in bodies')
-
-        # Check if Gaia ephemeris is loaded
-        if bodies.get('Gaia').ephemeris is None:
-            raise Exception('Gaia must have ephemeris settings loaded')
+        if not bodies.does_body_exist('Gaia') or bodies.get('Gaia').ephemeris is None:
+            raise ValueError('Gaia satellite and associated ephemeris must be loaded in SystemOfBodies')
 
         observation_set_list = []
         for mpc_number in self.mpc_numbers:
@@ -178,17 +173,17 @@ class GaiaQuery:
         return observation_collection
 
     def correct_observations(self,
-                             mpc_numbers,
-                             bodies,
-                             light_bending_bodies=None,
-                             correct_photocenter=True):
+                             mpc_numbers: list[int],
+                             bodies: SystemOfBodies,
+                             light_deflection: tuple | list = ('Sun'),
+                             correct_photocenter: bool = True):
         """
         Apply corrections to the observations (in-place).
 
         Args:
             mpc_numbers: List of asteroids to apply corrections to
             bodies (SystemOfBodies): Bodies object which must have appropriate ephemerides loaded
-            light_bending_bodies (list): Body objects which exert relativistic light bending
+            light_deflection (list or tuple): Body objects which exert relativistic light bending
             correct_photocenter (bool): Apply a photocenter correction
 
         Returns:
@@ -197,33 +192,27 @@ class GaiaQuery:
         if not isinstance(mpc_numbers, list):
             mpc_numbers = [mpc_numbers]
 
-        # Check if asteroids have ephemeris loaded, which is needed to calculate corrections
-        bodies_exist = [bodies.does_body_exist(str(body)) for body in mpc_numbers]
-        if not all(bodies_exist):
-            raise ValueError(f'Cannot calculate corrections: asteroids missing from bodies object')
-        has_ephemeris = [bodies.get(str(body)).ephemeris is not None for body in mpc_numbers]
-        if not all(has_ephemeris):
-            raise ValueError(f'Cannot calculate corrections: asteroids need loaded tabulated ephemeris')
-
         # Apply correction to specified asteroid bodies
         for mpc_number in mpc_numbers:
+            # Check if correction is possible for this asteroid
             if mpc_number not in self.mpc_numbers:
                 raise ValueError(f'Correction not possible for {mpc_number}, no observations loaded')
-            mask = self.observation_table['number_mp'] == mpc_number
+            if not bodies.does_body_exist(str(mpc_number)) or bodies.get(str(mpc_number)).ephemeris is None:
+                raise ValueError(f'Correction not possible for {mpc_number}. Body needs to be in SystemOfBodies'
+                                     f'with loaded ephemeris')
 
+            mask = self.observation_table['number_mp'] == mpc_number
             # Apply photocenter corrections to the table
             if correct_photocenter:
                 photocenter_corrections, _ = photocenter_offset_spherical(mpc_number, self.observation_table, bodies)
                 self._table.loc[mask, ['ra', 'dec']] += photocenter_corrections
 
             # Apply light-bending corrections
-            if light_bending_bodies is not None:
-                # Check input
-                bodies_exist = [bodies.does_body_exist(body) for body in light_bending_bodies]
-                if not all(bodies_exist):
-                    raise ValueError(f'Relativistic light bending body not in bodies object')
+            if light_deflection:
+                if not all(bodies.does_body_exist(body) for body in light_deflection):
+                    raise ValueError('Light deflection bodies missing from bodies object')
                 light_bending_offsets = relativistic_light_deflection(mpc_number, self.observation_table,
-                                            bodies, light_bending_bodies)
+                                                                      bodies, light_deflection)
                 self._table.loc[mask, ['ra', 'dec']] += light_bending_offsets
 
         # Make sure angles are still properly wrapped after applying corrections
@@ -244,99 +233,119 @@ class GaiaQuery:
         self._table['dec'] = dec
 
     def retrieve_data(self,
-                      mpc_numbers: list[int]):
-        """
-        Retrieve the astrometric observations
+                      mpc_numbers: list[int],
+                      catalog: str = 'FPR',
+                      username:str = None,
+                      password:str = None,):
 
-        Query the database to retrieve astrometric observations and associated errors. Rejected observations (with
-        astrometric_outcome_ccd != 1) are ignored.
-
-        :param mpc_numbers: List of MPC numbers of asteroids
-        :return: None
         """
-        # Make sure mpc_numbers is a list
+        Retrieve the astrometric observations through astroquery. Observations are stored in the observation table
+        attribute.
+
+        Args:
+            mpc_numbers (list): List of asteroid MPC numbers to retrieve
+            catalog (str): Which catalog to use. Options: DR2, DR3, FPR
+            username (str): Username for the Gaia archives (optional)
+            password (str): Password for the Gaia archives (optional)
+        """
         if not isinstance(mpc_numbers, list):
             mpc_numbers = [mpc_numbers]
-        mpc_numbers = [int(mpc_number) for mpc_number in mpc_numbers]
-        # Values which define which data to retrieve
-        selected_asteroids = ", ".join(str(mpc_number) for mpc_number in mpc_numbers)
-        columns_to_retrieve_list = ['epoch', 'ra', 'dec', 'number_mp', 'transit_id', 'position_angle_scan',
-                               'ra_error_systematic', 'dec_error_systematic', 'ra_dec_correlation_systematic',
-                               'ra_error_random', 'dec_error_random', 'ra_dec_correlation_random',
-                               'x_gaia', 'y_gaia', 'z_gaia', 'vx_gaia', 'vy_gaia', 'vz_gaia',
-                               'x_gaia_geocentric', 'y_gaia_geocentric', 'z_gaia_geocentric',
-                               'vx_gaia_geocentric', 'vy_gaia_geocentric', 'vz_gaia_geocentric',
-                                'astrometric_outcome_ccd', 'astrometric_outcome_transit']
-        columns_to_retrieve = ', '.join(columns_to_retrieve_list)
 
-        # Get data from astroquery
-        if not self._use_local_file_path:
+        if catalog not in CATALOG_NAMES.keys():
+            raise ValueError(f'Catalog not available. Catalog options are: {", ".join(CATALOG_NAMES.keys())}')
 
-            # Login if username is provided
-            if self._user_credentials is not None:
-                Gaia.login(user=self._user_credentials[0],
-                           password=self._user_credentials[1])
+        # Define query to database
+        query_mpc_numbers = ", ".join(str(mpc_number) for mpc_number in mpc_numbers)
+        query_columns = ', '.join(TABLE_COLUMNS)
+        query_catalog = CATALOG_NAMES[catalog]
 
+        login_provided = username is not None and password is not None
+
+        if login_provided:
+            Gaia.login(user=username, password=password)
+
+        try:
             query = f"""
-            SELECT {columns_to_retrieve}
-            FROM {self._catalog}
-            WHERE number_mp IN ({selected_asteroids}) 
+            SELECT {query_columns}
+            FROM {query_catalog}
+            WHERE number_mp IN ({query_mpc_numbers}) 
             AND astrometric_outcome_ccd = 1
             AND astrometric_outcome_transit = 1
             ORDER BY epoch ASC
             """
             job = Gaia.launch_job_async(query)
-            table = job.get_results().to_pandas()
+            table = job.get_results()
 
-            if self._user_credentials is not None:
-                Gaia.logout()
+        except Exception as err:
+            raise RuntimeError(f'Error while retrieving astrometric observations: \n{err}') from err
 
-        # Load data from local files
-        else:
-            table = pd.DataFrame()
-
-            # Load in the complete archive either from pkl or csv files
-            if os.path.exists(self._use_local_file_path + 'gaia_archive_dataframe.pkl'):
-                table = pd.read_pickle(self._use_local_file_path + 'gaia_archive_dataframe.pkl')
-
-            else:
-                for ii in range(20):
-                    print(f'Loading file number {ii}/19...')
-                    file_number = str(ii) if ii >= 10 else '0' + str(ii)
-                    file_name = 'SsoObservation_' + file_number + '.csv'
-                    table_chunk = pd.read_csv(self._use_local_file_path + file_name,
-                                              comment='#',
-                                              usecols=columns_to_retrieve_list)
-                    table = pd.concat([table, table_chunk], ignore_index=True)
-
-                table.to_pickle(self._use_local_file_path + 'gaia_archive_dataframe.pkl')
-
-            table = table[table['number_mp'].isin(mpc_numbers)] # Retrieve data for mpc_numbers
-            table = table[table['astrometric_outcome_ccd'] == 1] # Filter faulty data
-            table = table[table['astrometric_outcome_transit'] == 1]
-            table = table.sort_values(by='epoch')
-            table = table[columns_to_retrieve_list] # Reorder columns
-
+        table = table.to_pandas() # Convert astropy table to dataframe
         if table.empty:
-            raise Exception(f'No observations found for mpc numbers {mpc_numbers}')
+            raise LookupError(f'No observations found for mpc numbers {mpc_numbers}')
+
         # Pre-process data
-        table = self._preprocess_data(table)
+        table = self._convert_units(table)
         table = table.reset_index(drop=True)
+        assert table['epoch'].is_monotonic_increasing # Sanity check for ordering by epoch
 
         # Store
         self._table = table
 
+    def retrieve_data_locally(self,
+                              mpc_numbers: list[int],
+                              file_path: str):
+        """
+        Retrieve astrometric observations from local .csv files. Files 00 through 19 must be saved in the directory.
+        The archive is saved as a .pkl in the corresponding directory to make subsequent calls faster.
 
-    def _preprocess_data(self,
-                         table: pd.DataFrame) -> pd.DataFrame:
+        Args:
+            mpc_numbers (list): List of asteroid MPC numbers to retrieve
+            file_path (str): Path to the .csv files
+        """
+        if not isinstance(mpc_numbers, list):
+            mpc_numbers = [mpc_numbers]
+
+        # Load from cached pkl file
+        try:
+            table = pd.read_pickle(file_path + 'gaia_archive_dataframe.pkl')
+        # Load from .csv files
+        except FileNotFoundError:
+            table = pd.DataFrame()
+            for i in range(20):
+                print(f'Loading file number {i}/19...')
+                file_number = str(i) if i >= 10 else '0' + str(i)
+                file_name = 'SsoObservation_' + file_number + '.csv'
+                table_chunk = pd.read_csv(file_path + file_name,
+                                          comment='#')
+                table = pd.concat([table, table_chunk], ignore_index=True)
+
+            # Cache for future calls
+            table.to_pickle(file_path + 'gaia_archive_dataframe.pkl')
+
+        # Filter and sort
+        table = table[table['number_mp'].isin(mpc_numbers)]
+        table = table[table['astrometric_outcome_ccd'] == 1]
+        table = table[table['astrometric_outcome_transit'] == 1]
+        if table.empty:
+            raise LookupError(f'No observations found for mpc numbers {mpc_numbers}')
+        table = table[TABLE_COLUMNS]
+        table = table.sort_values(by='epoch')
+
+        # Convert units and save
+        table = self._convert_units(table)
+        table = table.reset_index(drop=True)
+
+        self._table = table
+
+    def _convert_units(self,
+                       table: pd.DataFrame) -> pd.DataFrame:
         """
         Convert the table columns into correct format for Tudat
 
         :return:
         """
-        # Convert epoch to seconds since J2000 TODO: check if conversion is accurate enough
-        j2010 = 2455197.5  # Reference time J2010.0 in Julian days
-        func = lambda jd: julian_day_to_seconds_since_epoch(jd + j2010)
+        # Convert epoch to seconds since J2000
+        func = lambda jd: julian_day_to_seconds_since_epoch(jd + J2010)
         table['epoch'] = table['epoch'].apply(func)
 
         # Convert TCB to TDB epoch
@@ -454,9 +463,3 @@ class GaiaQuery:
             frame_orientation = 'J2000'
         )
         return settings
-
-class GaiaOrbits:
-
-    def __init__(self,):
-
-        pass

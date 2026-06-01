@@ -17,7 +17,6 @@ from datetime import datetime, timedelta
 from Code.data.gaia_astrometry import GaiaQuery
 
 # Constants
-observation_file_path = 'SsoObservation/'
 login_username = 'yverhuls'
 login_password = 'YoniThesis1!'
 astrometry_local_path = 'data/SsoObservation/'
@@ -292,13 +291,12 @@ def perform_estimation(
     global_frame_orientation = 'J2000'
 
     # Load astrometry
+    gaia_batch = GaiaQuery()
     try: # From astroquery
-        gaia_batch = GaiaQuery()
         gaia_batch.retrieve_data(mpc_number)
-
-    except Exception as e:  # Load local files
-        gaia_batch = GaiaQuery(use_local_file_path=astrometry_local_path)
-        gaia_batch.retrieve_data(mpc_number)
+    except RuntimeError:  # Load local files
+        print('Astroquery failed, loading local files')
+        gaia_batch.retrieve_data_locally(mpc_number,file_path = astrometry_local_path)
 
     gaia_batch.filter(start_time, end_time)
     print('Gaia astrometry loaded...')
