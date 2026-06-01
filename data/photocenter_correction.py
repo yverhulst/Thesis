@@ -34,6 +34,7 @@ def _retrieve_asteroid_diameter(mpc_number):
             diameter = 0
             print(f'No diameter for object {mpc_number}')
 
+    assert diameter >= 0, 'Diameter is negative'
     return diameter
 
 
@@ -53,7 +54,9 @@ def _calculate_offset_fraction_spherical(solar_phase_angle):
     num = 2 * (np.sin(solar_phase_angle) + (np.pi - solar_phase_angle) * np.cos(solar_phase_angle))
     denom = 3 * np.pi * (
             cot(solar_phase_angle / 2) - np.sin(solar_phase_angle / 2) * np.log(cot(solar_phase_angle / 4)))
-    return num / denom
+    result = num / denom
+    assert 0 <= result <= 1
+    return result
 
 def _calculate_offset_vector_spherical(asteroid_wrt_gaia: np.ndarray,
                                        asteroid_wrt_sun: np.ndarray,
@@ -84,6 +87,7 @@ def _calculate_offset_vector_spherical(asteroid_wrt_gaia: np.ndarray,
     offset_dir = - (asteroid_wrt_sun_unit - np.dot(asteroid_wrt_sun_unit, asteroid_wrt_gaia_unit)
                     * asteroid_wrt_gaia_unit) / np.sin(solar_phase_angle)
     offset_vec = offset_norm / asteroid_wrt_gaia_dist * offset_dir  # vector t
+    assert offset_vec.shape == (3,)
 
     return offset_vec, solar_phase_angle
 
@@ -135,6 +139,7 @@ def photocenter_offset_spherical(mpc_number: int,
 
     # Take one observation per transit as geometry is approx constant over 39 sec
     table_reduced = table[table['number_mp'] == mpc_number].drop_duplicates(subset='transit_id', ignore_index=True)
+    assert table_reduced['epoch'].is_monotonic_increasing
 
     # Retrieve heliocentric positions of asteroid and Gaia (errors due to light travel time are neglected)
     asteroid_ephemeris = bodies.get(str(mpc_number)).ephemeris # WRT SSB
@@ -147,7 +152,8 @@ def photocenter_offset_spherical(mpc_number: int,
         )
         gaia_wrt_sun.append(
             row[['x_gaia', 'y_gaia', 'z_gaia']].to_numpy() - sun_ephemeris.cartesian_position(row['epoch'])
-        ) # Note: Gaia positions wrt SSB are from INPOP19a, slightly different SSB than DE441
+        )
+        # NOTE: Gaia positions can be slightly off from used ephemeris if geocentric is set to true
     asteroid_wrt_sun = np.array(asteroid_wrt_sun)
     gaia_wrt_sun = np.array(gaia_wrt_sun)
     asteroid_wrt_gaia = asteroid_wrt_sun - gaia_wrt_sun
@@ -175,5 +181,7 @@ def photocenter_offset_spherical(mpc_number: int,
         dec_corr_list.extend([dec_corr] * transit_length)
         solar_phase_angle_list.extend([solar_phase_angle] * transit_length)
 
+    corrections = np.column_stack((ra_corr_list, dec_corr_list))
+    assert corrections.shape == (len(table), 2)
     return np.column_stack((ra_corr_list, dec_corr_list)), solar_phase_angle_list
 
