@@ -136,54 +136,43 @@ def photocenter_offset_spherical(mpc_number: int,
     Returns:
         np.ndarray: RA/DEC corrections to be added to observations
     """
-    # Get asteroid diameter
-    diameter = _retrieve_asteroid_diameter(mpc_number)
-
     # Take one observation per transit as geometry is approx constant over 39 sec
     table_reduced = table[table['number_mp'] == mpc_number].drop_duplicates(subset='transit_id', ignore_index=True)
-    assert table_reduced['epoch'].is_monotonic_increasing
+    assert table_reduced['epoch'].is_monotonic_increasing # Ensure same order wrt original table
+    assert not table_reduced.empty
 
-    # Retrieve heliocentric positions of asteroid and Gaia (errors due to light travel time are neglected)
-    asteroid_ephemeris = bodies.get(str(mpc_number)).ephemeris # WRT SSB
-    sun_ephemeris = bodies.get('Sun').ephemeris # WRT SSB
-    asteroid_wrt_sun = [] # Position of asteroid wrt. the sun
-    gaia_wrt_sun = []
-    for i, row in table_reduced.iterrows():
-        asteroid_wrt_sun.append(
-            asteroid_ephemeris.cartesian_position(row['epoch']) - sun_ephemeris.cartesian_position(row['epoch'])
-        )
-        gaia_wrt_sun.append(
-            row[['x_gaia', 'y_gaia', 'z_gaia']].to_numpy() - sun_ephemeris.cartesian_position(row['epoch'])
-        )
-        # NOTE: Gaia positions can be slightly off from used ephemeris if geocentric is set to true
-    asteroid_wrt_sun = np.array(asteroid_wrt_sun)
-    gaia_wrt_sun = np.array(gaia_wrt_sun)
-    asteroid_wrt_gaia = asteroid_wrt_sun - gaia_wrt_sun
+    asteroid_ephemeris = bodies.get(str(mpc_number)).ephemeris # Should be wrt SSB
+    sun_ephemeris = bodies.get('Sun').ephemeris # wrt SSB
 
     # Corrections to RA/DEC observations
-    ra_corr_list = []
-    dec_corr_list = []
-    solar_phase_angle_list = [] # Save for post-processing
+    ra_corrections = []
+    dec_corrections = []
+    solar_phase_angles = [] # Save for post-processing
 
-    # Loop over the unique transit observations
-    for i, row in table_reduced.iterrows():
+    # Loop through 1 obs-per-transit table
+    for row in table_reduced.itertuples():
+        asteroid_wrt_ssb = asteroid_ephemeris.cartesian_position(row.epoch)
+        sun_wrt_ssb = sun_ephemeris.cartesian_position(row.epoch)
+        gaia_wrt_ssb = np.array((row.x_gaia, row.y_gaia, row.z_gaia)) # Note: small inconsistency if geocentric gaia eph. is used
+
+        asteroid_wrt_sun = asteroid_wrt_ssb - sun_wrt_ssb
+        asteroid_wrt_gaia = asteroid_wrt_ssb - gaia_wrt_ssb
 
         # Calculate plane-of-sky offset
         offset_vec, solar_phase_angle = _calculate_offset_vector_spherical(
-            asteroid_wrt_gaia[i],asteroid_wrt_sun[i],diameter
+            asteroid_wrt_gaia, asteroid_wrt_sun, _retrieve_asteroid_diameter(mpc_number)
         )
 
         # Calculate corrections
-        ra_corr, dec_corr = _offset_vector_to_corrections(offset_vec, row['ra'], row['dec'])
+        ra_corr, dec_corr = _offset_vector_to_corrections(offset_vec, row.ra, row.dec)
 
         # Apply corrections across all obs in a transit
-        transit_id = row['transit_id']
-        transit_length = len(table[table['transit_id'] == transit_id])
-        ra_corr_list.extend([ra_corr] * transit_length)
-        dec_corr_list.extend([dec_corr] * transit_length)
-        solar_phase_angle_list.extend([solar_phase_angle] * transit_length)
+        transit_length = np.count_nonzero(table['transit_id'] == row.transit_id)
+        ra_corrections.extend([ra_corr] * transit_length)
+        dec_corrections.extend([dec_corr] * transit_length)
+        solar_phase_angles.extend([solar_phase_angle] * transit_length)
 
-    corrections = np.column_stack((ra_corr_list, dec_corr_list))
+    corrections = np.column_stack((ra_corrections, dec_corrections))
     assert corrections.shape == (np.count_nonzero(table['number_mp'] == mpc_number), 2)
-    return np.column_stack((ra_corr_list, dec_corr_list)), solar_phase_angle_list
+    return np.column_stack((ra_corrections, dec_corrections)), solar_phase_angles
 
