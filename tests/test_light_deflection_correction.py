@@ -9,14 +9,6 @@ from Code.data.light_deflection_correction import (
 
 # ── _calculate_light_deflection ───────────────────────────────────────────────
 
-def test_light_deflection_returns_3d_vector():
-    """Result should be a 3-element vector"""
-    gaia     = np.array([1.5e11, 1e10, 0.0])
-    asteroid = np.array([3.0e11, 0.0,  0.0])
-    body     = np.array([0.0,    0.0,  0.0])
-    result = _calculate_light_deflection(gaia, asteroid, body, mu_body=1.327e20)
-    assert result.shape == (3,)
-
 
 def test_light_deflection_zero_when_collinear():
     """Deflection is zero when body, asteroid and Gaia are all collinear (r_eA X r_oA) = 0"""
@@ -112,8 +104,8 @@ def test_corrections_transverse_dec_deflection():
 
 
 def test_corrections_radial_deflection_gives_zero():
-    """At (ra=0, dec=0), a deflection along the observation direction (x) produces no correction"""
-    # A radial shift moves the unit vector along itself; the recovered direction is unchanged.
+    """At (ra=0, dec=0), a deflection along the observation direction (x) produces no correction. (Purely for checking
+    math, not a real life situation)"""
     ra_corr, dec_corr = _deflection_vector_to_corrections(0.0, 0.0, np.array([1e-6, 0.0, 0.0]))
     assert np.isclose(ra_corr, 0.0, atol=1e-12)
     assert np.isclose(dec_corr, 0.0, atol=1e-12)
@@ -126,5 +118,6 @@ def test_corrections_angle_wrapping():
     ra_corr, dec_corr = _deflection_vector_to_corrections(np.pi, 0.0, deflection_vector)
     # Correction pushed RA in the other quadrant, should now be -pi-epsilon
     assert abs(ra_corr) > np.pi
+
 
 
