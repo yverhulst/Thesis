@@ -186,6 +186,6 @@ def photocenter_offset_spherical(mpc_number: int,
         solar_phase_angle_list.extend([solar_phase_angle] * transit_length)
 
     corrections = np.column_stack((ra_corr_list, dec_corr_list))
-    assert corrections.shape == (len(table), 2)
+    assert corrections.shape == (np.count_nonzero(table['number_mp'] == mpc_number), 2)
     return np.column_stack((ra_corr_list, dec_corr_list)), solar_phase_angle_list
 
