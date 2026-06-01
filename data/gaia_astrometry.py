@@ -16,7 +16,7 @@ from Code.data.photocenter_correction import photocenter_offset_spherical
 from Code.data.light_deflection_correction import relativistic_light_deflection
 import os
 
-# Time scale correction due to TCB to TDB conversion 
+# Time scale correction due to TCB to TDB conversion
 TIME_SCALE_CORRECTION = 1 - 1.550519768e-8
 DAY_IN_S = 86400.0  # seconds
 
@@ -89,6 +89,10 @@ class GaiaQuery:
         # Check if Gaia is in bodies
         if not bodies.does_body_exist('Gaia'):
             raise Exception('Gaia satellite must be in bodies')
+
+        # Check if Gaia ephemeris is loaded
+        if bodies.get('Gaia').ephemeris is None:
+            raise Exception('Gaia must have ephemeris settings loaded')
 
         observation_set_list = []
         for mpc_number in self.mpc_numbers:
@@ -192,6 +196,14 @@ class GaiaQuery:
         """
         if not isinstance(mpc_numbers, list):
             mpc_numbers = [mpc_numbers]
+
+        # Check if asteroids have ephemeris loaded, which is needed to calculate corrections
+        bodies_exist = [bodies.does_body_exist(str(body)) for body in mpc_numbers]
+        if not all(bodies_exist):
+            raise ValueError(f'Cannot calculate corrections: asteroids missing from bodies object')
+        has_ephemeris = [bodies.get(str(body)).ephemeris is not None for body in mpc_numbers]
+        if not all(has_ephemeris):
+            raise ValueError(f'Cannot calculate corrections: asteroids need loaded tabulated ephemeris')
 
         # Apply correction to specified asteroid bodies
         for mpc_number in mpc_numbers:
