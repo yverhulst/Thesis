@@ -35,6 +35,7 @@ def _calculate_light_deflection(gaia_state,
     num = np.cross(r_upper, np.cross(r_ea, r_oa))
     denom = norm(r_upper) * norm(r_oa) * (norm(r_ea) * norm(r_oa) + np.dot(r_oa, r_ea))
     delta_k_pn = factor * num / denom
+    assert delta_k_pn.shape == (3,)
 
     return delta_k_pn
 
@@ -64,6 +65,8 @@ def _deflection_vector_to_corrections(ra,
     # Convert asteroid vector to RA/DEC observables
     ra_true = np.arctan2(true_unit_vector[1], true_unit_vector[0])
     dec_true = np.arctan2(true_unit_vector[2], np.sqrt(true_unit_vector[0] ** 2 + true_unit_vector[1] ** 2))
+    assert -np.pi <= ra_true <= np.pi
+    assert -np.pi/2 <= dec_true <= np.pi/2
 
     # Get corrections
     ra_corr = ra_true - ra
@@ -90,7 +93,8 @@ def relativistic_light_deflection(mpc_number,
     """
     table = table[table['number_mp'] == mpc_number]
     table = table.reset_index(drop=True)
-    norm = np.linalg.norm
+    assert table['epoch'].is_monotonic_increasing
+    assert not table.empty, 'Observation table contains no observations'
 
     ra_corrections = []
     dec_corrections = []
@@ -103,7 +107,8 @@ def relativistic_light_deflection(mpc_number,
         current_epoch = row['epoch']
 
         # Calculate light-time from observer to asteroid (one iteration)
-        gaia_state = row[['x_gaia', 'y_gaia', 'z_gaia']].to_numpy() # NOTE: possible small offset due to adopted ephemeris diff
+        gaia_state = row[['x_gaia', 'y_gaia', 'z_gaia']].to_numpy()
+        # NOTE: possible small offset if geocentric ephemeris is used in estimation
         light_time_observer_asteroid = np.linalg.norm(
             gaia_state - asteroid_ephemeris.cartesian_position(current_epoch)
         )
@@ -133,7 +138,8 @@ def relativistic_light_deflection(mpc_number,
             delta_k_pn_total.append(delta_k_pn)
 
         # Add contributions from all bodies
-        delta_k_pn_total = - np.sum(delta_k_pn_total, axis=0) # 1 x 3 vector
+        delta_k_pn_total = - np.sum(delta_k_pn_total, axis=0)
+        assert delta_k_pn_total.shape == (3,)
 
         ra_corr, dec_corr = _deflection_vector_to_corrections(row['ra'], row['dec'], delta_k_pn_total)
 
@@ -141,7 +147,9 @@ def relativistic_light_deflection(mpc_number,
         ra_corrections.append(ra_corr)
         dec_corrections.append(dec_corr)
 
-    return np.column_stack((ra_corrections, dec_corrections))
+    corrections = np.column_stack((ra_corrections, dec_corrections))
+    assert corrections.shape == (len(table),2)
+    return corrections
 
 
 
