@@ -424,10 +424,12 @@ class GaiaQuery:
         """
         Get tabulated ephemeris settings generated from the achived Gaia state vectors
 
-        :param geocentric: Boolean if the geocentric state vectors should be used (generally recommended)
-        """
-        gaia_state_history = {}
+        Args:
+            geocentric (bool): If true, use geocentric Gaia states (recommended). If false, use barycentric states
 
+        Returns:
+            EphemerisSettings: Tabulated ephemeris settings
+        """
         # Variable names for the state vector
         state_vector_labels = ['x_gaia', 'y_gaia', 'z_gaia', 'vx_gaia', 'vy_gaia', 'vz_gaia']
         if geocentric:
@@ -435,10 +437,9 @@ class GaiaQuery:
 
         # Create dict of state vectors
         table = self.observation_table
-        for i in range(len(table)):
-            epoch = table['epoch'].iloc[i]
-            state = table[state_vector_labels].iloc[i]
-            gaia_state_history[epoch] = state.to_numpy()
+        epochs = table['epoch'].to_numpy()
+        states = table[state_vector_labels].to_numpy()
+        gaia_state_history = dict(zip(epochs, states))
 
         settings = ephemeris.tabulated(
             gaia_state_history,
