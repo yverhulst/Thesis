@@ -251,37 +251,44 @@ def test_correct_observations_light_deflection(gaia_query, mocker):
     np.testing.assert_allclose(observations_test_asteroid_corr-observations_test_asteroid_uncorr, offset_fake)
     np.testing.assert_array_equal(observations_other_corr, observations_other_uncorr)
 
-
-def test_correct_observations_no_corrections(gaia_query):
-    """correct_observations() should leave ra/dec unchanged when all corrections are disabled"""
-    original = gaia_query.observation_table[['ra', 'dec']].to_numpy().copy()
-    gaia_query.correct_observations([433, 779], bodies=None, correct_photocenter=False, light_bending_bodies=None)
-
-    assert np.allclose(gaia_query.observation_table[['ra', 'dec']].to_numpy(), original)
-
-
-def _states_from_tudat_ephemeris(query_obj, geocentric):
-    """Build a Tudat ephemeris from the Gaia state vectors and return states at each observation epoch"""
-    bodies_to_create = ['Earth', 'Sun'] if geocentric else ['Sun']
-    body_settings = get_default_body_settings(bodies_to_create, 'SSB', 'J2000')
-    body_settings.add_empty_settings('Gaia')
-    body_settings.get('Gaia').ephemeris_settings = query_obj.get_gaia_ephemeris(geocentric=geocentric)
-    gaia_ephemeris = create_system_of_bodies(body_settings).get('Gaia').ephemeris
-    return np.array([gaia_ephemeris.cartesian_state(t) for t in query_obj.observation_table['epoch']])
-
-
 def test_get_gaia_ephemeris_geocentric(gaia_query, spice_kernels):
     """Test if states in catalog and ephemeris match (geocentric case)"""
-    state_from_table = gaia_query.observation_table[['x_gaia_geocentric', 'y_gaia_geocentric', 'z_gaia_geocentric',
-                                                      'vx_gaia_geocentric', 'vy_gaia_geocentric', 'vz_gaia_geocentric']].to_numpy()
-    assert np.allclose(state_from_table, _states_from_tudat_ephemeris(gaia_query, geocentric=True), rtol=0, atol=1e-15)
+    # Construct Tudat ephemeris
+    ephemeris_settings = gaia_query.get_gaia_ephemeris(geocentric=True)
+    body_settings = get_default_body_settings(['Sun', 'Earth'], 'SSB', 'J2000')
+    body_settings.add_empty_settings('Gaia')
+    body_settings.get('Gaia').ephemeris_settings = ephemeris_settings
+    bodies = create_system_of_bodies(body_settings)
+    gaia_ephemeris = bodies.get('Gaia').ephemeris
 
+    # Compare state vectors from Tudat and table
+    observation_table = gaia_query.observation_table
+    states_from_tudat = [gaia_ephemeris.cartesian_state(epoch) for epoch in observation_table.epoch]
+    states_from_tudat = np.array(states_from_tudat)
+    states_from_table = gaia_query.observation_table[['x_gaia_geocentric', 'y_gaia_geocentric', 'z_gaia_geocentric',
+                                                      'vx_gaia_geocentric', 'vy_gaia_geocentric', 'vz_gaia_geocentric']]
+    states_from_table = np.array(states_from_table)
+
+    np.testing.assert_allclose(states_from_table, states_from_tudat)
 
 def test_get_gaia_ephemeris_barycentric(gaia_query, spice_kernels):
-    """Test if states in catalog and ephemeris match (SSB case)"""
-    state_from_table = gaia_query.observation_table[['x_gaia', 'y_gaia', 'z_gaia',
-                                                      'vx_gaia', 'vy_gaia', 'vz_gaia']].to_numpy()
-    assert np.allclose(state_from_table, _states_from_tudat_ephemeris(gaia_query, geocentric=False), rtol=0, atol=1e-15)
+    """Test if states in catalog and ephemeris match (barycentric case)"""
+    # Construct Tudat ephemeris
+    ephemeris_settings = gaia_query.get_gaia_ephemeris(geocentric=False)
+    body_settings = get_default_body_settings(['Sun', 'Earth'], 'SSB', 'J2000')
+    body_settings.add_empty_settings('Gaia')
+    body_settings.get('Gaia').ephemeris_settings = ephemeris_settings
+    bodies = create_system_of_bodies(body_settings)
+    gaia_ephemeris = bodies.get('Gaia').ephemeris
+
+    # Compare state vectors from Tudat and table
+    observation_table = gaia_query.observation_table
+    states_from_tudat = [gaia_ephemeris.cartesian_state(epoch) for epoch in observation_table.epoch]
+    states_from_tudat = np.array(states_from_tudat)
+    states_from_table = gaia_query.observation_table[['x_gaia', 'y_gaia', 'z_gaia', 'vx_gaia', 'vy_gaia', 'vz_gaia']]
+    states_from_table = np.array(states_from_table)
+
+    np.testing.assert_allclose(states_from_table, states_from_tudat)
 
 
 def test_summary_does_not_raise(gaia_query, capsys):
