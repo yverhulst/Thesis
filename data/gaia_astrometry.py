@@ -198,7 +198,7 @@ class GaiaQuery:
         Returns:
             None
         """
-        if not isinstance(mpc_numbers, list):
+        if not isinstance(mpc_numbers, (list,tuple)):
             mpc_numbers = [mpc_numbers]
 
         # Apply correction to specified asteroid bodies
@@ -240,7 +240,7 @@ class GaiaQuery:
             username (str): Username for the Gaia archives (optional)
             password (str): Password for the Gaia archives (optional)
         """
-        if not isinstance(mpc_numbers, list):
+        if not isinstance(mpc_numbers, (list,tuple)):
             mpc_numbers = [mpc_numbers]
 
         if catalog not in CATALOG_NAMES.keys():
@@ -294,7 +294,7 @@ class GaiaQuery:
             mpc_numbers (tuple, list): List of asteroid MPC numbers to retrieve
             file_path (str): Path to the .csv files
         """
-        if not isinstance(mpc_numbers, list):
+        if not isinstance(mpc_numbers, (list,tuple)):
             mpc_numbers = [mpc_numbers]
 
         # Load from cached pkl file
