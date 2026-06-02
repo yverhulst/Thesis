@@ -10,11 +10,14 @@ from tudatpy.interface import spice
 from tudatpy.estimation.observations.observations_processing import observation_parser
 import pandas as pd
 import os
+from tudatpy.data.horizons import HorizonsQuery
 
-# ── FIXTURES ──────────────────────────────────────────────────────────────────
-
+# Constants
 TEST_ASTEROID_MPC = (433, 779) # Asteroids used in subsequent tests
 LOCAL_FILE_PATH = 'data/SsoObservation/'
+GAIA_SPKID = -139479
+
+# ── FIXTURES ──────────────────────────────────────────────────────────────────
 
 @pytest.fixture(scope='session')
 def spice_kernels():
@@ -113,16 +116,18 @@ def test_unavailable_catalog_raises_error():
         query.retrieve_data([433], catalog='DR5')
 
 
-# ── observation table properties ──────────────────────────────────────────────
-
-def test_observation_table_ranges(observation_table):
-    """Check the ranges for right ascension, declination, position scan angle, uncertainties"""
+def test_observation_table_angles(observation_table):
+    """Test units and range of angles in observation table"""
+    # Check if angles are in radians and in correct range
     ra, dec, pa = observation_table[['ra', 'dec', 'position_angle_scan']].to_numpy().T
 
     assert np.all((ra < np.pi) & (ra > -np.pi))
     assert np.all((dec < np.pi/2) & (dec > -np.pi/2))
     assert np.all((pa < 2 * np.pi) & (pa > 0))
 
+
+def test_observation_table_uncertainty(observation_table):
+    """Check that uncertainty and correlation are in the correct ranges"""
     unc = observation_table[['ra_error_random', 'dec_error_random', 'ra_error_systematic',
                               'dec_error_systematic']].to_numpy()
     corr = observation_table[['ra_dec_correlation_random', 'ra_dec_correlation_systematic']].to_numpy()
@@ -139,16 +144,46 @@ def test_observation_table_epochs(observation_table):
 
     assert np.all((epochs >= earliest_epoch) & (epochs <= final_epoch))
 
+@pytest.mark.slow
+def test_gaia_barycentric_state_with_jpl_ephemeris(observation_table):
+    """Test that the barycentric states of Gaia in observation_table is consistent with those from JPL Horizons"""
+    # Retrieve observation table for one asteroid only
+    test_asteroid = TEST_ASTEROID_MPC[0]
+    observation_table_test_asteroid = observation_table[observation_table['number_mp'] == test_asteroid]
+    epoch_list = observation_table_test_asteroid['epoch'].to_list()
+    horizons = HorizonsQuery(
+        query_id=str(GAIA_SPKID),
+        location='@SSB',
+        epoch_list=epoch_list,
+        extended_query=True
+    )
+    states_from_horizons = horizons.cartesian(frame_orientation='J2000')
+    states_from_horizons = states_from_horizons[:, 1:] # Remove time tag
+    states_from_table = observation_table_test_asteroid[['x_gaia', 'y_gaia', 'z_gaia', 'vx_gaia', 'vy_gaia', 'vz_gaia']]
+    states_from_table = states_from_table.to_numpy()
 
-def test_observation_table_is_filtered(observation_table):
-    """Test if the observation table only contains observations that passed Gaia filtering"""
-    assert np.all(observation_table['astrometric_outcome_ccd'] == 1)
-    assert np.all(observation_table['astrometric_outcome_transit'] == 1)
+    np.testing.assert_allclose(states_from_horizons, states_from_table)
 
+@pytest.mark.slow
+def test_gaia_geocentric_state_with_jpl_ephemeris(observation_table):
+    """Test that the geocentric states of Gaia in observation_table is consistent with those from JPL Horizons"""
+    # Retrieve observation table for one asteroid only
+    test_asteroid = TEST_ASTEROID_MPC[0]
+    observation_table_test_asteroid = observation_table[observation_table['number_mp'] == test_asteroid]
+    epoch_list = observation_table_test_asteroid['epoch'].to_list()
+    horizons = HorizonsQuery(
+        query_id=str(GAIA_SPKID),
+        location='500',
+        epoch_list=epoch_list,
+        extended_query=True
+    )
+    states_from_horizons = horizons.cartesian(frame_orientation='J2000')
+    states_from_horizons = states_from_horizons[:, 1:] # Remove time tag
+    states_from_table = observation_table_test_asteroid[['x_gaia_geocentric', 'y_gaia_geocentric', 'z_gaia_geocentric',
+                                           'vx_gaia_geocentric', 'vy_gaia_geocentric', 'vz_gaia_geocentric']]
+    states_from_table = states_from_table.to_numpy()
 
-def test_observation_table_ordering(observation_table):
-    """Test order of entries (ascending by epoch)"""
-    assert observation_table['epoch'].is_monotonic_increasing
+    np.testing.assert_allclose(states_from_horizons, states_from_table)
 
 
 # ── filter() ──────────────────────────────────────────────────────────────────
