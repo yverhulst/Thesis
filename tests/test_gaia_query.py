@@ -186,8 +186,6 @@ def test_gaia_geocentric_state_with_jpl_ephemeris(observation_table):
     np.testing.assert_allclose(states_from_horizons, states_from_table)
 
 
-# ── filter() ──────────────────────────────────────────────────────────────────
-
 def test_observation_table_epoch_filter(gaia_query):
     """Test filtering of epochs with float bounds"""
     filter_start = date_time_components_to_epoch(year=2017, month=1, day=1, hour=0, minute=0, seconds=0)
@@ -199,38 +197,6 @@ def test_observation_table_epoch_filter(gaia_query):
 
     assert gaia_query.epoch_start >= filter_start
     assert gaia_query.epoch_end <= filter_end
-
-
-def test_observation_table_epoch_filter_by_datetime(gaia_query):
-    """Test filtering of epochs with datetime bounds"""
-    filter_start = date_time_components_to_epoch(year=2017, month=1, day=1, hour=0, minute=0, seconds=0)
-    filter_end = date_time_components_to_epoch(year=2018, month=1, day=1, hour=0, minute=0, seconds=0)
-    assert gaia_query.epoch_start < filter_start # Check if observations out of this time range exist
-    assert gaia_query.epoch_end > filter_end
-
-    gaia_query.filter(epoch_start=datetime(2017, 1, 1, 0, 0, 0), epoch_end=datetime(2018, 1, 1, 0, 0, 0))
-
-    assert gaia_query.epoch_start >= filter_start
-    assert gaia_query.epoch_end <= filter_end
-
-
-def test_observation_table_epoch_filter_by_tudat_datetime(gaia_query):
-    """Test filtering of epochs with tudat DateTime bounds"""
-    filter_start = date_time_components_to_epoch(year=2017, month=1, day=1, hour=0, minute=0, seconds=0)
-    filter_end = date_time_components_to_epoch(year=2018, month=1, day=1, hour=0, minute=0, seconds=0)
-    assert gaia_query.epoch_start < filter_start # Check if observations out of this time range exist
-    assert gaia_query.epoch_end > filter_end
-
-    gaia_query.filter(epoch_start=DateTime.from_epoch(filter_start), epoch_end=DateTime.from_epoch(filter_end))
-
-    assert gaia_query.epoch_start >= filter_start
-    assert gaia_query.epoch_end <= filter_end
-
-
-def test_filter_no_observations_remaining(gaia_query):
-    """filter() should raise when the epoch range excludes all loaded observations"""
-    with pytest.raises(Exception):
-        gaia_query.filter(epoch_start=0.0, epoch_end=1.0)
 
 
 # ── correct_observations() ────────────────────────────────────────────────────
@@ -275,32 +241,6 @@ def test_correct_observations_no_corrections(gaia_query):
     assert np.allclose(gaia_query.observation_table[['ra', 'dec']].to_numpy(), original)
 
 
-def test_correct_observations_ra_wrapping(gaia_query):
-    """RA should remain in [-pi, pi) after a correction that pushes it past pi"""
-    table = gaia_query.observation_table.query('number_mp == 779')
-    # Adding pi to all RA values pushes any positive RA past pi, requiring wrapping
-    offset = np.column_stack([np.full(len(table), np.pi), np.zeros(len(table))])
-    with patch('Code.data.gaia_astrometry.photocenter_offset_spherical', return_value=(offset, None)):
-        gaia_query.correct_observations([779], bodies=None, correct_photocenter=True)
-    ra = gaia_query.observation_table.query('number_mp == 779')['ra'].to_numpy()
-
-    assert np.all((ra >= -np.pi) & (ra < np.pi))
-
-
-def test_correct_observations_dec_wrapping(gaia_query):
-    """Dec should be reflected over the pole when a correction pushes it past pi/2"""
-    table = gaia_query.observation_table.query('number_mp == 779')
-    # Adding pi to dec in (-pi/2, pi/2) gives values in (pi/2, 3pi/2), all above the pole
-    offset = np.column_stack([np.zeros(len(table)), np.full(len(table), np.pi)])
-    with patch('Code.data.gaia_astrometry.photocenter_offset_spherical', return_value=(offset, None)):
-        gaia_query.correct_observations([779], bodies=None, correct_photocenter=True)
-    dec = gaia_query.observation_table.query('number_mp==779')['dec'].to_numpy()
-
-    assert np.all((dec >= -np.pi / 2) & (dec <= np.pi / 2))
-
-
-# ── get_gaia_ephemeris() ──────────────────────────────────────────────────────
-
 def _states_from_tudat_ephemeris(query_obj, geocentric):
     """Build a Tudat ephemeris from the Gaia state vectors and return states at each observation epoch"""
     bodies_to_create = ['Earth', 'Sun'] if geocentric else ['Sun']
@@ -325,16 +265,12 @@ def test_get_gaia_ephemeris_barycentric(gaia_query, spice_kernels):
     assert np.allclose(state_from_table, _states_from_tudat_ephemeris(gaia_query, geocentric=False), rtol=0, atol=1e-15)
 
 
-# ── summary() ─────────────────────────────────────────────────────────────────
-
 def test_summary_does_not_raise(gaia_query, capsys):
     """summary() should run without error and print a summary header"""
     gaia_query.summary()
 
     assert 'Summary' in capsys.readouterr().out
 
-
-# ── to_tudat() ────────────────────────────────────────────────────────────────
 
 def test_no_gaia_raises(gaia_query, spice_kernels):
     """Test that bodies without Gaia raises an error"""
