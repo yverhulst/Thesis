@@ -225,7 +225,7 @@ class GaiaQuery:
                 self._table.loc[mask, ['ra', 'dec']] += light_bending_offsets
 
     def retrieve_data(self,
-                      mpc_numbers: list[int],
+                      mpc_numbers: tuple[int] | list[int],
                       catalog: str = 'FPR',
                       username:str = None,
                       password:str = None,):
@@ -235,7 +235,7 @@ class GaiaQuery:
         attribute.
 
         Args:
-            mpc_numbers (list): List of asteroid MPC numbers to retrieve
+            mpc_numbers (tuple, list): List of asteroid MPC numbers to retrieve
             catalog (str): Which catalog to use. Options: DR2, DR3, FPR
             username (str): Username for the Gaia archives (optional)
             password (str): Password for the Gaia archives (optional)
@@ -284,14 +284,14 @@ class GaiaQuery:
         self._table = table
 
     def retrieve_data_locally(self,
-                              mpc_numbers: list[int],
+                              mpc_numbers: tuple[int] | list[int],
                               file_path: str):
         """
         Retrieve astrometric observations from local .csv files. Files 00 through 19 must be saved in the directory.
         The archive is saved as a .pkl in the corresponding directory to make subsequent calls faster.
 
         Args:
-            mpc_numbers (list): List of asteroid MPC numbers to retrieve
+            mpc_numbers (tuple, list): List of asteroid MPC numbers to retrieve
             file_path (str): Path to the .csv files
         """
         if not isinstance(mpc_numbers, list):
