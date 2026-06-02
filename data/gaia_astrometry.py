@@ -15,7 +15,7 @@ from scipy.linalg import block_diag
 from scipy.constants import arcsec
 from Code.data.photocenter_correction import photocenter_offset_spherical
 from Code.data.light_deflection_correction import relativistic_light_deflection
-import os
+import copy
 
 # Constants
 J2010 = 2455197.5  # Reference time J2010.0 in Julian days
@@ -70,6 +70,15 @@ class GaiaQuery:
         Which asteroid MPC numbers appear in the observations table
         """
         return pd.unique(self.observation_table['number_mp'])
+
+    def copy(self):
+        """
+        Return a copy of the query object
+
+        Returns:
+            GaiaQuery: Deep copy of the object
+        """
+        return copy.deepcopy(self)
 
     def to_tudat(self,
                  bodies: SystemOfBodies):
