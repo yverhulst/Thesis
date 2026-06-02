@@ -190,7 +190,9 @@ def test_observation_table_epoch_filter(gaia_query):
     """Test filtering of epochs with float bounds"""
     filter_start = date_time_components_to_epoch(year=2017, month=1, day=1, hour=0, minute=0, seconds=0)
     filter_end = date_time_components_to_epoch(year=2018, month=1, day=1, hour=0, minute=0, seconds=0)
-    assert gaia_query.epoch_start < filter_start # Check if observations out of this time range exist
+
+    # Check first that observations outside of this time range exist
+    assert gaia_query.epoch_start < filter_start
     assert gaia_query.epoch_end > filter_end
 
     gaia_query.filter(epoch_start=filter_start, epoch_end=filter_end)
@@ -199,38 +201,55 @@ def test_observation_table_epoch_filter(gaia_query):
     assert gaia_query.epoch_end <= filter_end
 
 
-# ── correct_observations() ────────────────────────────────────────────────────
 
-def test_correct_observations_photocenter(gaia_query):
-    """Photocenter correction should shift 779's ra/dec by the offset and leave 433 unchanged"""
-    table = gaia_query.observation_table
-    original_433 = table.loc[table['number_mp'] == 433, ['ra', 'dec']].to_numpy().copy()
-    original_779 = table.loc[table['number_mp'] == 779, ['ra', 'dec']].to_numpy().copy()
-    offset = np.full((len(original_779), 2), 1e-9)
-    with patch('Code.data.gaia_astrometry.photocenter_offset_spherical', return_value=(offset, None)):
-        gaia_query.correct_observations([779], bodies=None, correct_photocenter=True)
-    table_after = gaia_query.observation_table
-    corrected_779 = table_after.loc[table_after['number_mp'] == 779, ['ra', 'dec']].to_numpy()
-    unchanged_433 = table_after.loc[table_after['number_mp'] == 433, ['ra', 'dec']].to_numpy()
+def test_correct_observations_photocenter(gaia_query, mocker):
+    """Tests that correct_observations correctly applies a photocenter offset to one asteroid's observations"""
+    get_obs = lambda table, mpc: table.loc[table['number_mp'] == mpc, ['ra', 'dec']].to_numpy()
 
-    assert np.allclose(corrected_779 - original_779, offset)
-    assert np.allclose(unchanged_433, original_433)
+    test_asteroid = TEST_ASTEROID_MPC[0] # We add offset to this asteroid, other unchanged
+    observation_table = gaia_query.observation_table
+    observations_test_asteroid_uncorr = get_obs(observation_table, TEST_ASTEROID_MPC[0])
+    observations_other_uncorr = get_obs(observation_table, TEST_ASTEROID_MPC[1])
+
+    # Make photocenter offset function return a fixed offset
+    mock = mocker.patch('Code.data.gaia_astrometry.photocenter_offset_spherical')
+    number_of_obs = len(observations_test_asteroid_uncorr)
+    photocenter_offset_fake = np.full((number_of_obs, 2), 1e-9) # 1e-9 radians in RA and DEC
+    mock.return_value = (photocenter_offset_fake, None)
+
+    # Now check that test asteroid observations were corrected, other's observations unchanged
+    gaia_query.correct_observations(test_asteroid, bodies=mocker.MagicMock(), light_deflection=(), correct_photocenter=True)
+    observation_table = gaia_query.observation_table
+    observations_test_asteroid_corr = get_obs(observation_table, TEST_ASTEROID_MPC[0])
+    observations_other_corr = get_obs(observation_table, TEST_ASTEROID_MPC[1])
+
+    np.testing.assert_allclose(observations_test_asteroid_corr-observations_test_asteroid_uncorr, photocenter_offset_fake)
+    np.testing.assert_array_equal(observations_other_corr, observations_other_uncorr)
 
 
-def test_correct_observations_light_bending(gaia_query):
-    """Light-bending correction should shift 779's ra/dec by the offset and leave 433 unchanged"""
-    table = gaia_query.observation_table
-    original_433 = table.loc[table['number_mp'] == 433, ['ra', 'dec']].to_numpy().copy()
-    original_779 = table.loc[table['number_mp'] == 779, ['ra', 'dec']].to_numpy().copy()
-    offset = np.full((len(original_779), 2), 1e-9)
-    with patch('Code.data.gaia_astrometry.relativistic_light_deflection', return_value=offset):
-        gaia_query.correct_observations([779], bodies=None, light_bending_bodies=['Sun'], correct_photocenter=False)
-    table_after = gaia_query.observation_table
-    corrected_779 = table_after.loc[table_after['number_mp'] == 779, ['ra', 'dec']].to_numpy()
-    unchanged_433 = table_after.loc[table_after['number_mp'] == 433, ['ra', 'dec']].to_numpy()
+def test_correct_observations_light_deflection(gaia_query, mocker):
+    """Test that correct_observations correctly applies a light deflection offset to one asteroid's observations"""
+    get_obs = lambda table, mpc: table.loc[table['number_mp'] == mpc, ['ra', 'dec']].to_numpy()
 
-    assert np.allclose(corrected_779 - original_779, offset)
-    assert np.allclose(unchanged_433, original_433)
+    test_asteroid = TEST_ASTEROID_MPC[0] # We add offset to this asteroid, other unchanged
+    observation_table = gaia_query.observation_table
+    observations_test_asteroid_uncorr = get_obs(observation_table, TEST_ASTEROID_MPC[0])
+    observations_other_uncorr = get_obs(observation_table, TEST_ASTEROID_MPC[1])
+
+    # Make photocenter offset function return a fixed offset
+    mock = mocker.patch('Code.data.gaia_astrometry.relativistic_light_deflection')
+    number_of_obs = len(observations_test_asteroid_uncorr)
+    offset_fake = np.full((number_of_obs, 2), 1e-9) # 1e-9 radians in RA and DEC
+    mock.return_value = offset_fake
+
+    # Now check that test asteroid observations were corrected, other's observations unchanged
+    gaia_query.correct_observations(test_asteroid, bodies=mocker.MagicMock(), light_deflection=('Sun'), correct_photocenter=False)
+    observation_table = gaia_query.observation_table
+    observations_test_asteroid_corr = get_obs(observation_table, TEST_ASTEROID_MPC[0])
+    observations_other_corr = get_obs(observation_table, TEST_ASTEROID_MPC[1])
+
+    np.testing.assert_allclose(observations_test_asteroid_corr-observations_test_asteroid_uncorr, offset_fake)
+    np.testing.assert_array_equal(observations_other_corr, observations_other_uncorr)
 
 
 def test_correct_observations_no_corrections(gaia_query):
