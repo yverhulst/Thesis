@@ -10,80 +10,107 @@ from tudatpy.interface import spice
 from tudatpy.estimation.observations.observations_processing import observation_parser
 import pandas as pd
 import os
-import copy
 
-# ── fixtures ──────────────────────────────────────────────────────────────────
+# ── FIXTURES ──────────────────────────────────────────────────────────────────
+
+TEST_ASTEROID_MPC = (433, 779) # Asteroids used in subsequent tests
+LOCAL_FILE_PATH = 'data/SsoObservation/'
 
 @pytest.fixture(scope='session')
 def spice_kernels():
+    """Load spice kernels, necessary for setting up a SystemOfBodies"""
     spice.load_kernel('data/ephemerides/de441.bsp')
     spice.load_kernel('data/ephemerides/pck00011.tpc')
     spice.load_kernel('data/ephemerides/gm_de440.tpc')
 
 
 @pytest.fixture(scope='module')
-def _setup_gaia_obj():
-    """GaiaQuery instance with two asteroids loaded, reused across multiple tests"""
-    query = GaiaQuery(use_local_file_path='data/SsoObservation/')
-    query.retrieve_data([433, 779])
+def _gaia_query():
+    """Create a GaiaQuery object for asteroids 433 and 779 from local files. Runs once per module"""
+    query = GaiaQuery()
+    query.retrieve_data_locally(TEST_ASTEROID_MPC, LOCAL_FILE_PATH)
     return query
 
 
 @pytest.fixture
-def query_obj(_setup_gaia_obj):
+def gaia_query(_gaia_query):
     """Copy of query object to avoid mutation in subsequent tests"""
-    return copy.deepcopy(_setup_gaia_obj)
+    return _gaia_query.copy()
 
 
 @pytest.fixture
-def observation_table(query_obj):
-    return query_obj.observation_table
+def observation_table(gaia_query):
+    """Shortcut for gaia_query.observation_table"""
+    return gaia_query.observation_table
 
 
 @pytest.fixture
-def observation_collection(query_obj, spice_kernels):
-    """Observation collection containing observations from 433 and 779"""
+def observation_collection(gaia_query, spice_kernels):
+    """ObservationCollection of gaia_query constructed with to_tudat()"""
+    # Must create bodies object to use to_tudat(), contents do not matter
     body_settings = get_default_body_settings(['Sun'], 'SSB', 'J2000')
     body_settings.add_empty_settings('Gaia')
+    body_settings.get('Gaia').ephemeris_settings = gaia_query.get_gaia_ephemeris()
     bodies =  create_system_of_bodies(body_settings)
-    return query_obj.to_tudat(bodies)
+    observation_collection = gaia_query.to_tudat(bodies)
+    return observation_collection
 
-
-# ── retrieve_data() ───────────────────────────────────────────────────────────
+# ── TESTS ──────────────────────────────────────────────────────────────────
 
 @pytest.mark.slow
 def test_local_astroquery_consistency(observation_table):
     """Test whether data obtained from the local catalog and astroquery are consistent"""
     query_from_astroquery = GaiaQuery()
-    query_from_astroquery.retrieve_data([433, 779])
+    query_from_astroquery.retrieve_data(TEST_ASTEROID_MPC)
+    observation_table_from_astroquery = query_from_astroquery.observation_table
 
-    pdt.assert_frame_equal(observation_table, query_from_astroquery.observation_table, check_dtype=False)
+    pdt.assert_frame_equal(observation_table, observation_table_from_astroquery, check_dtype=False)
 
 
 @pytest.mark.slow
 def test_local_cached_archive_consistency():
     """Test consistency between local archive and cached archive"""
-    mpc_numbers = [433, 779]
-    cached_archive = 'data/SsoObservation/gaia_archive_dataframe.pkl'
-    assert os.path.exists(cached_archive)
-    query_from_cached = GaiaQuery(use_local_file_path='data/SsoObservation/')
-    query_from_cached.retrieve_data(mpc_numbers)
+    # Check if cached archive exists
+    cached_archive = LOCAL_FILE_PATH + 'gaia_archive_dataframe.pkl'
+    assert os.path.exists(cached_archive), 'No cached archive found'
+
+    # Retrieve from pkl
+    query_from_cached = GaiaQuery()
+    query_from_cached.retrieve_data_locally(TEST_ASTEROID_MPC, LOCAL_FILE_PATH)
     table_from_cached = query_from_cached.observation_table
     os.remove(cached_archive) # Allow to rebuild observation table from .csv files
-    query_from_csv = GaiaQuery(use_local_file_path='data/SsoObservation/')
-    query_from_csv.retrieve_data(mpc_numbers)
+
+    # Retrieve from csv
+    query_from_csv = GaiaQuery()
+    query_from_csv.retrieve_data_locally(TEST_ASTEROID_MPC, LOCAL_FILE_PATH)
     table_from_csv = query_from_csv.observation_table
 
     pdt.assert_frame_equal(table_from_cached, table_from_csv, check_dtype=False)
 
-
-def test_data_retrieval_no_data():
-    """Test that no data returned raises an error"""
-    query = GaiaQuery(use_local_file_path='data/SsoObservation/')
+@pytest.mark.slow
+def test_data_retrieval_no_data_astroquery():
+    """Test that no data returned raises an error for the astroquery retrieve_data"""
+    query = GaiaQuery()
     asteroid_no_data = 250000
 
-    with pytest.raises(Exception):
+    with pytest.raises(LookupError):
         query.retrieve_data([asteroid_no_data])
+
+def test_data_retrieval_no_data_locally():
+    """Test that local variant of retrieve_data raises error if no data is  found"""
+    query = GaiaQuery()
+    asteroid_no_data = 250000
+
+    with pytest.raises(LookupError):
+        query.retrieve_data_locally([asteroid_no_data], LOCAL_FILE_PATH)
+
+
+def test_unavailable_catalog_raises_error():
+    """Error must be raised if catalog is not available on Gaia archives"""
+    query = GaiaQuery()
+
+    with pytest.raises(ValueError):
+        query.retrieve_data([433], catalog='DR5')
 
 
 # ── observation table properties ──────────────────────────────────────────────
@@ -126,62 +153,62 @@ def test_observation_table_ordering(observation_table):
 
 # ── filter() ──────────────────────────────────────────────────────────────────
 
-def test_observation_table_epoch_filter(query_obj):
+def test_observation_table_epoch_filter(gaia_query):
     """Test filtering of epochs with float bounds"""
     filter_start = date_time_components_to_epoch(year=2017, month=1, day=1, hour=0, minute=0, seconds=0)
     filter_end = date_time_components_to_epoch(year=2018, month=1, day=1, hour=0, minute=0, seconds=0)
-    assert query_obj.epoch_start < filter_start # Check if observations out of this time range exist
-    assert query_obj.epoch_end > filter_end
+    assert gaia_query.epoch_start < filter_start # Check if observations out of this time range exist
+    assert gaia_query.epoch_end > filter_end
 
-    query_obj.filter(epoch_start=filter_start, epoch_end=filter_end)
+    gaia_query.filter(epoch_start=filter_start, epoch_end=filter_end)
 
-    assert query_obj.epoch_start >= filter_start
-    assert query_obj.epoch_end <= filter_end
+    assert gaia_query.epoch_start >= filter_start
+    assert gaia_query.epoch_end <= filter_end
 
 
-def test_observation_table_epoch_filter_by_datetime(query_obj):
+def test_observation_table_epoch_filter_by_datetime(gaia_query):
     """Test filtering of epochs with datetime bounds"""
     filter_start = date_time_components_to_epoch(year=2017, month=1, day=1, hour=0, minute=0, seconds=0)
     filter_end = date_time_components_to_epoch(year=2018, month=1, day=1, hour=0, minute=0, seconds=0)
-    assert query_obj.epoch_start < filter_start # Check if observations out of this time range exist
-    assert query_obj.epoch_end > filter_end
+    assert gaia_query.epoch_start < filter_start # Check if observations out of this time range exist
+    assert gaia_query.epoch_end > filter_end
 
-    query_obj.filter(epoch_start=datetime(2017, 1, 1,0,0,0), epoch_end=datetime(2018, 1, 1, 0,0,0))
+    gaia_query.filter(epoch_start=datetime(2017, 1, 1, 0, 0, 0), epoch_end=datetime(2018, 1, 1, 0, 0, 0))
 
-    assert query_obj.epoch_start >= filter_start
-    assert query_obj.epoch_end <= filter_end
+    assert gaia_query.epoch_start >= filter_start
+    assert gaia_query.epoch_end <= filter_end
 
 
-def test_observation_table_epoch_filter_by_tudat_datetime(query_obj):
+def test_observation_table_epoch_filter_by_tudat_datetime(gaia_query):
     """Test filtering of epochs with tudat DateTime bounds"""
     filter_start = date_time_components_to_epoch(year=2017, month=1, day=1, hour=0, minute=0, seconds=0)
     filter_end = date_time_components_to_epoch(year=2018, month=1, day=1, hour=0, minute=0, seconds=0)
-    assert query_obj.epoch_start < filter_start # Check if observations out of this time range exist
-    assert query_obj.epoch_end > filter_end
+    assert gaia_query.epoch_start < filter_start # Check if observations out of this time range exist
+    assert gaia_query.epoch_end > filter_end
 
-    query_obj.filter(epoch_start=DateTime.from_epoch(filter_start), epoch_end=DateTime.from_epoch(filter_end))
+    gaia_query.filter(epoch_start=DateTime.from_epoch(filter_start), epoch_end=DateTime.from_epoch(filter_end))
 
-    assert query_obj.epoch_start >= filter_start
-    assert query_obj.epoch_end <= filter_end
+    assert gaia_query.epoch_start >= filter_start
+    assert gaia_query.epoch_end <= filter_end
 
 
-def test_filter_no_observations_remaining(query_obj):
+def test_filter_no_observations_remaining(gaia_query):
     """filter() should raise when the epoch range excludes all loaded observations"""
     with pytest.raises(Exception):
-        query_obj.filter(epoch_start=0.0, epoch_end=1.0)
+        gaia_query.filter(epoch_start=0.0, epoch_end=1.0)
 
 
 # ── correct_observations() ────────────────────────────────────────────────────
 
-def test_correct_observations_photocenter(query_obj):
+def test_correct_observations_photocenter(gaia_query):
     """Photocenter correction should shift 779's ra/dec by the offset and leave 433 unchanged"""
-    table = query_obj.observation_table
+    table = gaia_query.observation_table
     original_433 = table.loc[table['number_mp'] == 433, ['ra', 'dec']].to_numpy().copy()
     original_779 = table.loc[table['number_mp'] == 779, ['ra', 'dec']].to_numpy().copy()
     offset = np.full((len(original_779), 2), 1e-9)
     with patch('Code.data.gaia_astrometry.photocenter_offset_spherical', return_value=(offset, None)):
-        query_obj.correct_observations([779], bodies=None, correct_photocenter=True)
-    table_after = query_obj.observation_table
+        gaia_query.correct_observations([779], bodies=None, correct_photocenter=True)
+    table_after = gaia_query.observation_table
     corrected_779 = table_after.loc[table_after['number_mp'] == 779, ['ra', 'dec']].to_numpy()
     unchanged_433 = table_after.loc[table_after['number_mp'] == 433, ['ra', 'dec']].to_numpy()
 
@@ -189,15 +216,15 @@ def test_correct_observations_photocenter(query_obj):
     assert np.allclose(unchanged_433, original_433)
 
 
-def test_correct_observations_light_bending(query_obj):
+def test_correct_observations_light_bending(gaia_query):
     """Light-bending correction should shift 779's ra/dec by the offset and leave 433 unchanged"""
-    table = query_obj.observation_table
+    table = gaia_query.observation_table
     original_433 = table.loc[table['number_mp'] == 433, ['ra', 'dec']].to_numpy().copy()
     original_779 = table.loc[table['number_mp'] == 779, ['ra', 'dec']].to_numpy().copy()
     offset = np.full((len(original_779), 2), 1e-9)
     with patch('Code.data.gaia_astrometry.relativistic_light_deflection', return_value=offset):
-        query_obj.correct_observations([779], bodies=None, light_bending_bodies=['Sun'], correct_photocenter=False)
-    table_after = query_obj.observation_table
+        gaia_query.correct_observations([779], bodies=None, light_bending_bodies=['Sun'], correct_photocenter=False)
+    table_after = gaia_query.observation_table
     corrected_779 = table_after.loc[table_after['number_mp'] == 779, ['ra', 'dec']].to_numpy()
     unchanged_433 = table_after.loc[table_after['number_mp'] == 433, ['ra', 'dec']].to_numpy()
 
@@ -205,34 +232,34 @@ def test_correct_observations_light_bending(query_obj):
     assert np.allclose(unchanged_433, original_433)
 
 
-def test_correct_observations_no_corrections(query_obj):
+def test_correct_observations_no_corrections(gaia_query):
     """correct_observations() should leave ra/dec unchanged when all corrections are disabled"""
-    original = query_obj.observation_table[['ra', 'dec']].to_numpy().copy()
-    query_obj.correct_observations([433, 779], bodies=None, correct_photocenter=False, light_bending_bodies=None)
+    original = gaia_query.observation_table[['ra', 'dec']].to_numpy().copy()
+    gaia_query.correct_observations([433, 779], bodies=None, correct_photocenter=False, light_bending_bodies=None)
 
-    assert np.allclose(query_obj.observation_table[['ra', 'dec']].to_numpy(), original)
+    assert np.allclose(gaia_query.observation_table[['ra', 'dec']].to_numpy(), original)
 
 
-def test_correct_observations_ra_wrapping(query_obj):
+def test_correct_observations_ra_wrapping(gaia_query):
     """RA should remain in [-pi, pi) after a correction that pushes it past pi"""
-    table = query_obj.observation_table.query('number_mp == 779')
+    table = gaia_query.observation_table.query('number_mp == 779')
     # Adding pi to all RA values pushes any positive RA past pi, requiring wrapping
     offset = np.column_stack([np.full(len(table), np.pi), np.zeros(len(table))])
     with patch('Code.data.gaia_astrometry.photocenter_offset_spherical', return_value=(offset, None)):
-        query_obj.correct_observations([779], bodies=None, correct_photocenter=True)
-    ra = query_obj.observation_table.query('number_mp == 779')['ra'].to_numpy()
+        gaia_query.correct_observations([779], bodies=None, correct_photocenter=True)
+    ra = gaia_query.observation_table.query('number_mp == 779')['ra'].to_numpy()
 
     assert np.all((ra >= -np.pi) & (ra < np.pi))
 
 
-def test_correct_observations_dec_wrapping(query_obj):
+def test_correct_observations_dec_wrapping(gaia_query):
     """Dec should be reflected over the pole when a correction pushes it past pi/2"""
-    table = query_obj.observation_table.query('number_mp == 779')
+    table = gaia_query.observation_table.query('number_mp == 779')
     # Adding pi to dec in (-pi/2, pi/2) gives values in (pi/2, 3pi/2), all above the pole
     offset = np.column_stack([np.zeros(len(table)), np.full(len(table), np.pi)])
     with patch('Code.data.gaia_astrometry.photocenter_offset_spherical', return_value=(offset, None)):
-        query_obj.correct_observations([779], bodies=None, correct_photocenter=True)
-    dec = query_obj.observation_table.query('number_mp==779')['dec'].to_numpy()
+        gaia_query.correct_observations([779], bodies=None, correct_photocenter=True)
+    dec = gaia_query.observation_table.query('number_mp==779')['dec'].to_numpy()
 
     assert np.all((dec >= -np.pi / 2) & (dec <= np.pi / 2))
 
@@ -249,38 +276,38 @@ def _states_from_tudat_ephemeris(query_obj, geocentric):
     return np.array([gaia_ephemeris.cartesian_state(t) for t in query_obj.observation_table['epoch']])
 
 
-def test_get_gaia_ephemeris_geocentric(query_obj, spice_kernels):
+def test_get_gaia_ephemeris_geocentric(gaia_query, spice_kernels):
     """Test if states in catalog and ephemeris match (geocentric case)"""
-    state_from_table = query_obj.observation_table[['x_gaia_geocentric', 'y_gaia_geocentric', 'z_gaia_geocentric',
+    state_from_table = gaia_query.observation_table[['x_gaia_geocentric', 'y_gaia_geocentric', 'z_gaia_geocentric',
                                                       'vx_gaia_geocentric', 'vy_gaia_geocentric', 'vz_gaia_geocentric']].to_numpy()
-    assert np.allclose(state_from_table, _states_from_tudat_ephemeris(query_obj, geocentric=True), rtol=0, atol=1e-15)
+    assert np.allclose(state_from_table, _states_from_tudat_ephemeris(gaia_query, geocentric=True), rtol=0, atol=1e-15)
 
 
-def test_get_gaia_ephemeris_barycentric(query_obj, spice_kernels):
+def test_get_gaia_ephemeris_barycentric(gaia_query, spice_kernels):
     """Test if states in catalog and ephemeris match (SSB case)"""
-    state_from_table = query_obj.observation_table[['x_gaia', 'y_gaia', 'z_gaia',
+    state_from_table = gaia_query.observation_table[['x_gaia', 'y_gaia', 'z_gaia',
                                                       'vx_gaia', 'vy_gaia', 'vz_gaia']].to_numpy()
-    assert np.allclose(state_from_table, _states_from_tudat_ephemeris(query_obj, geocentric=False), rtol=0, atol=1e-15)
+    assert np.allclose(state_from_table, _states_from_tudat_ephemeris(gaia_query, geocentric=False), rtol=0, atol=1e-15)
 
 
 # ── summary() ─────────────────────────────────────────────────────────────────
 
-def test_summary_does_not_raise(query_obj, capsys):
+def test_summary_does_not_raise(gaia_query, capsys):
     """summary() should run without error and print a summary header"""
-    query_obj.summary()
+    gaia_query.summary()
 
     assert 'Summary' in capsys.readouterr().out
 
 
 # ── to_tudat() ────────────────────────────────────────────────────────────────
 
-def test_no_gaia_raises(query_obj, spice_kernels):
+def test_no_gaia_raises(gaia_query, spice_kernels):
     """Test that bodies without Gaia raises an error"""
     body_settings = get_default_body_settings(['Sun', 'Earth'], 'SSB', 'J2000')
     bodies = create_system_of_bodies(body_settings)
 
     with pytest.raises(Exception):
-        query_obj.to_tudat(bodies)
+        gaia_query.to_tudat(bodies)
 
 
 def test_weight_matrix_symmetry(observation_collection):
