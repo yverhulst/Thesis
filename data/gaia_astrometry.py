@@ -184,7 +184,7 @@ class GaiaQuery:
     def correct_observations(self,
                              mpc_numbers: list[int],
                              bodies: SystemOfBodies,
-                             light_deflection: tuple | list = ('Sun'),
+                             light_deflection: tuple | list = ('Sun',),
                              correct_photocenter: bool = True):
         """
         Apply corrections to the observations (in-place).
