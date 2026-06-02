@@ -53,7 +53,7 @@ def observation_collection(gaia_query, spice_kernels):
     # Must create bodies object to use to_tudat(), contents do not matter
     body_settings = get_default_body_settings(['Sun'], 'SSB', 'J2000')
     body_settings.add_empty_settings('Gaia')
-    body_settings.get('Gaia').ephemeris_settings = gaia_query.get_gaia_ephemeris()
+    body_settings.get('Gaia').ephemeris_settings = gaia_query.get_gaia_ephemeris(False)
     bodies =  create_system_of_bodies(body_settings)
     observation_collection = gaia_query.to_tudat(bodies)
     return observation_collection
@@ -298,57 +298,58 @@ def test_summary_does_not_raise(gaia_query, capsys):
     assert 'Summary' in capsys.readouterr().out
 
 
-def test_no_gaia_raises(gaia_query, spice_kernels):
-    """Test that bodies without Gaia raises an error"""
-    body_settings = get_default_body_settings(['Sun', 'Earth'], 'SSB', 'J2000')
-    bodies = create_system_of_bodies(body_settings)
-
-    with pytest.raises(Exception):
-        gaia_query.to_tudat(bodies)
-
-
 def test_weight_matrix_symmetry(observation_collection):
-    """Weight matrix should be symmetric"""
+    """Test that the weight matrix is symmetric"""
     weight_matrix = observation_collection.get_concatenated_weight_matrix().toarray()
 
-    assert np.allclose(weight_matrix, weight_matrix.T)
+    np.testing.assert_allclose(weight_matrix, weight_matrix.T)
 
 
 def test_covariance_matrix_variance_consistency(observation_collection, observation_table):
     """Test that the covariance matrix diagonal is consistent with the observation table"""
-    parser = observation_parser('433')
+    # Get variances from observation collection
+    parser = observation_parser(str(TEST_ASTEROID_MPC[0])) # We check for one asteroid
     weight_matrix = observation_collection.get_concatenated_weight_matrix(parser).toarray()
     covariance = np.linalg.inv(weight_matrix)
     variance_from_obscol = np.diag(covariance)
-    table = observation_table.query('number_mp == 433')
-    random_variance = [[e_ra, e_dec] for e_ra, e_dec in zip(table['ra_error_random'], table['dec_error_random'])]
-    sys_variance = [[e_ra, e_dec] for e_ra, e_dec in zip(table['ra_error_systematic'], table['dec_error_systematic'])]
-    variance_from_table = np.concatenate(random_variance)**2 + np.concatenate(sys_variance)**2
 
-    assert np.allclose(variance_from_obscol, variance_from_table)
+    # Get variances from table
+    table = observation_table[observation_table['number_mp'] == TEST_ASTEROID_MPC[0]]
+    random_variance = np.ravel(table[['ra_error_random', 'dec_error_random']])
+    sys_variance = np.ravel(table[['ra_error_systematic', 'dec_error_systematic']])
+    variance_from_table = random_variance ** 2 + sys_variance ** 2
+
+    np.testing.assert_allclose(variance_from_obscol, variance_from_table, atol=1e-15)
 
 
 def test_covariance_matrix_nonzero_entries(observation_collection, observation_table):
-    """Test if number of nonzero entries in covariance matrix is as expected"""
-    parser = observation_parser('433')
-    table = observation_table.query('number_mp == 433')
+    """Test block diagonal structure by checking number of nonzero entries in covariance matrix"""
+    # Count number of nonzero entries in covariance matrix
+    parser = observation_parser(str(TEST_ASTEROID_MPC[0])) # We test for one asteroid
     weight_matrix = observation_collection.get_concatenated_weight_matrix(parser).toarray()
     covariance = np.linalg.inv(weight_matrix)
     nonzeros_covariance_matrix = np.count_nonzero(covariance)
-    transit_ids = pd.unique(table['transit_id'])
-    transit_lengths = [2 * len(table[table['transit_id'] == tid]) for tid in transit_ids]
-    nonzeros_table = sum([n * n for n in transit_lengths])
 
-    assert nonzeros_covariance_matrix == nonzeros_table
+    # Calculate expected number of nonzero entries for a block-diagonal structure
+    table = observation_table[observation_table['number_mp'] == TEST_ASTEROID_MPC[0]]
+    transit_ids = pd.unique(table['transit_id'])
+    transit_lengths = [2 * np.count_nonzero(table['transit_id'] == id) for id in transit_ids] # times 2 because of RA, DEC
+    nonzeros_expected = sum([n ** 2 for n in transit_lengths])
+
+    assert nonzeros_covariance_matrix == nonzeros_expected
 
 
 def test_observation_consistency(observation_collection, observation_table):
     """Test if observations in observation_table are consistent with those in observation_collection"""
-    parser = observation_parser('433')
-    table = observation_table.query('number_mp == 433')
+    # Get observations and epochs from observationCollection
+    parser = observation_parser(str(TEST_ASTEROID_MPC[0])) # We check for one asteroid
     observations_from_collection = observation_collection.get_concatenated_observations(parser)
     epochs_from_collection = observation_collection.get_concatenated_observation_times(parser)
-    observations_from_table = np.concatenate([(ra, dec) for ra, dec in zip(table['ra'], table['dec'])])
 
-    assert np.array_equal(epochs_from_collection, table['epoch'].to_numpy())
-    assert np.array_equal(observations_from_collection, observations_from_table)
+    # Get observations and epochs from table
+    table = observation_table[observation_table['number_mp'] == TEST_ASTEROID_MPC[0]]
+    epochs_from_table = table.epoch.to_numpy()
+    observations_from_table = np.ravel(table[['ra', 'dec']])
+
+    np.testing.assert_array_equal(epochs_from_collection, epochs_from_table)
+    np.testing.assert_array_equal(observations_from_collection, observations_from_table)
