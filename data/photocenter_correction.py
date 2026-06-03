@@ -5,6 +5,7 @@ import numpy as np
 import pandas as pd
 from tudatpy.data.sbdb import SBDBquery
 from numpy.linalg import norm
+from Code.data.utils import _offset_vector_to_corrections, _unit
 
 def _retrieve_asteroid_diameter(mpc_number):
     """
@@ -35,9 +36,6 @@ def _retrieve_asteroid_diameter(mpc_number):
 
     assert diameter >= 0
     return diameter
-
-def _unit(vector:np.ndarray) -> np.ndarray:
-    return vector / norm(vector)
 
 def _solar_phase_angle(asteroid_wrt_gaia_unit,
                        asteroid_wrt_sun_unit,):
@@ -93,35 +91,6 @@ def _offset_direction(asteroid_wrt_gaia_unit: np.ndarray,
     offset_dir = - (asteroid_wrt_sun_unit - np.dot(asteroid_wrt_sun_unit, asteroid_wrt_gaia_unit)
                     * asteroid_wrt_gaia_unit)
     return _unit(offset_dir)
-
-def _offset_vector_to_corrections(offset_vec: np.ndarray,
-                                       ra: float,
-                                       dec: float):
-    """
-    Calculate corrections to observed right ascension and declination values from the offset vector. Note: corrections
-    take into account angle wrapping at RA/DEC boundaries.
-
-    Args:
-        offset_vec (np.ndarray): Offset vector in plane-of-sky (vector t)
-        ra: Right ascension (rad)
-        dec: Declination (rad)
-
-    Returns:
-        float: correction in right ascension
-        float: correction in declination
-    """
-    observed_dir = np.array([np.cos(ra)*np.cos(dec), np.sin(ra)*np.cos(dec), np.sin(dec)])
-    # true dir. + offset = observed dir.
-    true_dir = observed_dir - offset_vec # Small angle approximation
-    true_dir = _unit(true_dir)
-
-    ra_true = np.arctan2(true_dir[1], true_dir[0])
-    dec_true = np.arctan2(true_dir[2], np.sqrt(true_dir[0] ** 2 + true_dir[1] ** 2))
-
-    ra_corr = ra_true - ra
-    dec_corr = dec_true - dec
-
-    return ra_corr, dec_corr
 
 
 def photocenter_offset_spherical(mpc_number: int,
