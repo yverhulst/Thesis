@@ -149,21 +149,31 @@ def test_photocenter_offset_integration(mocker):
     asteroid_mock = mocker.MagicMock()
     func = lambda body_name: sun_mock if body_name == "Sun" else asteroid_mock
     bodies_mock.get.side_effect = func
-    asteroid_mock.ephemeris.cartesian_position.return_value = np.array([1e11, 0, 0])
-    sun_mock.ephemeris.cartesian_position.return_value = np.zeros(3)
+    asteroid_mock.ephemeris.cartesian_position.side_effect = [np.array([1e11, 0, 0])] * 2
+    sun_mock.ephemeris.cartesian_position.side_effect = [np.zeros(3)] * 2
 
     # Patch diameter
     mocker.patch('Code.data.photocenter_correction._retrieve_asteroid_diameter', return_value=1000.0)
 
     # Create mock table
-    data = {'epoch': [0], 'number_mp': [0], 'transit_id': [0], 'x_gaia': [1e11], 'y_gaia': [-1e11], 'z_gaia': [0.0],
-            'ra': [np.pi/2], 'dec': [0]}
+    # We create 3 observations with 2 transits. The correction for observation 1 and 2 should be identical
+    # even though their ra/dec values are different
+    data = {'epoch': [0, 1, 2],
+            'number_mp': [0, 0, 0],
+            'transit_id': [0, 0, 1],
+            'x_gaia': [1e11, 1e11, 1e11],
+            'y_gaia': [-1e11, -1e11, 1e11],
+            'z_gaia': [0, 0, 0],
+            'ra': [np.pi/2, np.pi/2, -np.pi/2],
+            'dec': [0, np.pi, 0]}
     table_mock = pd.DataFrame(data)
 
-    ra_corr, dec_corr = photocenter_offset_spherical(0, table_mock, bodies_mock)[0]
+    ra_corr, dec_corr = photocenter_offset_spherical(0, table_mock, bodies_mock).T
     # Compare against results calculated by hand
-    assert np.isclose(dec_corr, 0, rtol=0, atol=1e-15)
-    assert np.isclose(ra_corr, -2.8160935e-9, rtol=0, atol=1e-15)
+    true_ra_corr = 2.8160935e-9
+    np.testing.assert_allclose(dec_corr, np.zeros(3), rtol=0, atol=1e-15)
+    np.testing.assert_allclose(ra_corr, np.array((-true_ra_corr, -true_ra_corr, true_ra_corr)), rtol=0, atol=1e-15)
+
 
 
 
