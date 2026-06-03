@@ -7,6 +7,7 @@ from Code.data.light_deflection_correction import (
     _calculate_light_deflection,
     _deflection_vector_to_corrections,
 )
+from tudatpy.constants import SPEED_OF_LIGHT
 
 # Constants
 MU_BODY = 1.327e20 # Gravitational parameter of sun to use for tests
@@ -22,32 +23,21 @@ def test_light_deflection_zero_when_collinear():
     np.testing.assert_allclose(offset_vec, np.zeros(3), rtol=0, atol=1e-15)
 
 
-def test_light_deflection_scales_linearly_with_mu():
-    """Test that the offset vector scales with gravitational parameter"""
-    # Some arbitrary configuration:
+def test_light_deflection_magnitude_with_analytical_formula():
+    """Test that magnitude of calculated deflection vector corresponds to analytical formula for magnitude"""
     gaia = np.array([1.5e11, 1e10, 0.0])
     asteroid = np.array([3.0e11, 0.0,  0.0])
     body = np.array([0.0,    0.0,  0.0])
+    gaia_wrt_body = gaia - body
+    asteroid_wrt_body = asteroid - body
+    phase_angle = np.arccos(np.dot(gaia_wrt_body, asteroid_wrt_body) / (norm(gaia_wrt_body) * norm(asteroid_wrt_body)))
 
-    # Offset vectors with normal mu and 2x mu
-    offset_vec1 = _calculate_light_deflection(gaia, asteroid, body, MU_BODY)
-    offset_vec2 = _calculate_light_deflection(gaia, asteroid, body, 2 * MU_BODY)
+    # Offset magnitude from function:
+    offset = norm(_calculate_light_deflection(gaia, asteroid, body, MU_BODY))
+    # Eq 72 from Klioner (2003):
+    expected_offset = 2 * MU_BODY / (norm(gaia_wrt_body) * SPEED_OF_LIGHT ** 2) * np.tan(phase_angle/2)
 
-    np.testing.assert_allclose(offset_vec1 * 2, offset_vec2, rtol=0, atol=1e-15)
-
-def test_light_deflection_magnitude_scales_with_gaia_distance():
-    """Magnitude of light deflection scales inversely with distance of observer to light-deflecting body"""
-    gaia1 = np.array([1.0e11, 0.0, 0.0])
-    gaia2 = 2 * gaia1 # Distance wrt sun doubles
-    asteroid = np.array([0.0, 1.0e11, 0.0])
-    body = np.array([0.0, 0.0, 0.0])
-
-    # Light deflection magnitude with 1 and 2x Gaia distance to sun
-    offset1 = norm(_calculate_light_deflection(gaia1, asteroid, body, MU_BODY))
-    offset2 = norm(_calculate_light_deflection(gaia2, asteroid, body, MU_BODY))
-
-    assert np.isclose(offset1, 2 * offset2, rtol=0, atol=1e-15)
-
+    assert np.isclose(offset, expected_offset, rtol=0, atol=1e-15)
 
 def test_light_deflection_perpendicular_to_line_of_sight():
     """Test that the light deflection offset vector is perpendicular to line of sight"""
@@ -114,7 +104,7 @@ def test_corrections_ra_only():
     assert np.isclose(dec_corr, 0.0, rtol=0, atol=1e-15)
 
 
-def test_corrections_ra_only():
+def test_corrections_dec_only():
     """Test that deflection of increasing dec only corrects dec and leaves RA unchanged"""
     # RA,DEC = 0,0. Direction of increasing DEC is +z
     offset = 1e-9  # mas level
