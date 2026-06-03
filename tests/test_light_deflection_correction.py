@@ -51,7 +51,7 @@ def test_light_deflection_direction_properties():
     # Check that vector is perpendicular to line of sight
     assert np.isclose(np.dot(line_of_sight, offset_vec), 0, rtol=0, atol=1e-14)
 
-    # Check that vector points away from light deflecting body (because of sign convention used)
+    # Check that vector points away from light deflecting body
     assert np.dot(offset_vec, gaia) > 0
 
     # Check that the vector is in the common plane by checking if triple product is zero.
@@ -93,11 +93,13 @@ def test_light_deflection_integration(mocker):
             'z_gaia': [0, 0]}
     table = pd.DataFrame(data)
     corrections = relativistic_light_deflection(0, table, bodies_mock, ['Sun'])
-    expected_offset = 8.6490584e-9 # Calculated using eq 72 from Klioner
 
+    # We check whether hand-calculated corrections to RA/DEC match those returned by the function
+    expected_offset = 8.6490584e-9 # Calculated using eq 72 from Klioner
     expected_ra_corr = [expected_offset, -expected_offset]
     expected_dec_error = [0, 0]
     expected_corrections = np.column_stack((expected_ra_corr, expected_dec_error))
+
     np.testing.assert_allclose(corrections, expected_corrections, rtol=0, atol=1e-15)
 
 
