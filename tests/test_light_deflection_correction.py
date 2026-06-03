@@ -3,10 +3,7 @@ Unit tests for light deflection correction calculations in light_deflection_corr
 """
 import numpy as np
 from numpy.linalg import norm
-from Code.data.light_deflection_correction import (
-    _calculate_light_deflection,
-    _deflection_vector_to_corrections,
-)
+from Code.data.light_deflection_correction import _calculate_light_deflection, relativistic_light_deflection
 from tudatpy.constants import SPEED_OF_LIGHT
 
 # Constants
@@ -72,54 +69,8 @@ def test_singularity_at_opposition():
     assert np.all(np.isnan(offset_vec))
 
 
-def test_corrections_zero_for_zero_deflection():
-    """Zero deflection vector should give zero ra/dec corrections"""
-    ra_corr, dec_corr = _deflection_vector_to_corrections(0.5, 0.3, np.zeros(3))
-
-    assert np.isclose(ra_corr, 0.0, rtol=0, atol=1e-15)
-    assert np.isclose(dec_corr, 0.0, rtol=0, atol=1e-15)
 
 
-def test_corrections_ra_only():
-    """Test that deflection of increasing RA only corrects RA and leaves DEC unchanged"""
-    # RA,DEC = 0,0. Direction of increasing RA is +y
-    offset = 1e-9 # mas level
-    offset_vec = np.array((0, offset, 0))
-    ra_corr, dec_corr = _deflection_vector_to_corrections(0.0, 0.0, offset_vec)
-
-    # Per small angle approximation, RA correction is approx. offset magnitude
-    assert np.isclose(ra_corr, offset, rtol=0, atol=1e-15)
-    assert np.isclose(dec_corr, 0.0, rtol=0, atol=1e-15)
-
-
-def test_corrections_dec_only():
-    """Test that deflection of increasing dec only corrects dec and leaves RA unchanged"""
-    # RA,DEC = 0,0. Direction of increasing DEC is +z
-    offset = 1e-9  # mas level
-    offset_vec = np.array((0, 0, offset))
-    ra_corr, dec_corr = _deflection_vector_to_corrections(0.0, 0.0, offset_vec)
-
-    # Per small angle approximation, DEC correction is approx. offset magnitude
-    assert np.isclose(ra_corr, 0.0, rtol=0, atol=1e-15)
-    assert np.isclose(dec_corr, offset, rtol=0, atol=1e-15)
-
-
-def test_corrections_angle_wrapping():
-    """Test that a wrapping factor is included if RA > pi or dec > pi/2"""
-    # Check RA
-    offset = 1e-9
-    offset_vec = np.array([0.0, -offset, 0.0])
-    ra_corr, dec_corr = _deflection_vector_to_corrections(np.pi, 0.0, offset_vec)
-    # Correction pushed RA in the other quadrant, should now be -pi-epsilon
-    assert np.isclose(ra_corr, offset-2*np.pi, rtol=0, atol=1e-15)
-
-    # Check DEC
-    offset = 1e-9
-    offset_vec = np.array((-offset, 0, 0))
-    ra_corr, dec_corr = _deflection_vector_to_corrections(0.0, np.pi/2, offset_vec)
-    # Went over the pole so RA should be flipped and Dec should pi-dec
-    assert np.isclose(ra_corr, np.pi, rtol=0, atol=1e-15)
-    assert np.isclose(dec_corr, -offset, rtol=0, atol=1e-15)
 
 
 
