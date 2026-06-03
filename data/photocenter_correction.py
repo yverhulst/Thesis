@@ -4,7 +4,7 @@ Functions to calculate photocenter corrections to observations
 import numpy as np
 import pandas as pd
 from tudatpy.data.sbdb import SBDBquery
-from tudatpy.constants import SPEED_OF_LIGHT
+from numpy.linalg import norm
 
 def _retrieve_asteroid_diameter(mpc_number):
     """
@@ -24,72 +24,75 @@ def _retrieve_asteroid_diameter(mpc_number):
         diameter = sbdb.diameter  # Meters
 
     except ValueError:
-
         # Option 2: approximate from H magnitude
         try:
             magnitude_absolute = sbdb.query['phys_par']['H']
             diameter = 1329000 / np.sqrt(0.125) * 10 ** (-0.2 * magnitude_absolute)  # Meters
-
-        except ValueError: # Assume zero diameter if no data available
+        # Assume zero diameter if no data available
+        except ValueError:
             diameter = 0
             print(f'No diameter for object {mpc_number}')
 
-    assert diameter >= 0, 'Diameter is negative'
+    assert diameter >= 0
     return diameter
 
+def _unit(vector:np.ndarray) -> np.ndarray:
+    return vector / norm(vector)
 
-def _calculate_offset_fraction_spherical(solar_phase_angle):
+def _solar_phase_angle(asteroid_wrt_gaia_unit,
+                       asteroid_wrt_sun_unit,):
     """
-    Calculate photocenter offset fraction of the asteroid radius for the spherical case
+    Calculate solar phase angle in radians. Solar phase angle is angle between lines connecting observer, asteroid, sun
 
-    Eq. 2 from Fuentes-Munoz et al. (2024)
+    Args:
+        asteroid_wrt_gaia_unit: Unit vector of asteroid wrt. Gaia
+        asteroid_wrt_sun_unit: Unit vector of asteroid wrt. sun
+
+    Returns:
+        float: Solar phase angle in radians
+    """
+    return np.arccos(np.dot(asteroid_wrt_gaia_unit, asteroid_wrt_sun_unit))
+
+
+def _offset_magnitude(solar_phase_angle: float,
+                      diameter: float,
+                      asteroid_gaia_distance: float) -> float:
+    """
+    Calculate magnitude in radians of photocenter offset
 
     Args:
         solar_phase_angle (float): Solar phase angle in rad
+        diameter (float): Diameter in meters
+        asteroid_gaia_distance (float): Distance between asteroid and Gaia
 
     Returns:
-        float: Photocenter offset fraction
+        float: Magnitude in radians of photocenter offset
     """
+    # Calculate fraction of radius according to Fuentes-Munoz (2024)
     cot = lambda x: np.cos(x) / np.sin(x)
     num = 2 * (np.sin(solar_phase_angle) + (np.pi - solar_phase_angle) * np.cos(solar_phase_angle))
     denom = 3 * np.pi * (
             cot(solar_phase_angle / 2) - np.sin(solar_phase_angle / 2) * np.log(cot(solar_phase_angle / 4)))
-    result = num / denom
-    assert 0 <= result <= 1
-    return result
+    offset_ratio = num / denom # Fraction of body radius
+    assert 0 <= offset_ratio <= 1
+    return offset_ratio * (diameter/2) / asteroid_gaia_distance
 
-def _calculate_offset_vector_spherical(asteroid_wrt_gaia: np.ndarray,
-                                       asteroid_wrt_sun: np.ndarray,
-                                       diameter: float) -> tuple:
+
+def _offset_direction(asteroid_wrt_gaia_unit: np.ndarray,
+                      asteroid_wrt_sun_unit: np.ndarray,):
     """
-    Calculate the photocenter offset vector in plane-of-sky
+    Calculate direction of the photocenter offset vector
 
     Args:
-        asteroid_wrt_gaia (np.ndarray): Vector of asteroid wrt. Gaia (vector \rho)
-        asteroid_wrt_sun (np.ndarray): Vector of asteroid wrt. sun (vector r)
-        diameter (float): Diameter in meters
+        asteroid_wrt_gaia_unit:  Unit vector of asteroid wrt. Gaia
+        asteroid_wrt_sun_unit:  Unit vector of asteroid wrt. sun
 
     Returns:
-        np.ndarray: Photocenter offset vector in plane-of-sky
-        float: Solar phase angle in rad
+        np.ndarray: Direction (unit) of photocenter offset vector
     """
-    unit = lambda vec: vec / np.linalg.norm(vec)
-    asteroid_wrt_gaia_unit = unit(asteroid_wrt_gaia)  # rho_hat
-    asteroid_wrt_sun_unit = unit(asteroid_wrt_sun)  # r_hat
-    asteroid_wrt_gaia_dist = np.linalg.norm(asteroid_wrt_gaia)
-
-    solar_phase_angle = np.arccos(
-        np.dot(asteroid_wrt_gaia_unit, asteroid_wrt_sun_unit)
-    )
-    offset_frac = _calculate_offset_fraction_spherical(solar_phase_angle) # D_L-S/R
-    offset_norm = diameter / 2 * offset_frac  # D_L-S
-
     offset_dir = - (asteroid_wrt_sun_unit - np.dot(asteroid_wrt_sun_unit, asteroid_wrt_gaia_unit)
-                    * asteroid_wrt_gaia_unit) / np.sin(solar_phase_angle)
-    offset_vec = offset_norm / asteroid_wrt_gaia_dist * offset_dir  # vector t
-    assert offset_vec.shape == (3,)
-
-    return offset_vec, solar_phase_angle
+                    * asteroid_wrt_gaia_unit)
+    return _unit(offset_dir)
 
 def _offset_vector_to_corrections(offset_vec: np.ndarray,
                                        ra: float,
@@ -107,11 +110,10 @@ def _offset_vector_to_corrections(offset_vec: np.ndarray,
         float: correction in right ascension
         float: correction in declination
     """
-    unit = lambda vec: vec / np.linalg.norm(vec)
     observed_dir = np.array([np.cos(ra)*np.cos(dec), np.sin(ra)*np.cos(dec), np.sin(dec)])
     # true dir. + offset = observed dir.
     true_dir = observed_dir - offset_vec # Small angle approximation
-    true_dir = unit(true_dir)
+    true_dir = _unit(true_dir)
 
     ra_true = np.arctan2(true_dir[1], true_dir[0])
     dec_true = np.arctan2(true_dir[2], np.sqrt(true_dir[0] ** 2 + true_dir[1] ** 2))
@@ -147,21 +149,23 @@ def photocenter_offset_spherical(mpc_number: int,
     # Corrections to RA/DEC observations
     ra_corrections = []
     dec_corrections = []
-    solar_phase_angles = [] # Save for post-processing
 
     # Loop through 1 obs-per-transit table
     for row in table_reduced.itertuples():
+        # Retrieve problem geometry
         asteroid_wrt_ssb = asteroid_ephemeris.cartesian_position(row.epoch)
         sun_wrt_ssb = sun_ephemeris.cartesian_position(row.epoch)
-        gaia_wrt_ssb = np.array((row.x_gaia, row.y_gaia, row.z_gaia)) # Note: small inconsistency if geocentric gaia eph. is used
+        gaia_wrt_ssb = np.array((row.x_gaia, row.y_gaia, row.z_gaia)) # Note: possible small inconsistency if geocentric gaia eph. is used
 
-        asteroid_wrt_sun = asteroid_wrt_ssb - sun_wrt_ssb
-        asteroid_wrt_gaia = asteroid_wrt_ssb - gaia_wrt_ssb
+        asteroid_wrt_sun_unit = _unit(asteroid_wrt_ssb - sun_wrt_ssb)
+        asteroid_wrt_gaia_unit = _unit(asteroid_wrt_ssb - gaia_wrt_ssb)
+        asteroid_gaia_distance = norm(asteroid_wrt_ssb - gaia_wrt_ssb)
 
-        # Calculate plane-of-sky offset
-        offset_vec, solar_phase_angle = _calculate_offset_vector_spherical(
-            asteroid_wrt_gaia, asteroid_wrt_sun, _retrieve_asteroid_diameter(mpc_number)
-        )
+        # Calculate offset vector
+        solar_phase_angle = _solar_phase_angle(asteroid_wrt_gaia_unit, asteroid_wrt_sun_unit)
+        diameter = _retrieve_asteroid_diameter(mpc_number)
+        offset_vec = (_offset_magnitude(solar_phase_angle, diameter,asteroid_gaia_distance)
+                      * _offset_direction(asteroid_wrt_gaia_unit, asteroid_wrt_sun_unit))
 
         # Calculate corrections
         ra_corr, dec_corr = _offset_vector_to_corrections(offset_vec, row.ra, row.dec)
@@ -170,9 +174,8 @@ def photocenter_offset_spherical(mpc_number: int,
         transit_length = np.count_nonzero(table['transit_id'] == row.transit_id)
         ra_corrections.extend([ra_corr] * transit_length)
         dec_corrections.extend([dec_corr] * transit_length)
-        solar_phase_angles.extend([solar_phase_angle] * transit_length)
 
     corrections = np.column_stack((ra_corrections, dec_corrections))
     assert corrections.shape == (np.count_nonzero(table['number_mp'] == mpc_number), 2)
-    return np.column_stack((ra_corrections, dec_corrections)), solar_phase_angles
+    return corrections
 

@@ -213,7 +213,7 @@ class GaiaQuery:
             mask = self.observation_table['number_mp'] == mpc_number
             # Apply photocenter corrections to the table
             if correct_photocenter:
-                photocenter_corrections, _ = photocenter_offset_spherical(mpc_number, self.observation_table, bodies)
+                photocenter_corrections = photocenter_offset_spherical(mpc_number, self.observation_table, bodies)
                 self._table.loc[mask, ['ra', 'dec']] += photocenter_corrections
 
             # Apply light-bending corrections
