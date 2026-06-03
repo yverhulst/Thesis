@@ -215,7 +215,7 @@ def test_correct_observations_photocenter(gaia_query, mocker):
     mock = mocker.patch('Code.data.gaia_astrometry.photocenter_offset_spherical')
     number_of_obs = len(observations_test_asteroid_uncorr)
     photocenter_offset_fake = np.full((number_of_obs, 2), 1e-9) # 1e-9 radians in RA and DEC
-    mock.return_value = (photocenter_offset_fake, None)
+    mock.return_value = photocenter_offset_fake
 
     # Now check that test asteroid observations were corrected, other's observations unchanged
     gaia_query.correct_observations(test_asteroid, bodies=mocker.MagicMock(), light_deflection=(), correct_photocenter=True)
