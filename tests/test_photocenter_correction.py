@@ -18,8 +18,8 @@ def _unit(vec):
 def test_photocenter_offset_norm_wrt_polynomial(solar_phase_angle):
     """Test consistency of offset magnitude calculation with approximate polynomial from Fuentes-Munoz (2024)"""
     # Set auxiliary parameters (irrelevant for test)
-    diameter = 1
-    gaia_asteroid_distance = 1e5
+    diameter = 100
+    gaia_asteroid_distance = 1e10
 
     # Offset magnitudes using polynomial approximation and true magnitude
     poly = lambda x: -0.02384*x**3 + 0.05579*x**2 + 0.329*x # From reference paper
@@ -57,34 +57,22 @@ def test_solar_phase_angle_calculation():
     assert np.isclose(solar_phase_angle, np.pi/4, rtol=0, atol=1e-15)
 
 
-def test_offset_vector_perpendicular_to_los():
-    """That that direction of offset vector is perpendicular to line of sight"""
+def test_offset_direction_properties():
+    """Test properties of the direction of the photocenter offset vector"""
     asteroid_wrt_gaia = np.array([2.0e11, 0.0, 0.0])
     asteroid_wrt_sun = np.array([1.0e11, 1.0e11, 0.0])
     offset_dir = _offset_direction(_unit(asteroid_wrt_gaia), _unit(asteroid_wrt_sun))
     line_of_sight = _unit(asteroid_wrt_gaia)
 
+    # Test that the offset is perpendicular to the line of sight
     assert np.isclose(np.dot(offset_dir, line_of_sight), 0.0, rtol=0, atol=1e-15)
 
-
-def test_offset_vector_in_common_plane():
-    """Test that the offset vector is in the plane spanned by asteroid, Gaia, sun"""
-    # We check that the triple product is zero
-    asteroid_wrt_gaia = np.array([2.0e11, 0.0, 0.0])
-    asteroid_wrt_sun = np.array([1.0e11, 1.0e11, 0.0])
-    offset_dir = _offset_direction(_unit(asteroid_wrt_gaia), _unit(asteroid_wrt_sun))
+    # Test that the vector is in the common plane spanned by asteroid, Gaia, sun
     triple_prod = np.dot(offset_dir, np.cross(asteroid_wrt_gaia, asteroid_wrt_sun))
-
     assert np.isclose(triple_prod, 0.0, rtol=0, atol=1e-15)
 
-
-def test_offset_vector_points_to_sun():
-    """Test that the offset vector is in the direction that the sun is"""
-    asteroid_wrt_gaia = np.array([2.0e11, 0.0, 0.0])
-    asteroid_wrt_sun = np.array([1.0e11, 1.0e11, 0.0])
+    # Test that the vector points in the direction of the sun
     gaia_wrt_sun = - asteroid_wrt_gaia + asteroid_wrt_sun
-    offset_dir = _offset_direction(_unit(asteroid_wrt_gaia), _unit(asteroid_wrt_sun))
-
     assert np.dot(gaia_wrt_sun, offset_dir) < 0
 
 

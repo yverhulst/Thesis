@@ -25,6 +25,7 @@ def test_light_deflection_zero_when_collinear():
 
 def test_light_deflection_magnitude_with_analytical_formula():
     """Test that magnitude of calculated deflection vector corresponds to analytical formula for magnitude"""
+    # Some arbitrary geometry:
     gaia = np.array([1.5e11, 1e10, 0.0])
     asteroid = np.array([3.0e11, 0.0,  0.0])
     body = np.array([0.0,    0.0,  0.0])
@@ -39,8 +40,9 @@ def test_light_deflection_magnitude_with_analytical_formula():
 
     assert np.isclose(offset, expected_offset, rtol=0, atol=1e-15)
 
-def test_light_deflection_perpendicular_to_line_of_sight():
-    """Test that the light deflection offset vector is perpendicular to line of sight"""
+def test_light_deflection_direction_properties():
+    """Test properties of light deflection vector direction"""
+    # Some arbitrary geometry:
     gaia = np.array([1.5e11, 1e10, 0.0])
     asteroid = np.array([3.0e11, 0.0,  0.0])
     body = np.array([0.0,    0.0,  0.0])
@@ -48,33 +50,19 @@ def test_light_deflection_perpendicular_to_line_of_sight():
     offset_vec = _calculate_light_deflection(gaia, asteroid, body, MU_BODY)
     line_of_sight = gaia - asteroid
 
+    # Check that vector is perpendicular to line of sight
     assert np.isclose(np.dot(line_of_sight, offset_vec), 0, rtol=0, atol=1e-14)
 
-
-def test_light_deflection_points_away_from_body():
-    """Light deflection vector should point away from light deflecting body (because of sign convention used)"""
-    gaia = np.array([1.0e11, 0.0, 0.0]) # Points from sun to Gaia
-    asteroid = np.array([0.0, 1.0e11, 0.0])
-    body = np.array([0.0, 0.0, 0.0])
-    offset_vec = _calculate_light_deflection(gaia, asteroid, body, MU_BODY)
-
+    # Check that vector points away from light deflecting body (because of sign convention used)
     assert np.dot(offset_vec, gaia) > 0
 
-
-def test_light_deflection_vector_in_common_plane():
-    """Check that the light deflection vector is in the same plane as Gaia, asteroid, body"""
-    gaia = np.array([1.0e11, 0.0, 0.0])
-    asteroid = np.array([0.0, 1.0e11, 0.0])
-    body = np.array([0.0, 0.0, 0.0])
-    offset_vec = _calculate_light_deflection(gaia, asteroid, body, MU_BODY)
-    # We check that the triple product of these vectors is zero
+    # Check that the vector is in the common plane by checking if triple product is zero.
     triple_prod = np.dot(offset_vec, np.cross(gaia, asteroid))
-
     assert np.allclose(triple_prod, 0.0, rtol=0, atol=1e-15)
 
 
 def test_singularity_at_opposition():
-    """Deflection vector becomes undef. when source and observer are at opposite sides of deflecting body due to 0/0"""
+    """Deflection vector becomes undef. when source and observer are at opposite sides of deflecting body"""
     # Set Gaia position at +x, asteroid at -x
     gaia = np.array([1.0e11, 0, 0.0])
     asteroid = np.array([-1.0e11, 0.0, 0.0])
