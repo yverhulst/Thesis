@@ -5,6 +5,7 @@ import numpy as np
 from numpy.linalg import norm
 from Code.data.light_deflection_correction import _calculate_light_deflection, relativistic_light_deflection
 from tudatpy.constants import SPEED_OF_LIGHT
+import pandas as pd
 
 # Constants
 MU_BODY = 1.327e20 # Gravitational parameter of sun to use for tests
@@ -69,8 +70,35 @@ def test_singularity_at_opposition():
     assert np.all(np.isnan(offset_vec))
 
 
+def test_light_deflection_integration(mocker):
+    """Integration test for light deflection calculation for a simple case"""
+    # Create mock for bodies
+    bodies_mock = mocker.MagicMock()
+    asteroid_mock = mocker.MagicMock()
+    sun_mock = mocker.MagicMock()
+    # What bodies.get() should return:
+    to_return = lambda body_name: sun_mock if body_name == 'Sun' else asteroid_mock
+    bodies_mock.get.side_effect = to_return
+    asteroid_mock.ephemeris.cartesian_position.return_value = np.array([1e11, 0, 0])
+    sun_mock.ephemeris.cartesian_position.return_value = np.zeros(3)
+    sun_mock.gravitational_parameter = 1.327e20
 
+    # Create mock observation table
+    data = {'epoch': [0,1],
+            'number_mp': [0,0],
+            'ra': [np.pi/2, -np.pi/2],
+            'dec': [0, 0],
+            'x_gaia': [1e11, 1e11],
+            'y_gaia': [-1e11, 1e11], # For second epoch, Gaia position is flipped over x-axis
+            'z_gaia': [0, 0]}
+    table = pd.DataFrame(data)
+    corrections = relativistic_light_deflection(0, table, bodies_mock, ['Sun'])
+    expected_offset = 8.6490584e-9 # Calculated using eq 72 from Klioner
 
+    expected_ra_corr = [expected_offset, -expected_offset]
+    expected_dec_error = [0, 0]
+    expected_corrections = np.column_stack((expected_ra_corr, expected_dec_error))
+    np.testing.assert_allclose(corrections, expected_corrections, rtol=0, atol=1e-15)
 
 
 
