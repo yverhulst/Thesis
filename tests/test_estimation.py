@@ -55,9 +55,92 @@ def test_chi2_calculations(accepted, expected_chi2):
 
     np.testing.assert_allclose(chi2, expected_chi2, rtol=1e-10, atol=0)
 
-def test_chi2_accepted_vs_rejected():
-    """Test that a rejected observation with the same residual and statistics has a lower Chi^2"""
-    pass
+def test_accepted_flags_update_rejection():
+    """Test that observations above rejection threshold are correctly flagged as rejected"""
+    # Setup estimator and bypass init
+    flags_initial = np.full(100, True)
+    estimator = object.__new__(EstimatorWithOutlierRejection)
+    estimator.accepted_observation_flags = flags_initial.copy()
+    estimator.chi2_rec = 7
+    estimator.chi2_rej = 8
+
+    # Set up chi2 values
+    chi2_array = np.full(100, 1) # Filled with ones
+    outliers = [0, 5, 10, 15, 20, 25]
+    chi2_array[outliers] = 10 # Set these observations above threshold
+
+    # Observations above threshold should now be rejected
+    expected_flags = flags_initial.copy()
+    expected_flags[outliers] = False
+    estimator._update_flags(chi2_array)
+
+    np.testing.assert_array_equal(expected_flags, estimator.accepted_observation_flags)
+
+def test_accepted_flags_update_extreme_outlier():
+    """Test that in the case of an extreme outlier, other outliers above threshold are not rejected"""
+    # Setup estimator and bypass init
+    flags_initial = np.full(100, True)
+    estimator = object.__new__(EstimatorWithOutlierRejection)
+    estimator.accepted_observation_flags = flags_initial.copy()
+    estimator.chi2_rec = 7
+    estimator.chi2_rej = 8
+
+    # Set up chi2 values
+    chi2_array = np.full(100, 1) # Filled with ones
+    outliers = [0, 5, 10, 15, 20, 25]
+    chi2_array[outliers] = 10 # Set these observations above threshold
+    chi2_array[50] = 100 # Extreme outlier, should reset the threshold for rejection
+
+    expected_flags = flags_initial.copy()
+    expected_flags[50] = False
+    estimator._update_flags(chi2_array)
+
+    np.testing.assert_array_equal(expected_flags, estimator.accepted_observation_flags)
+
+def test_accepted_flags_update_recovery():
+    """Test that a rejected measurement is recovered if above threshold"""
+    # Setup estimator and bypass init
+    flags_initial = np.full(100, True)
+    rejected = [0, 5, 10, 15, 20, 25]
+    flags_initial[rejected] = False
+    estimator = object.__new__(EstimatorWithOutlierRejection)
+    estimator.accepted_observation_flags = flags_initial.copy()
+    estimator.chi2_rec = 7
+    estimator.chi2_rej = 8
+
+    chi2_array = np.full(100, 1) # All below threshold, all observations  should be accepted after update
+
+    # Now check if observations are recovered
+    expected_flags = np.full(100, True)
+    estimator._update_flags(chi2_array)
+
+    np.testing.assert_array_equal(expected_flags, estimator.accepted_observation_flags)
+
+
+def test_accepted_flags_update_prevent_too_many_rejections():
+    """Test that too many rejections are prevented when more than 20% of observations are rejected at once"""
+    # Setup estimator and bypass init
+    flags_initial = np.full(100, True)
+    estimator = object.__new__(EstimatorWithOutlierRejection)
+    estimator.accepted_observation_flags = flags_initial.copy()
+    estimator.chi2_rec = 7
+    estimator.chi2_rej = 8
+
+    chi2_array = np.full(100, 1)
+    chi2_array[:25] = np.linspace(10, 34, 25) # First 25 measurements are rejected from least to highest residual
+
+    # Now, all outliers should be rejected except first 5 as 20% threshold is exceeded, and they have the lowest
+    # threshold violation
+    expected_flags = flags_initial.copy()
+    expected_flags[5:25] = False
+    estimator._update_flags(chi2_array)
+
+    np.testing.assert_array_equal(expected_flags, estimator.accepted_observation_flags)
+
+
+
+
+
 
 
 
