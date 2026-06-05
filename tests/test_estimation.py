@@ -3,25 +3,30 @@ import pytest
 from Code.simulations.estimation import EstimatorWithOutlierRejection
 import numpy as np
 
-def test_weight_matrix_zero_entries():
-    """Test that rows and columns of rejected observations are set to zero"""
+def test_weight_matrix_properties():
+    """Test that rejected observations have zeroed rows/columns and non-zero entries are equivalent to case of removing observation entirely"""
     # Manually set up estimator to bypass init
     estimator = object.__new__(EstimatorWithOutlierRejection)
     estimator.accepted_observation_flags = np.array((True, False, True))
-    estimator.measurement_covariance = np.ones((6,6)) + np.identity(6) *0.1 # Some invertable matrix
+    covariance_matrix =np.ones((6,6)) + np.identity(6) *0.1 # Some invertable matrix
+    estimator.measurement_covariance = covariance_matrix
 
-    weight_matrix = estimator._get_weight_matrix()
-    rows = weight_matrix[[2,3],:] # Indices are 2,3 because observable size is 2
-    columns = weight_matrix[:, [2,3]]
-    remaining_weight_matrix = np.delete(weight_matrix, [[2,3]], axis=0)
-    remaining_weight_matrix = np.delete(remaining_weight_matrix, [2,3], axis=1)
-
+    adjusted_weight_matrix = estimator._get_weight_matrix()
+    rows = adjusted_weight_matrix[[2,3],:] # Indices are 2,3 because observable size is 2
+    columns = adjusted_weight_matrix[:, [2,3]]
     # Check that row and column for rejected observation are zero
     assert np.all(rows == 0)
     assert np.all(columns == 0)
 
-    # Check that rest is nonzero
-    assert np.all(remaining_weight_matrix != 0)
+    # Check that non-zero entries of weight matrix correspond to those in case the observation is removed completely
+    covariance_2x2 = covariance_matrix.copy()
+    covariance_2x2 = np.delete(covariance_2x2, [2,3], axis=0)
+    covariance_2x2 = np.delete(covariance_2x2, [2,3], axis=1)
+    weight_matrix_2x2 = np.linalg.inv(covariance_2x2) # Weight matrix if second measurement was excluded entirely
+    adjusted_weight_matrix_nonzero = np.delete(adjusted_weight_matrix, [[2,3]], axis=0) # Remove zeroed rows/columns
+    adjusted_weight_matrix_nonzero = np.delete(adjusted_weight_matrix_nonzero, [2,3], axis=1)
+
+    np.testing.assert_allclose(weight_matrix_2x2, adjusted_weight_matrix_nonzero, rtol=1e-10, atol=0)
 
 
 def test_weight_matrix_all_accepted():
