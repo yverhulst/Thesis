@@ -1,2 +1,4 @@
 Sandbox/
 data/SsoObservation/
+data/ephemerides/*.bsp
+old/
