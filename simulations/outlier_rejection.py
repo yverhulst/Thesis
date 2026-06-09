@@ -1,3 +1,4 @@
+from jaraco.functools import passthrough
 from tudatpy.estimation import estimation_analysis
 import numpy as np
 from tudatpy.estimation.observations.observations_processing import observation_filter, ObservationFilterType
@@ -12,7 +13,8 @@ class EstimatorWithOutlierRejection:
                  observation_collection,
                  chi2_rec: float = 7,
                  chi2_rej: float = 8,
-                 iterations: int = 15):
+                 iterations: int = 30,
+                 starting_tolerance: float = 1e-8):
         """
         Object acting as the estimator, performing outlier rejecting internally according to Carpino (2003)
 
@@ -21,7 +23,8 @@ class EstimatorWithOutlierRejection:
             observation_collection: Observation collection input to the estimator
             chi2_rec (float): Chi^2 recovery threshold
             chi2_rej (float): Chi^2 rejection threshold
-            iterations (int): Number of iterations to perform
+            iterations (int): Maximum number of iterations to perform
+            starting_tolerance (float): Starting tolerance convergence checker
         """
         # Input validation
         if chi2_rec > chi2_rej:
@@ -35,6 +38,7 @@ class EstimatorWithOutlierRejection:
         self.chi2_rec = chi2_rec
         self.chi2_rej = chi2_rej
         self.iterations = iterations
+        self.tolerance = starting_tolerance
 
         # Recover weight/covariance matrix from observation collection
         weight_matrix = observation_collection.get_concatenated_weight_matrix().toarray()
@@ -45,6 +49,13 @@ class EstimatorWithOutlierRejection:
         # Set observation acceptance flags (all true initially)
         number_of_obs = len(self.observation_collection.get_concatenated_observation_times())
         self.accepted_observation_flags = np.full(number_of_obs, True)
+
+        self.converged = False # Flag if estimation has converged
+
+    @property
+    def number_of_accepted_obs(self):
+        """Return the number of accepted observations"""
+        return np.count_nonzero(self.accepted_observation_flags)
 
 
     def _get_weight_matrix(self):
@@ -156,6 +167,42 @@ class EstimatorWithOutlierRejection:
         self.accepted_observation_flags[recover_observation_flags] = True
 
 
+    def _cost_function(self,
+                       residuals: np.ndarray,
+                       weight_matrix: np.ndarray,):
+        """
+        Compute the cost function (normalized by number of observations)
+
+        Args:
+            residuals (np.ndarray): Flattened residuals vector (all, accepted + rejected)
+            weight_matrix (np.ndarray): This is the adjusted weight matrix that takes into account rej. observations
+            number_of_observations (int): Number of (accepted) observations
+
+        Returns:
+            float: Cost function value
+        """
+        cost = residuals @ weight_matrix @ residuals.T
+        return cost / self.number_of_accepted_obs # Normalize by  number of observations
+
+    def _correction_norm(self,
+                         parameter_delta: np.ndarray,
+                         parameter_covariance: np.ndarray,):
+        """
+        Calculate the correction norm value according to Milani & Gronchi (2010)
+
+        Args:
+            covariance_matrix (np.ndarray): Covariance matrix
+            number_of_observations (int): Number of (accepted) observations
+
+        Returns:
+            float: correction norm
+        """
+        correction_norm = np.sqrt(
+            parameter_delta.T @ np.linalg.inv(parameter_covariance) @ parameter_delta / self.number_of_accepted_obs
+        )
+        return correction_norm
+
+
     def perform_estimation(self):
         """
         Perform estimation with outlier rejection
@@ -166,7 +213,7 @@ class EstimatorWithOutlierRejection:
             ObservationCollection: Observation collection of rejected observations
         """
         # Start iterations
-        converged = False
+        cost_function_previous = np.inf
         for iter in range(self.iterations):
 
             # Exclude observations by adjusting weight matrix
@@ -186,25 +233,40 @@ class EstimatorWithOutlierRejection:
             # Perform estimation
             pod_output = self.estimator.perform_estimation(pod_input)
 
-            # Check for convergence
-            if iter == self.iterations - 1:
-                converged = True
+            # Extract result for current iteration
+            residuals = pod_output.residual_history[:, -1]
+            parameter_change = pod_output.parameter_history[:, -1] - pod_output.parameter_history[:, 0]
+            design_matrix = pod_output.design_matrix
+            parameter_covariance = pod_output.covariance
 
-            if converged:  # Skip the residual calculation and exit for loop
+            # Check first criteria for convergence: change in (normalized) cost function
+            cost_function_current = self._cost_function(residuals, weight_matrix_update)
+            criteria_1 = abs(cost_function_current - cost_function_previous) / cost_function_current < self.tolerance
+            cost_function_previous = cost_function_current # Update cost function
 
-                return pod_output
+            # Second criteria for convergence: normalized change in parameter values
+            correction_norm = self._correction_norm(parameter_change, parameter_covariance)
+            criteria_2 = correction_norm < self.tolerance
+
+            if criteria_1 or criteria_2:
+                self.converged = True
+
+            if self.converged or iter == (self.iterations - 1):
+                break
+
+            if iter == int(self.iterations / 2): # Loosen tolerance if we are halfway through iterations
+                self.tolerance *= 10
 
             # Calculate chi^2 values
-            pre_fit_residuals = pod_output.residual_history[:,-1]
-            parameter_change = pod_output.parameter_history[:, -1] - pod_output.parameter_history[:, 0]
             chi2_array = self._get_chi2_values(
-                pod_output.design_matrix,
-                pod_output.covariance,
-                pre_fit_residuals,
+                design_matrix,
+                parameter_covariance,
+                residuals,
                 parameter_change,
             )
 
             # Select observations to reject
             self._update_flags(chi2_array)
 
+        return pod_output
 
