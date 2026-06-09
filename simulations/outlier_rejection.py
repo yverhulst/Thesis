@@ -165,40 +165,41 @@ class EstimatorWithOutlierRejection:
         self.accepted_observation_flags[recover_observation_flags] = True
 
 
-    def _cost_function(self,
-                       residuals: np.ndarray,
-                       weight_matrix: np.ndarray,):
+    def _convergence_checker(self,
+                             pre_fit_residuals:np.ndarray,
+                             weight_matrix:np.ndarray,
+                             jacobian_matrix:np.ndarray,
+                             parameter_delta:np.ndarray,
+                             parameter_covariance:np.ndarray,
+                             cost_function_value: float):
         """
-        Compute the cost function (normalized by number of observations)
+        Check for convergence at current iteration
 
         Args:
-            residuals (np.ndarray): Flattened residuals vector (all, accepted + rejected)
-            weight_matrix (np.ndarray): This is the adjusted weight matrix that takes into account rej. observations
-            number_of_observations (int): Number of (accepted) observations
+            residuals (np.ndarray): Flattened residuals vector (pre-fit, wrt reference orbit)
+            weight_matrix (np.ndarray): This is the adjusted weight matrix that takes into account rej.
+            parameter_delta (np.ndarray): Change in parameter values
+            parameter_covariance (np.ndarray): Parameter covariance matrix
+            cost_function_value (float): Cost function value of previous iteration to compare against
 
         Returns:
-            float: Cost function value
-        """
-        cost = residuals @ weight_matrix @ residuals.T
-        return cost / self.number_of_accepted_obs # Normalize by  number of observations
+            bool: True if convergence, False otherwise
+            float: Updated value of cost function
 
-    def _correction_norm(self,
-                         parameter_delta: np.ndarray,
-                         parameter_covariance: np.ndarray,):
         """
-        Calculate the correction norm value according to Milani & Gronchi (2010)
+        # Calculate cost-function value for current iteraton
+        post_fit_residuals = pre_fit_residuals - jacobian_matrix @ parameter_delta # Linear approximation
+        cost_function_value_new = post_fit_residuals @ weight_matrix @ post_fit_residuals.T / self.number_of_accepted_obs
 
-        Args:
-            covariance_matrix (np.ndarray): Covariance matrix
-            number_of_observations (int): Number of (accepted) observations
-
-        Returns:
-            float: correction norm
-        """
+        # Calculate normalized value of parameter correction
         correction_norm = np.sqrt(
             parameter_delta.T @ np.linalg.inv(parameter_covariance) @ parameter_delta / self.number_of_accepted_obs
         )
-        return correction_norm
+
+        # Evaluate criteria
+        c1 = abs(cost_function_value_new - cost_function_value) / cost_function_value_new < self.tolerance
+        c2 = correction_norm < self.tolerance
+        return (c1 or c2), cost_function_value_new
 
 
     def perform_estimation(self):
@@ -207,11 +208,9 @@ class EstimatorWithOutlierRejection:
 
         Returns:
             EstimationOutput: Output object of the tudat estimator
-            ObservationCollection: Observation collection of accepted observations
-            ObservationCollection: Observation collection of rejected observations
         """
         # Start iterations
-        cost_function_previous = np.inf
+        cost_function_value = np.inf # Initial value for cost function
         for iter in range(self.iterations):
 
             # Exclude observations by adjusting weight matrix
@@ -237,17 +236,15 @@ class EstimatorWithOutlierRejection:
             design_matrix = pod_output.design_matrix
             parameter_covariance = pod_output.covariance
 
-            # Check first criteria for convergence: change in (normalized) cost function
-            cost_function_current = self._cost_function(residuals, weight_matrix_update)
-            criteria_1 = abs(cost_function_current - cost_function_previous) / cost_function_current < self.tolerance
-            cost_function_previous = cost_function_current # Update cost function
-
-            # Second criteria for convergence: normalized change in parameter values
-            correction_norm = self._correction_norm(parameter_change, parameter_covariance)
-            criteria_2 = correction_norm < self.tolerance
-
-            if criteria_1 or criteria_2:
-                self.converged = True
+            # Determine convergence
+            self.converged, cost_function_value = self._convergence_checker(
+                residuals,
+                weight_matrix_update,
+                design_matrix,
+                parameter_change,
+                parameter_covariance,
+                cost_function_value
+            )
 
             if self.converged or iter == (self.iterations - 1):
                 break
