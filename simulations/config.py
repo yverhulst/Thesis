@@ -1,7 +1,7 @@
 """Consolidate dynamics and estimation configuration options"""
 from dataclasses import dataclass
 from datetime import datetime
-
+from tudatpy.dynamics.propagation_setup.integrator import CoefficientSets
 import numpy as np
 
 
@@ -13,12 +13,13 @@ class DynamicsConfig:
 
     # Use small body perturbations.  0: None, 1: 16 massive main belt, 2: all, 3: ring
     small_body_perturbations: int = 1
+    perturber_data_directory: str = 'data/ephemerides/'
 
     # Include sun J2 term
     sun_j2: bool = False
 
     # Include Yarkovsky acceleration
-    yarkovsky_parameter: float = 0 # m/s^2
+    yarkovsky_parameter: float = None # m/s^2
 
     # Kernels
     kernel_directory: str = 'data/ephemerides/'
@@ -27,10 +28,13 @@ class DynamicsConfig:
     srp_coefficient: float = 0
 
     # Integrator settings
-    integrator_type: str = 'RKF78'
-    fixed_timestep: float = 24 * 3600
+    integrator_coefficient_set: CoefficientSets = CoefficientSets.rkf_78
+    fixed_timestep: float = 24 * 3600 # If fixed timestep is given, fixed step integrator is used
     integrator_rtol: float = None
     integrator_atol: float = None
+
+    # Name for configuration
+    config_name: str = 'config1'
 
 
 @dataclass(frozen=True)
@@ -48,10 +52,11 @@ class EstimationConfig(DynamicsConfig):
     correct_photocenter: bool = True
 
     # Relativistic bending of light. 0: None, 1: Sun only, 2: All major bodies
-    correct_light_bending: int = 1
+    light_bending_bodies: int = 1
 
     # Light-time correction fidelity. Use same bodies for correction as for light-bending correction.
-    light_time_option: int = 0 # 0: Euclidean, 1: 1st order rel. 2: 2nd order rel.
+    light_time_correction_type: int = 0 # 0: Euclidean, 1: 1st order rel. 2: 2nd order rel.
+    light_time_correction_bodies: int = 0 # 0: Sun, 1: all major bodies
 
     # Add additional parameters to estimate
     estimate_empirical_acceleration: bool = False
@@ -72,5 +77,4 @@ class EstimationConfig(DynamicsConfig):
     iterations: int = 15
 
     # Saving results
-    save_to_binary: bool = True
     output_directory: str = 'output/'

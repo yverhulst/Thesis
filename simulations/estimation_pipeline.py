@@ -1,0 +1,467 @@
+"""An estimation pipeline"""
+from tudatpy.interface import spice
+from tudatpy.dynamics import environment_setup
+from tudatpy.dynamics import propagation_setup, parameters_setup
+from tudatpy import estimation
+from tudatpy.estimation import observable_models_setup, estimation_analysis
+from tudatpy.data.horizons import HorizonsQuery
+import pickle as pkl
+from tudatpy.constants import ASTRONOMICAL_UNIT
+import numpy as np
+import pandas as pd
+from datetime import datetime, timedelta
+from Code.data.gaia_astrometry import GaiaQuery
+import os
+from Code.simulations.outlier_rejection import EstimatorWithOutlierRejection
+from Code.simulations.config import EstimationConfig
+from Code.postprocessing.helpers import residuals_radec_to_alac
+
+class EstimationPipeline:
+
+    def __init__(self,
+                 estimation_configuration: EstimationConfig,
+                 mpc_number: int):
+        """
+        Setup the orbit estimation pipeline
+
+        Args:
+            estimation_configuration: Configuration object
+            mpc_number: MPC number of asteroid to run estimation on
+        """
+        self.config = estimation_configuration
+        self.mpc_number = mpc_number
+
+        # Load data
+        self._load_kernels()
+        self._load_archive()
+        self._load_perturber_data()
+
+        # Default params
+        self.global_frame_origin = 'SSB'
+        self.global_frame_orientation = 'J2000'
+        self.epoch_start_buffer = self.gaia_query.epoch_start - self.config.time_buffer
+        self.epoch_end_buffer = self.gaia_query.epoch_end + self.config.time_buffer
+
+    @property
+    def observation_table(self):
+        return self.gaia_query.observation_table
+
+    # Internel helper functions to load external data
+    def _load_kernels(self):
+        """
+        Load the JPL DE440 kernels
+        """
+        # Find all in directory
+        dir = self.config.kernel_directory
+        kernel_names = os.listdir(dir)
+        kernel_names = [k for k in kernel_names if k.endswith('.tpc') or k.endswith('.bsp')]
+
+        # Load
+        for kernel in kernel_names:
+            spice.load_kernel(dir + kernel)
+
+    def _load_archive(self):
+        """
+        Load Gaia archive for asteroid MPC number
+        """
+        gaia_query = GaiaQuery()
+        # Load data locally
+        if self.config.load_local:
+            dir = self.config.gaia_archive_directory
+            gaia_query.retrieve_data_locally(mpc_numbers=[self.mpc_number],
+                                             file_path=dir)
+        # Load from astroquery
+        else:
+            gaia_query.retrieve_data(mpc_numbers=[self.mpc_number])
+
+        # Filter by epochs
+        gaia_query.filter(
+            epoch_start = self.config.filter_initial_epoch,
+            epoch_end = self.config.filter_final_epoch
+        )
+
+        self.gaia_query = gaia_query
+
+    def _load_perturber_data(self):
+        """
+        Load perturber asteroid data including names and masses
+        Returns:
+
+        """
+        # Load into dataframe
+        dir = self.config.perturber_data_directory + 'sb441gm.txt'
+        perturbers = pd.read_csv(dir,
+                                 delimiter=' ',
+                                 names=['designation', 'mpc_number', 'spkid', 'gm'],
+                                 na_values='?')
+        perturbers['gm'] *= ASTRONOMICAL_UNIT ** 3 / 86400 ** 2  # Convert to SI
+        self.perturber_data = perturbers
+
+    def _bodies_setup(self):
+        """
+        Set up and return the SystemOfBodies object
+        """
+        # Planets, pluto and moon
+        main_bodies = [
+            "Sun",
+            "Mercury",
+            "Venus",
+            "Earth",
+            "Moon",
+            "Mars",
+            "Jupiter",
+            "Saturn",
+            "Uranus",
+            "Neptune",
+            "Pluto"
+        ]
+        # Define planetary barycenters
+        barycenters = [
+            'Mercury Barycenter',
+            'Venus Barycenter',
+            'Mars Barycenter',
+            'Jupiter Barycenter',
+            'Saturn Barycenter',
+            'Uranus Barycenter',
+            'Neptune Barycenter',
+            'Pluto Barycenter'
+        ]
+
+        body_settings = environment_setup.get_default_body_settings(
+            main_bodies, self.global_frame_origin, self.global_frame_orientation # Retrieves ephemeris from Spice
+        )
+
+        # Add barycenters of major planets to be used for propagation
+        for body in barycenters:
+            body_settings.add_empty_settings(body)
+            body_settings.get(body).gravity_field_settings = environment_setup.gravity_field.central_spice(body)
+            body_settings.get(body).ephemeris_settings = environment_setup.ephemeris.direct_spice(
+                self.global_frame_origin, self.global_frame_orientation, body
+            )
+
+        # Reset grav. parameter to correspond with those from DE440 ephemeris
+        for body in main_bodies:
+            body_settings.get(body).gravity_field_settings = environment_setup.gravity_field.central_spice(
+                body
+            )
+
+        # Add Gaia spacecraft
+        body_settings.add_empty_settings('Gaia')
+        body_settings.get('Gaia').ephemeris_settings = self.gaia_query.get_gaia_ephemeris(
+            geocentric = self.config.gaia_geocentric
+        )
+
+        # Add perturbers
+        if self.config.small_body_perturbations != 0:
+
+            # Option 1: first 16 bodies, option 2: all 373 bodies
+            max_idx = 16 if self.config.small_body_perturbations == 1 else len(self.perturber_data)
+
+            for i in range(max_idx):
+
+                designation, mpc_number, spkid, gm = self.perturber_data.iloc[i]
+
+                if int(mpc_number) == self.mpc_number:
+                    continue  # Body is being estimated
+
+                body_settings.add_empty_settings(designation)
+
+                # Add ephemeris from Spice kernels (SB441 dataset)
+                body_settings.get(designation).ephemeris_settings = environment_setup.ephemeris.direct_spice(
+                    self.global_frame_origin, self.global_frame_orientation, str(spkid))
+
+                # Add mass from SB441 dataset
+                body_settings.get(designation).gravity_field_settings = environment_setup.gravity_field.central(
+                    gravitational_parameter=gm
+                )
+
+        # Add asteroids own ephemeris for computation of corrections and its initial state.
+        body_settings.add_empty_settings(str(self.mpc_number))
+        horizons_step_size = 24 * 60  # 24 hours in minutes
+
+        query = HorizonsQuery(
+            query_id=f'{self.mpc_number};',
+            location='@SSB',
+            epoch_start=self.epoch_start_buffer,
+            epoch_end=self.epoch_end_buffer,
+            epoch_step=f'{horizons_step_size}m',
+            extended_query=True
+        )
+        ephemeris_tabulated = query.create_ephemeris_tabulated(
+            self.global_frame_origin, self.global_frame_orientation
+        )
+        body_settings.get(str(self.mpc_number)).ephemeris_settings = ephemeris_tabulated
+        body_settings.get(str(self.mpc_number)).gravity_field_settings = environment_setup.gravity_field.central(0)
+
+        return environment_setup.create_system_of_bodies(body_settings)
+
+
+    def _observation_models_setup(self,
+                                  observation_collection):
+        """
+        Set up observation model settings
+
+        Args:
+            observation_collection: observation collection object containing the LinkDefinition
+
+        Returns:
+            list[ObservationModelSettings]
+        """
+        observation_settings_list = []
+
+        # Retrieve link definition from observation collection
+        link_list = list(
+            observation_collection.get_link_definitions_for_observables(
+                observable_type=observable_models_setup.model_settings.angular_position_type
+            )
+        )
+
+        # Apply light time correction
+        light_time_correction_settings = []
+        if self.config.light_time_correction_bodies == 0:
+            bodies = ['Sun']
+        else:
+            bodies = ['Sun','Mercury','Venus','Earth','Moon','Mars','Jupiter','Saturn','Uranus','Neptune','Pluto']
+
+        if self.config.light_time_correction_type == 1:
+            light_time_correction_settings.append(
+                estimation.observable_models_setup.light_time_corrections.first_order_relativistic_light_time_correction(
+                    perturbing_bodies = bodies
+                )
+            )
+        if self.config.light_time_correction_type == 2:
+            light_time_correction_settings.append(
+                estimation.observable_models_setup.light_time_corrections.approximated_second_order_relativistic_light_time_correction(
+                    perturbing_bodies = bodies
+                )
+            )
+
+        # Create list of observation model settings
+        for link in link_list:
+            observation_settings_list.append(
+                observable_models_setup.model_settings.angular_position(
+                    link_ends = link, light_time_correction_settings=light_time_correction_settings )
+            )
+        return observation_settings_list
+
+
+    def _parameters_setup(self,
+                          propagator_settings,
+                          bodies):
+        """
+        Set up parameter settings
+
+        Args:
+            propagator_settings: propagator settings object
+            bodies: SystemOfBodies object
+
+        Returns:
+            EstimatableParameterSet
+        """
+        # Add initial states
+        parameter_settings = parameters_setup.initial_states(
+            propagator_settings, bodies
+        )
+        # TODO: add other estimatable parameters
+        parameters_to_estimate = parameters_setup.create_parameter_set(
+            parameter_settings, bodies, propagator_settings
+        )
+        return parameters_to_estimate
+
+    def _propagation_settings_setup(self,
+                                    bodies):
+        """
+        Set up propagator settings
+
+        Args:
+            bodies: SystemOfBodies object
+
+        Returns:
+            PropagatorSettings:
+        """
+        bodies_to_propagate= [str(self.mpc_number)]
+        central_bodies = [self.global_frame_origin]
+
+        # Define gravitational acceleration of main bodies
+        gravity_main_bodies = ['Sun',
+                               'Mercury Barycenter',
+                               'Venus Barycenter',
+                               'Earth',
+                               'Moon',
+                               'Mars Barycenter',
+                               'Jupiter Barycenter',
+                               'Saturn Barycenter',
+                               'Uranus Barycenter',
+                               'Neptune Barycenter',
+                               'Pluto Barycenter',]
+
+        if self.config.relativistic_eom in (0,1): #  Point mass gravity type
+            accelerations = {
+                body: [propagation_setup.acceleration.point_mass_gravity()]
+                for body in gravity_main_bodies
+            }
+
+            if self.config.relativistic_eom == 1: # Schwarzschild term for sun
+                accelerations['Sun'] += [propagation_setup.acceleration.relativistic_correction(
+                    use_schwarzschild=True, use_de_sitter=False, use_lense_thirring=False
+                )]
+        else: # EIH type
+            accelerations = {
+                body : [propagation_setup.acceleration.einstein_infeld_hofmann()]
+                for body in gravity_main_bodies
+            }
+
+        # Add gravitational perturbations from asteroid perturbers
+        perturbing_bodies = list(set(self.perturber_data.designation) & set(bodies.list_of_bodies()))
+        for body in perturbing_bodies:
+            accelerations[body] = [propagation_setup.acceleration.point_mass_gravity()]
+
+        # Create acceleration model
+        acceleration_settings = {str(self.mpc_number): accelerations}
+
+        acceleration_models = propagation_setup.create_acceleration_models(
+            bodies, acceleration_settings, bodies_to_propagate, central_bodies
+        )
+
+        # Get initial guess for asteroid at buffered initial epoch
+        initial_state_guess = bodies.get(str(self.mpc_number)).ephemeris.cartesian_state(self.epoch_start_buffer)
+
+        # Termination condition
+        termination_condition = propagation_setup.propagator.time_termination(self.epoch_end_buffer)
+
+        # Numerical integrator
+        if self.config.fixed_timestep: # Use fixed Runge-Kutta
+            integrator_settings = propagation_setup.integrator.runge_kutta_fixed_step(
+                time_step = self.config.fixed_timestep,
+                coefficient_set = self.config.integrator_coefficient_set
+            )
+        else: # Use variable-step
+            raise NotImplementedError
+
+        # Create propagation settings
+        propagator_settings = propagation_setup.propagator.translational(
+            central_bodies=central_bodies,
+            acceleration_models=acceleration_models,
+            bodies_to_integrate=bodies_to_propagate,
+            initial_states=initial_state_guess,
+            initial_time=self.epoch_start_buffer,
+            integrator_settings=integrator_settings,
+            termination_settings=termination_condition,
+        )
+        return propagator_settings
+
+
+    def _save_results(self,
+                      pod_output,
+                      accepted_observation_flags):
+        """
+        Internal helper function to return results and save to files. Save residuals (accepted and rejected),
+        state history, parameter values and covariance matrix and write to files
+
+        Args:
+            pod_output: Estimation output containing state history, covariance etc
+            accepted_observation_flags: Flags from outlier rejection which are flagged as accepted
+        """
+        # Get accepted and rejected observations
+        epochs = self.observation_table.epoch
+        residuals = np.ravel(pod_output.residual_history) # is N x 1 since iterations are handled externally
+        residuals_all = np.column_stack((epochs, residuals.reshape((-1, 2))))
+        residuals_all_alac = residuals_radec_to_alac(residuals_all, self.observation_table)
+        residuals_accepted_alac = residuals_all_alac[accepted_observation_flags]
+        residuals_rejected_alac = residuals_all_alac[~accepted_observation_flags]
+
+        # Get state history for final iteration
+        simulation_results = pod_output.simulation_results[0] # SingleArcVariationalSimulationResults
+        state_history = simulation_results.dynamics_results.state_history
+
+        # Get parameters (0th entry because this corresponds to the post-fit residuals)
+        parameters = pod_output.parameter_history[:, 0]
+
+        # Get parameter covariance
+        covariance = pod_output.covariance
+
+        # Save everything into pkl files
+        dir = self.config.output_directory
+        name = self.config.config_name
+        if dir:
+
+            # Residuals
+            np.save(dir + name + '_residuals_alac_acc.npy', residuals_accepted_alac)
+            np.save(dir + name + '_residuals_alac_rej.npy', residuals_rejected_alac)
+
+            # State history
+            np.save(dir + name + '_state_history.npy', state_history)
+
+            # Parameters
+            np.save(dir + name + '_parameters.npy', parameters)
+
+            # Covariance
+            np.save(dir + name + '_covariance.npy', covariance)
+
+
+    def run_estimation(self):
+        """
+        Run the estimation pipeline and save the results
+        """
+        # Setup bodies object
+        bodies = self._bodies_setup()
+
+        # Setup propagator settings
+        propagator_settings = self._propagation_settings_setup(bodies)
+
+        # Correct observations
+        if self.config.light_bending_bodies == 0:
+            light_bending_bodies = []
+        elif self.config.light_bending_bodies == 1:
+            light_bending_bodies = ['Sun']
+        else:
+            light_bending_bodies = ['Sun', 'Mercury', 'Venus', 'Earth', 'Moon', 'Mars','Jupiter','Saturn','Uranus',
+                                    'Neptune','Pluto']
+        self.gaia_query.correct_observations(
+            mpc_numbers=[self.mpc_number],
+            bodies = bodies,
+            light_deflection = light_bending_bodies,
+            correct_photocenter = self.config.correct_photocenter
+        )
+
+        # Setup estimatable parameters
+        parameter_settings = self._parameters_setup(propagator_settings, bodies)
+
+        # Setup observation model
+        observation_collection = self.gaia_query.to_tudat(bodies)
+        observation_model_settings = self._observation_models_setup(observation_collection)
+
+        # Perform estimation
+        tudat_estimator = estimation_analysis.Estimator(
+            bodies=bodies,
+            estimated_parameters=parameter_settings,
+            observation_settings=observation_model_settings,
+            propagator_settings=propagator_settings,
+        )
+        if self.config.reject_outliers:
+            estimator = EstimatorWithOutlierRejection(
+                tudat_estimator = tudat_estimator,
+                observation_collection=observation_collection,
+                chi2_rej=self.config.chi2_rejection,
+                chi2_rec=self.config.chi2_recovery,
+                iterations=self.config.iterations,
+            )
+        else:
+            estimator = EstimatorWithOutlierRejection(
+                tudat_estimator = tudat_estimator,
+                observation_collection=observation_collection,
+                chi2_rej=np.inf,
+                chi2_rec=np.inf,
+                iterations=self.config.iterations,
+            )
+
+        pod_output = estimator.perform_estimation()
+        accepted_observation_flags = estimator.accepted_observation_flags
+
+        self._save_results(pod_output, accepted_observation_flags)
+
+
+
+
+
+
