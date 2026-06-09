@@ -371,7 +371,7 @@ class EstimationPipeline:
         residuals_rejected_alac = residuals_all_alac[~accepted_observation_flags]
 
         # Get state history for final iteration
-        simulation_results = pod_output.simulation_results[0] # SingleArcVariationalSimulationResults
+        simulation_results = pod_output.simulation_results_per_iteration[0] # SingleArcVariationalSimulationResults
         state_history = simulation_results.dynamics_results.state_history
 
         # Get parameters (0th entry because this corresponds to the post-fit residuals)
@@ -380,23 +380,23 @@ class EstimationPipeline:
         # Get parameter covariance
         covariance = pod_output.covariance
 
-        # Save everything into pkl files
+        # Save everything into files
         dir = self.config.output_directory
-        name = self.config.config_name
+        file_id = self.config.config_name + '_' + str(self.mpc_number)
         if dir:
 
             # Residuals
-            np.save(dir + name + '_residuals_alac_acc.npy', residuals_accepted_alac)
-            np.save(dir + name + '_residuals_alac_rej.npy', residuals_rejected_alac)
+            np.save(dir + file_id + '_residuals_alac_acc.npy', residuals_accepted_alac)
+            np.save(dir + file_id + '_residuals_alac_rej.npy', residuals_rejected_alac)
 
             # State history
-            np.save(dir + name + '_state_history.npy', state_history)
+            np.save(dir + file_id + '_state_history.npy', state_history)
 
             # Parameters
-            np.save(dir + name + '_parameters.npy', parameters)
+            np.save(dir + file_id + '_parameters.npy', parameters)
 
             # Covariance
-            np.save(dir + name + '_covariance.npy', covariance)
+            np.save(dir + file_id + '_covariance.npy', covariance)
 
 
     def run_estimation(self):
