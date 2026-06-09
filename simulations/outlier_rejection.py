@@ -1,8 +1,6 @@
-from jaraco.functools import passthrough
 from tudatpy.estimation import estimation_analysis
 import numpy as np
-from tudatpy.estimation.observations.observations_processing import observation_filter, ObservationFilterType
-from tudatpy.estimation.observations import create_filtered_observation_collection, create_new_observation_collection
+from tudatpy.estimation.observations import create_new_observation_collection
 
 class EstimatorWithOutlierRejection:
     """
