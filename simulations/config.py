@@ -69,12 +69,10 @@ class EstimationConfig(DynamicsConfig):
     time_buffer: float = 31 * 86400
 
     # Outlier rejection
-    reject_outliers: bool = True
-    chi2_recovery: float = 7
-    chi2_rejection: float = 8
-
-    # Iterations
-    iterations: int = 15
+    chi2_recovery: float = 24
+    chi2_rejection: float = 25
+    outlier_rejection_start_tol: float = 1e-8
+    maximum_iterations: int = 30
 
     # Saving results
     output_directory: str = 'output/'

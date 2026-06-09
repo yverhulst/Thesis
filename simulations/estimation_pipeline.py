@@ -438,22 +438,14 @@ class EstimationPipeline:
             observation_settings=observation_model_settings,
             propagator_settings=propagator_settings,
         )
-        if self.config.reject_outliers:
-            estimator = EstimatorWithOutlierRejection(
-                tudat_estimator = tudat_estimator,
-                observation_collection=observation_collection,
-                chi2_rej=self.config.chi2_rejection,
-                chi2_rec=self.config.chi2_recovery,
-                iterations=self.config.iterations,
-            )
-        else:
-            estimator = EstimatorWithOutlierRejection(
-                tudat_estimator = tudat_estimator,
-                observation_collection=observation_collection,
-                chi2_rej=np.inf,
-                chi2_rec=np.inf,
-                iterations=self.config.iterations,
-            )
+        estimator = EstimatorWithOutlierRejection(
+            tudat_estimator = tudat_estimator,
+            observation_collection=observation_collection,
+            chi2_rej=self.config.chi2_rejection,
+            chi2_rec=self.config.chi2_recovery,
+            iterations=self.config.maximum_iterations,
+            starting_tolerance = self.config.outlier_rejection_start_tol
+        )
 
         pod_output = estimator.perform_estimation()
         accepted_observation_flags = estimator.accepted_observation_flags
