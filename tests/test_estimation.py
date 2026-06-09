@@ -1,6 +1,6 @@
 """Tests for estimation related functionality"""
 import pytest
-from Code.simulations.estimation import EstimatorWithOutlierRejection
+from Code.simulations.outlier_rejection import EstimatorWithOutlierRejection
 import numpy as np
 
 def test_weight_matrix_properties():
@@ -141,8 +141,6 @@ def test_accepted_flags_update_prevent_too_many_rejections():
     estimator._update_flags(chi2_array)
 
     np.testing.assert_array_equal(expected_flags, estimator.accepted_observation_flags)
-
-
 
 
 
