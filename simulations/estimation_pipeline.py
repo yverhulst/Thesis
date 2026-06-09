@@ -177,14 +177,13 @@ class EstimationPipeline:
 
         # Add asteroids own ephemeris for computation of corrections and its initial state.
         body_settings.add_empty_settings(str(self.mpc_number))
-        horizons_step_size = 24 * 60  # 24 hours in minutes
 
         query = HorizonsQuery(
             query_id=f'{self.mpc_number};',
             location='@SSB',
-            epoch_start=self.epoch_start_buffer,
+            epoch_start=self.epoch_start_buffer - 3600, # to prevent errors when retrieving initial state
             epoch_end=self.epoch_end_buffer,
-            epoch_step=f'{horizons_step_size}m',
+            epoch_step=f'{self.config.asteroid_ephemeris_step_size}m',
             extended_query=True
         )
         ephemeris_tabulated = query.create_ephemeris_tabulated(

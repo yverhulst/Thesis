@@ -74,5 +74,8 @@ class EstimationConfig(DynamicsConfig):
     outlier_rejection_start_tol: float = 1e-8
     maximum_iterations: int = 30
 
+    # Step size for retrieving asteroids own reference ephemeris
+    asteroid_ephemeris_step_size: float = 12 * 60 # Minutes
+
     # Saving results
     output_directory: str = 'output/'
