@@ -144,6 +144,82 @@ def test_accepted_flags_update_prevent_too_many_rejections():
 
 
 
+def test_convergence_checker_c1():
+    """Test convergence checker returns true when c1 has converged, and cost function calculated correctly"""
+    # Some arbitrary pod output with only 2 observations
+    pre_fit_residuals = np.array([1e-9, 1e-9])
+    jacobian = np.identity(2) * 1e-9
+    parameter_delta = np.array([1e-2, 1e-2])
+    estimator = object.__new__(EstimatorWithOutlierRejection)
+    estimator.accepted_observation_flags = np.array([True, True])
+    estimator.tolerance = 1e-8
+    cost_function_val = 0.539055e-18 # Identical to input value, so change in cost function is zero
+    weight_matrix = np.array([[1,0],[0,0.1]])
+    parameter_covariance = np.identity(2) * 1e-10 # Inverse high so that C2 is false
+
+    converged, cf_new = estimator._convergence_checker(
+        pre_fit_residuals,
+        weight_matrix,
+        jacobian,
+        parameter_delta,
+        parameter_covariance,
+        cost_function_val
+    )
+    assert converged
+    assert np.isclose(cf_new, cost_function_val, rtol=1e-10, atol=0)
+
+
+def test_convergence_checker_c2():
+    """Test convergence checker returns true when c2 has converged"""
+    # Some arbitrary pod output with only 2 observations
+    pre_fit_residuals = np.array([1e-9, 1e-9])
+    jacobian = np.identity(2) * 1e-9
+    parameter_delta = np.array([1e-2, 1e-2])
+    estimator = object.__new__(EstimatorWithOutlierRejection)
+    estimator.accepted_observation_flags = np.array([True, True])
+    estimator.tolerance = 1e-8
+    cost_function_val = np.inf # Criteria c1 is not met ever
+    weight_matrix = np.array([[1, 0], [0, 0.1]])
+    parameter_covariance = np.identity(2) * 1e20  # Inverse gives correction norm well below threshold
+
+    converged, _ = estimator._convergence_checker(
+        pre_fit_residuals,
+        weight_matrix,
+        jacobian,
+        parameter_delta,
+        parameter_covariance,
+        cost_function_val
+    )
+    assert converged
+
+
+def test_convergence_checker_no_convergence():
+    """Test convergence checker returns false when no convergence"""
+    # Some arbitrary pod output with only 2 observations
+    pre_fit_residuals = np.array([1e-9, 1e-9])
+    jacobian = np.identity(2) * 1e-9
+    parameter_delta = np.array([1e-2, 1e-2])
+    estimator = object.__new__(EstimatorWithOutlierRejection)
+    estimator.accepted_observation_flags = np.array([True, True])
+    estimator.tolerance = -np.inf # Tolerance will never be met
+    cost_function_val = 1 # Criteria c1 is not met
+    weight_matrix = np.array([[1, 0], [0, 0.1]])
+    parameter_covariance = np.identity(2) * 1e10
+
+    converged, _ = estimator._convergence_checker(
+        pre_fit_residuals,
+        weight_matrix,
+        jacobian,
+        parameter_delta,
+        parameter_covariance,
+        cost_function_val
+    )
+    assert not converged
+
+
+
+
+
 
 
 
