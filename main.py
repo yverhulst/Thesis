@@ -1,52 +1,42 @@
 from Code.simulations.config import EstimationConfig
 from Code.simulations.estimation_pipeline import EstimationPipeline
 import numpy as np
-from Code.postprocessing.plotters import plot_residual_over_time
+from Code.postprocessing.plotters import plot_residuals_over_time, plot_residual_scatter, plot_position_diff
 import matplotlib.pyplot as plt
+import pandas as pd
+from Code.validation.jpl import generate_horizons_state_history
 
 ##################################
 # Generate/Load results
 ##################################
-mpc_number = 779
-config = EstimationConfig(chi2_rejection=8, chi2_recovery=7)
+mpc_number = 3557
+config = EstimationConfig(chi2_recovery=7, chi2_rejection=8)
 estimation = EstimationPipeline(config, mpc_number)
 
-estimation.run_estimation()
+#estimation.run_estimation()
+file_id = estimation.file_id
 
 
 ##################################
 # Plot results
 ##################################
-residuals_array_accepted = np.load(f'output/config1_{mpc_number}_residuals_alac_acc.npy')
-residuals_array_rejected = np.load(f'output/config1_{mpc_number}_residuals_alac_rej.npy')
-number_of_accepted_obs = len(residuals_array_accepted)
-number_of_rejected_obs = len(residuals_array_rejected)
+residuals_acc = np.load('output/' + file_id + '_residuals_acc.npy')
+residuals_rej =  np.load('output/' + file_id + '_residuals_rej.npy')
+state_history = np.load('output/' + file_id + '_state_history.npy')
+observation_table = pd.read_pickle('output/' + file_id + '_observation_table.pkl')
+
+number_of_accepted_obs = len(residuals_acc)
+number_of_rejected_obs = len(residuals_rej)
 print(f'Number of accepted observations {number_of_accepted_obs}')
 print(f'Number of rejected observations {number_of_rejected_obs}')
 
+plot_residuals_over_time(residuals_acc, residuals_rej, al_ac=True, observation_table = observation_table)
+plot_residual_scatter(residuals_acc, residuals_rej, al_ac=True, observation_table = observation_table)
 
-# Convert units to MAS
-RAD_TO_ARCSEC = 206264.8
-residuals_array_accepted[:, 1:] *= RAD_TO_ARCSEC * 1e3
-residuals_array_rejected[:, 1:] *= RAD_TO_ARCSEC * 1e3
+jpl_state_history = generate_horizons_state_history(state_history, mpc_number)
+plt.figure()
+plt.plot(jpl_state_history[:,0], jpl_state_history[:,2])
+plot_position_diff(state_history, jpl_state_history)
 
-# Convert time to year
-epoch_to_yr = 1/(365.25*86400)
-residuals_array_accepted[:, 0] *= epoch_to_yr
-residuals_array_rejected[:, 0] *= epoch_to_yr
-residuals_array_accepted[:,0] += 2000
-residuals_array_rejected[:,0] += 2000
-
-# Plot residuals over time
-fig, ax = plt.subplots(1,2)
-plot_residual_over_time(residuals_array_accepted[:, 0], residuals_array_accepted[:,1],
-                        label='Accepted', marker='o', ax=ax[0], color='green',
-                        facecolors='none', marker_size=30, title=f'AL residuals for asteroid {mpc_number}')
-plot_residual_over_time(residuals_array_rejected[:,0], residuals_array_rejected[:,1], label='Rejected', marker='x', ax=ax[0],
-                        marker_size=30, title=f'AL residuals for asteroid {mpc_number}')
-plot_residual_over_time(residuals_array_accepted[:,0], residuals_array_accepted[:,2], label='Accepted', marker='o', color='green',
-                        facecolors='none', marker_size=30, title=f'AC residuals for asteroid {mpc_number}', ax=ax[1])
-plot_residual_over_time(residuals_array_rejected[:,0], residuals_array_rejected[:,2], label='Rejected', marker='x', ax=ax[1],
-                        marker_size=30, title=f'AC for asteroid {mpc_number}')
 plt.show()
 
