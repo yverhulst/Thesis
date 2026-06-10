@@ -46,6 +46,12 @@ class EstimationPipeline:
     def observation_table(self):
         return self.gaia_query.observation_table
 
+
+    @property
+    def file_id(self):
+        """Identifier for result files"""
+        return self.config.config_name + '_' + str(self.mpc_number)
+
     # Internel helper functions to load external data
     def _load_kernels(self):
         """
@@ -362,18 +368,19 @@ class EstimationPipeline:
             accepted_observation_flags: Flags from outlier rejection which are flagged as accepted
         """
         # Get accepted and rejected observations
-        epochs = self.observation_table.epoch
-        residuals = np.ravel(pod_output.residual_history) # is N x 1 since iterations are handled externally
-        residuals_all = np.column_stack((epochs, residuals.reshape((-1, 2))))
-        residuals_all_alac = residuals_radec_to_alac(residuals_all, self.observation_table)
-        residuals_accepted_alac = residuals_all_alac[accepted_observation_flags]
-        residuals_rejected_alac = residuals_all_alac[~accepted_observation_flags]
+        residuals = pod_output.residual_history[:,0] # is 2N x 1 since iterations are handled externally
+        residuals = np.reshape(residuals, (-1 ,2)) # Reshape into N x 2
+        residuals_accepted = residuals[accepted_observation_flags]
+        residuals_rejected = residuals[~accepted_observation_flags]
 
         # Get state history for final iteration
         simulation_results = pod_output.simulation_results_per_iteration[0] # SingleArcVariationalSimulationResults
         state_history = simulation_results.dynamics_results.state_history
+        epochs = list(state_history.keys())
+        state_history_values = list(state_history.values())
+        state_history = np.column_stack((epochs, state_history_values)) # Convert to array
 
-        # Get parameters (0th entry because this corresponds to the post-fit residuals)
+        # Get parameters (0th entry because this corresponds to the residuals in pod_output)
         parameters = pod_output.parameter_history[:, 0]
 
         # Get parameter covariance
@@ -381,21 +388,24 @@ class EstimationPipeline:
 
         # Save everything into files
         dir = self.config.output_directory
-        file_id = self.config.config_name + '_' + str(self.mpc_number)
+
         if dir:
 
             # Residuals
-            np.save(dir + file_id + '_residuals_alac_acc.npy', residuals_accepted_alac)
-            np.save(dir + file_id + '_residuals_alac_rej.npy', residuals_rejected_alac)
+            np.save(dir + self.file_id + '_residuals_acc.npy', residuals_accepted)
+            np.save(dir + self.file_id + '_residuals_rej.npy', residuals_rejected)
 
             # State history
-            np.save(dir + file_id + '_state_history.npy', state_history)
+            np.save(dir + self.file_id + '_state_history.npy', state_history)
 
             # Parameters
-            np.save(dir + file_id + '_parameters.npy', parameters)
+            np.save(dir + self.file_id + '_parameters.npy', parameters)
 
             # Covariance
-            np.save(dir + file_id + '_covariance.npy', covariance)
+            np.save(dir + self.file_id + '_covariance.npy', covariance)
+
+            # Observations
+            self.observation_table.to_pickle(dir + self.file_id + '_observation_table.pkl')
 
 
     def run_estimation(self):
