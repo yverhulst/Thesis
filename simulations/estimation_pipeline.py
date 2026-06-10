@@ -368,17 +368,19 @@ class EstimationPipeline:
             accepted_observation_flags: Flags from outlier rejection which are flagged as accepted
         """
         # Get accepted and rejected observations
+        observation_epochs = self.observation_table.epoch.to_numpy()
         residuals = pod_output.residual_history[:,0] # is 2N x 1 since iterations are handled externally
         residuals = np.reshape(residuals, (-1 ,2)) # Reshape into N x 2
+        residuals = np.column_stack((observation_epochs, residuals))
         residuals_accepted = residuals[accepted_observation_flags]
         residuals_rejected = residuals[~accepted_observation_flags]
 
         # Get state history for final iteration
         simulation_results = pod_output.simulation_results_per_iteration[0] # SingleArcVariationalSimulationResults
         state_history = simulation_results.dynamics_results.state_history
-        epochs = list(state_history.keys())
+        propagation_epochs = list(state_history.keys())
         state_history_values = list(state_history.values())
-        state_history = np.column_stack((epochs, state_history_values)) # Convert to array
+        state_history = np.column_stack((propagation_epochs, state_history_values)) # Convert to array
 
         # Get parameters (0th entry because this corresponds to the residuals in pod_output)
         parameters = pod_output.parameter_history[:, 0]
