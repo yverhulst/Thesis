@@ -75,33 +75,52 @@ def plot_residuals_over_time(residuals_accepted,
 
 
 
-def plot_residual_histogram(residuals,
-                            label=None,
-                            xlabel='Residual (mas)',
-                            ylabel='Probability density (-)',
-                            title=None,
-                            color='blue',
-                            ax=None,
-                            bins=100):
+def plot_residual_scatter(residuals_accepted,
+                          residuals_rejected = None,
+                          al_ac = True,
+                          observation_table = None):
     """
-    Plot a histogram of the residuals
+    Scatter residuals in AL/AC or RA/DEC
 
-    :param residuals:
-    :param uncertainties: If given, normalize by these values
-    :param color:
-    :param ax:
-    :return:
+    Args:
+        residuals_accepted:
+        residuals_rejected:
+        al_ac:
+        observation_table:
+
+    Returns:
+
     """
-    ax.hist(
-        residuals,
-        label=label,
-        bins=bins,
-        color=color,
-        density=True,
+    # Convert to Along-scan/across-scan
+    if al_ac and observation_table is not None:
+        residuals_accepted = residuals_radec_to_alac(residuals_accepted, observation_table)
+        residuals_rejected = residuals_radec_to_alac(residuals_rejected, observation_table)
+    rad_to_mas = 206264.8 * 1000
+
+    fig, ax = plt.subplots()
+    ax.scatter(
+        residuals_accepted[:,1] * rad_to_mas,
+        residuals_accepted[:,2] * rad_to_mas,
+        marker = 'o',
+        color = 'green',
+        s = 30,
+        label = 'Accepted',
+        facecolors='none'
     )
+    ax.scatter(
+        residuals_rejected[:,1] * rad_to_mas,
+        residuals_rejected[:,2] * rad_to_mas,
+        marker = 'x',
+        color = 'red',
+        s = 30,
+        label = 'Rejected',
+    )
+    ax.set_xlabel('Residual AL (mas)' if al_ac else 'Residual RA (mas)')
+    ax.set_ylabel('Residual AC (mas)' if al_ac else 'Residual DEC (mas)')
     ax.grid(True)
-    ax.set_xlabel(xlabel)
-    ax.set_ylabel(ylabel)
-    ax.set_title(title)
+    ax.legend()
+    #ax.set_aspect('equal')
+
     return ax
+
 
