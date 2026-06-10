@@ -60,7 +60,7 @@ class EstimationPipeline:
         # Find all in directory
         dir = self.config.kernel_directory
         kernel_names = os.listdir(dir)
-        kernel_names = [k for k in kernel_names if k.endswith('.tpc') or k.endswith('.bsp')]
+        kernel_names = [k for k in kernel_names if k[-3:] in ('bsp','tpc','tls')]
 
         # Load
         for kernel in kernel_names:
