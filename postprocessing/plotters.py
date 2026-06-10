@@ -123,4 +123,33 @@ def plot_residual_scatter(residuals_accepted,
 
     return ax
 
+def plot_position_diff(state_history1:np.ndarray,
+                       state_history2:np.ndarray,):
+    """
+    Plot absolute position difference between two orbits
+
+    Args:
+        state_history1 (np.ndarray): State history as [time, states]
+        state_history2 (np.ndarray): State history as [time, states] :
+
+    Returns:
+        ax
+    """
+    if not np.array_equal(state_history1[:,0], state_history2[:,0]):
+        raise ValueError('Times of state histories do not match')
+
+    position_diff = np.linalg.norm(state_history1[:,1:4] - state_history2[:,1:4], axis = 1)
+    epoch_in_yrs = lambda epoch: epoch / (365.25*86400) + 2000
+
+    fig, ax = plt.subplots()
+    ax.plot(
+        epoch_in_yrs(state_history1[:,0]),
+        position_diff,
+    )
+    ax.set_xlabel('Epoch (yr)')
+    ax.set_ylabel('Position difference (m)')
+    ax.grid(True)
+    ax.set_title('Absolute position difference')
+
+    return ax
 
