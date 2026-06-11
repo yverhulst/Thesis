@@ -1,7 +1,8 @@
 """Read and parse JPL Horizons cartesian state ephemeris files."""
-
+import numpy as np
 import pandas as pd
 from tudatpy.astro.time_representation import julian_day_to_seconds_since_epoch
+from tudatpy.math.interpolators import create_one_dimensional_vector_interpolator, lagrange_interpolation
 
 # Column names for the data block, in the order they appear in the file
 # (the Calendar Date column is parsed but dropped from the output).
@@ -47,32 +48,23 @@ def read_jpl_table(path):
 
     # Convert state vector and uncertainty to SI
     df.loc[:, "x":"vz_s"] *= 1000
-    df.loc[:,'time'].apply(julian_day_to_seconds_since_epoch)
+    df['time'] = df['time'].apply(julian_day_to_seconds_since_epoch)
 
     return df
 
-def generate_horizons_state_history(state_history,
-                                    ephemeris_table):
-    """Generate a state history from a JPL Horizons ephemeris by interpolating states at same time of specified state
-    history"""
-    state_history_epochs = state_history[:,0]
-    time_buffer = 31 * 86400
-    step_size = 8 * 60 # 4 hours
-    initial_epoch = state_history[0,0]
-    final_epoch = state_history[-1,0]
-    query = HorizonsQuery(
-        query_id=f'{mpc_number};',
-        location='@SSB',
-        extended_query=False,
-        epoch_start=initial_epoch - time_buffer,
-        epoch_end=final_epoch + time_buffer,
-        epoch_step = f'{step_size}m',
-    )
-    jpl_results = query.cartesian('J2000')
-    data_to_interpolate = {epoch: state for epoch, state in zip(jpl_results[:,0], jpl_results[:,1:])}
-    interpolator = create_one_dimensional_vector_interpolator(data_to_interpolate, lagrange_interpolation(8
-                                                                                                          ))
-    jpl_state_history = np.vstack([interpolator.interpolate(t) for t in state_history_epochs])
-    jpl_state_history = np.column_stack((state_history_epochs, jpl_state_history))
+
+def generate_horizons_state_history(epochs: list | np.ndarray,
+                                    ephemeris_file:str):
+    """Interpolate a Horizons JPL ephemeris table and return a state history with columns [t,x,y,z,vx,vy,vz]"""
+    # Read file
+    ephemeris = read_jpl_table(ephemeris_file)
+    ephemeris_epoch = ephemeris['time'].to_numpy()
+    ephemeris_states = ephemeris[['x','y','z','vx','vy','vz']].to_numpy()
+
+    # Interpolate data
+    data_to_interpolate = {epoch: state for epoch, state in zip(ephemeris_epoch, ephemeris_states)}
+    interpolator = create_one_dimensional_vector_interpolator(data_to_interpolate, lagrange_interpolation(8))
+    jpl_state_history = np.vstack([interpolator.interpolate(t) for t in epochs])
+    jpl_state_history = np.column_stack((epochs, jpl_state_history))
 
     return jpl_state_history
