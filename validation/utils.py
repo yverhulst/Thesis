@@ -41,7 +41,7 @@ def read_jpl_table(path):
         fields = [field.strip() for field in line.split(",")]
         jd = float(fields[0])
         # fields[1] is the calendar date string, which we drop.
-        values = [float(field) for field in fields[2:14]]
+        values = [float(field) if field != 'n.a.' else pd.NA for field in fields[2:14]]
         rows.append([jd] + values)
 
     df = pd.DataFrame(rows, columns=COLUMNS)
