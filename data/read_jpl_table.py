@@ -1,7 +1,7 @@
 """Read and parse JPL Horizons cartesian state ephemeris files."""
 
 import pandas as pd
-
+from tudatpy.astro.time_representation import julian_day_to_seconds_since_epoch
 
 # Column names for the data block, in the order they appear in the file
 # (the Calendar Date column is parsed but dropped from the output).
@@ -21,7 +21,7 @@ def read_jpl_table(path):
         path (str): Path to file
 
     Returns:
-        pd.DataFrame: table containing time in JD, state vector and uncertainty
+        pd.DataFrame: table containing time in J2000 seconds, state vector and uncertainty
     """
     with open(path) as f:
         lines = f.readlines()
@@ -47,5 +47,6 @@ def read_jpl_table(path):
 
     # Convert state vector and uncertainty to SI
     df.loc[:, "x":"vz_s"] *= 1000
+    df.loc[:,'time'].apply(julian_day_to_seconds_since_epoch)
 
     return df
