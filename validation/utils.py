@@ -53,18 +53,22 @@ def read_jpl_table(path):
     return df
 
 
-def generate_horizons_state_history(epochs: list | np.ndarray,
-                                    ephemeris_file:str):
-    """Interpolate a Horizons JPL ephemeris table and return a state history with columns [t,x,y,z,vx,vy,vz]"""
+def interpolate_jpl_ephemeris(epochs:list|np.ndarray,
+                              ephemeris_file:str,
+                              interpolate_uncertainty:bool=False):
+    """Interpolate JPL ephemeris to find uncertainty/state at certain epochs"""
     # Read file
     ephemeris = read_jpl_table(ephemeris_file)
     ephemeris_epoch = ephemeris['time'].to_numpy()
-    ephemeris_states = ephemeris[['x','y','z','vx','vy','vz']].to_numpy()
+    ephemeris_data = ephemeris[['x','y','z','vx','vy','vz']].to_numpy()
+    if interpolate_uncertainty:
+        ephemeris_uncertainty = ephemeris[['x_s', 'y_s', 'z_s', 'vx_s', 'vy_s', 'vz_s']].to_numpy()
+        ephemeris_data = np.hstack((ephemeris_data, ephemeris_uncertainty))
 
     # Interpolate data
-    data_to_interpolate = {epoch: state for epoch, state in zip(ephemeris_epoch, ephemeris_states)}
+    data_to_interpolate = {epoch: data for epoch, data in zip(ephemeris_epoch, ephemeris_data)}
     interpolator = create_one_dimensional_vector_interpolator(data_to_interpolate, lagrange_interpolation(8))
-    jpl_state_history = np.vstack([interpolator.interpolate(t) for t in epochs])
-    jpl_state_history = np.column_stack((epochs, jpl_state_history))
+    jpl_interpolated = np.vstack([interpolator.interpolate(t) for t in epochs])
+    jpl_interpolated = np.column_stack((epochs, jpl_interpolated))  # Re-attach epochs for convenience
 
-    return jpl_state_history
+    return jpl_interpolated
