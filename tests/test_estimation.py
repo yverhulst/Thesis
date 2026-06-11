@@ -2,6 +2,9 @@
 import pytest
 from Code.simulations.outlier_rejection import EstimatorWithOutlierRejection
 import numpy as np
+from Code.simulations.estimation_pipeline import EstimationPipeline
+from Code.simulations.config import EstimationConfig
+from Code.validation.utils import interpolate_jpl_ephemeris
 
 def test_weight_matrix_properties():
     """Test that rejected observations have zeroed rows/columns and non-zero entries are equivalent to case of removing observation entirely"""
@@ -216,6 +219,27 @@ def test_convergence_checker_no_convergence():
     )
     assert not converged
 
+
+@pytest.mark.parametrize('mpc_number',(779, 945))
+def test_estimation_state_wrt_horizons(mpc_number):
+    """Test that initial state from estimation is within 1 st.deviation from JPL Horizons state"""
+    # Setup estimation
+    estimation_config = EstimationConfig() # Use default configuration
+    estimation = EstimationPipeline(estimation_config, mpc_number)
+    estimation.run_estimation()
+
+    # Read results
+    state_history = np.load('output/' + estimation.file_id + '_state_history.npy')
+    initial_epoch = state_history[0,0]
+    initial_state = state_history[0,1:]
+
+    # Get JPL state + sigmas
+    ephemeris_file = 'tests/fixtures/jpl_' + str(mpc_number) + '.txt'
+    jpl_ephemeris_data = interpolate_jpl_ephemeris([initial_epoch],ephemeris_file, interpolate_uncertainty=True)[0]
+    initial_state_jpl = jpl_ephemeris_data[1:7]
+    sigma_jpl = jpl_ephemeris_data[7:]
+
+    assert np.all((initial_state < initial_state_jpl + sigma_jpl) & (initial_state > initial_state_jpl - sigma_jpl))
 
 
 
