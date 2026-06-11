@@ -2,15 +2,13 @@ from Code.data.gaia_astrometry import GaiaQuery
 import pandas.testing as pdt
 import pytest
 import numpy as np
-from unittest.mock import patch
-from tudatpy.astro.time_representation import date_time_components_to_epoch, DateTime
-from datetime import datetime
+from Code.validation.utils import generate_horizons_state_history
+from tudatpy.astro.time_representation import date_time_components_to_epoch
 from tudatpy.dynamics.environment_setup import get_default_body_settings, create_system_of_bodies
 from tudatpy.interface import spice
 from tudatpy.estimation.observations.observations_processing import observation_parser
 import pandas as pd
 import os
-from tudatpy.data.horizons import HorizonsQuery
 
 # Constants
 TEST_ASTEROID_MPC = (433, 779) # Asteroids used in subsequent tests
@@ -144,41 +142,27 @@ def test_observation_table_epochs(observation_table):
 
     assert np.all((epochs >= earliest_epoch) & (epochs <= final_epoch))
 
-@pytest.mark.slow
 def test_gaia_barycentric_state_with_jpl_ephemeris(observation_table):
     """Test that the barycentric states of Gaia in observation_table is consistent with those from JPL Horizons"""
     # Retrieve observation table for one asteroid only
     test_asteroid = TEST_ASTEROID_MPC[0]
     observation_table_test_asteroid = observation_table[observation_table['number_mp'] == test_asteroid]
     epoch_list = observation_table_test_asteroid['epoch'].to_list()
-    horizons = HorizonsQuery(
-        query_id=str(GAIA_SPKID),
-        location='@SSB',
-        epoch_list=epoch_list,
-        extended_query=True
-    )
-    states_from_horizons = horizons.cartesian(frame_orientation='J2000')
-    states_from_horizons = states_from_horizons[:, 1:] # Remove time tag
+    states_from_horizons = generate_horizons_state_history(epoch_list,'tests/fixtures/gaia_ephemeris_jpl_barycentric_12h.txt')
+    states_from_horizons = states_from_horizons[:, 1:]
     states_from_table = observation_table_test_asteroid[['x_gaia', 'y_gaia', 'z_gaia', 'vx_gaia', 'vy_gaia', 'vz_gaia']]
     states_from_table = states_from_table.to_numpy()
 
     np.testing.assert_allclose(states_from_horizons, states_from_table)
 
-@pytest.mark.slow
 def test_gaia_geocentric_state_with_jpl_ephemeris(observation_table):
     """Test that the geocentric states of Gaia in observation_table is consistent with those from JPL Horizons"""
     # Retrieve observation table for one asteroid only
     test_asteroid = TEST_ASTEROID_MPC[0]
     observation_table_test_asteroid = observation_table[observation_table['number_mp'] == test_asteroid]
     epoch_list = observation_table_test_asteroid['epoch'].to_list()
-    horizons = HorizonsQuery(
-        query_id=str(GAIA_SPKID),
-        location='500',
-        epoch_list=epoch_list,
-        extended_query=True
-    )
-    states_from_horizons = horizons.cartesian(frame_orientation='J2000')
-    states_from_horizons = states_from_horizons[:, 1:] # Remove time tag
+    states_from_horizons = generate_horizons_state_history(epoch_list,'tests/fixtures/gaia_ephemeris_jpl_geocentric_12h.txt')
+    states_from_horizons = states_from_horizons[:, 1:]
     states_from_table = observation_table_test_asteroid[['x_gaia_geocentric', 'y_gaia_geocentric', 'z_gaia_geocentric',
                                            'vx_gaia_geocentric', 'vy_gaia_geocentric', 'vz_gaia_geocentric']]
     states_from_table = states_from_table.to_numpy()
