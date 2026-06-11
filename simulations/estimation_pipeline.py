@@ -355,6 +355,29 @@ class EstimationPipeline:
         )
         return propagator_settings
 
+    def _correct_observations(self,
+                              bodies):
+        """
+        Apply corrections to the Gaia astrometry in-place
+
+        Args:
+            bodies: SystemOfBodies object
+        """
+        # Define bodies that exert gravitational light bending
+        if self.config.light_bending_bodies == 0:
+            light_bending_bodies = []
+        elif self.config.light_bending_bodies == 1:
+            light_bending_bodies = ['Sun']
+        else:
+            light_bending_bodies = ['Sun', 'Mercury', 'Venus', 'Earth', 'Moon', 'Mars','Jupiter','Saturn','Uranus',
+                                    'Neptune','Pluto']
+
+        self.gaia_query.correct_observations(
+            mpc_numbers=[self.mpc_number],
+            bodies = bodies,
+            light_deflection = light_bending_bodies,
+            correct_photocenter = self.config.correct_photocenter
+        )
 
     def _save_results(self,
                       pod_output,
@@ -421,19 +444,7 @@ class EstimationPipeline:
         propagator_settings = self._propagation_settings_setup(bodies)
 
         # Correct observations
-        if self.config.light_bending_bodies == 0:
-            light_bending_bodies = []
-        elif self.config.light_bending_bodies == 1:
-            light_bending_bodies = ['Sun']
-        else:
-            light_bending_bodies = ['Sun', 'Mercury', 'Venus', 'Earth', 'Moon', 'Mars','Jupiter','Saturn','Uranus',
-                                    'Neptune','Pluto']
-        self.gaia_query.correct_observations(
-            mpc_numbers=[self.mpc_number],
-            bodies = bodies,
-            light_deflection = light_bending_bodies,
-            correct_photocenter = self.config.correct_photocenter
-        )
+        self._correct_observations(bodies)
 
         # Setup estimatable parameters
         parameter_settings = self._parameters_setup(propagator_settings, bodies)
