@@ -1,5 +1,6 @@
 import pandas as pd
 import numpy as np
+from tudatpy.astro.element_conversion import cartesian_to_keplerian as c2k
 
 def residuals_radec_to_alac(residuals_array,
                             observation_table):
@@ -43,3 +44,36 @@ def residuals_radec_to_alac(residuals_array,
         residuals_array_alac[i, 1:] = residual_alac
 
     return residuals_array_alac
+
+def covariance_cart_to_kepler(covariance_matrix:np.ndarray,
+                              cartesian_state:np.ndarray):
+    """
+    Convert a covariance matrix from standard Cartesian coordinates to Kepler elements
+
+    Args:
+        covariance_matrix (np.ndarray): Cartesian covariance matrix
+        cartesian_state (np.ndarray): Cartesian state vector
+
+    Returns:
+        np.ndarray: Kepler elements covariance matrix
+
+    """
+    mu = 1.32712440042e20 # Gravitational parameter of the sun
+
+    # Get Jacobian matrix from finite-differences
+    jacobian = []
+    for i in range(6):
+        cartesian_state_pert = cartesian_state.copy()
+        h = 1e-8 * abs(cartesian_state_pert[i]) # Follow h = sqrt(eps) * |x|
+        cartesian_state_pert[i] += h # f(x+h)
+
+        element_derivative = (c2k(cartesian_state_pert,mu) - c2k(cartesian_state,mu)) / h
+
+        jacobian.append(element_derivative)
+
+    jacobian = np.column_stack(jacobian)
+    covariance_kepler = jacobian @ covariance_matrix @ jacobian.T
+
+    return covariance_kepler
+
+
