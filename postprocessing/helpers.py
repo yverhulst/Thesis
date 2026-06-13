@@ -3,13 +3,15 @@ import numpy as np
 from tudatpy.astro.element_conversion import cartesian_to_keplerian as c2k
 
 def residuals_radec_to_alac(residuals_array,
-                            observation_table):
+                            observation_table,
+                            normalize=False,):
     """
     Convert RA/DEC residuals to AL/AC
 
     Args:
         residuals_array (np.ndarray): Nx3 array of time + RA,DEC residuals
         observation_table (pd.DataFrame): Table that contains observations and associated position angles
+        normalize (bool, optional): Normalize by observation uncertainty
 
     Returns:
         np.ndarray: New Nx3 array of time + AL,AC residuals
@@ -20,28 +22,40 @@ def residuals_radec_to_alac(residuals_array,
     temp = observation_table[observation_table['epoch'].isin(epochs)] # Match table entries with residual entries
     assert np.array_equal(epochs, temp['epoch'].values)
 
-    residuals_array_alac = np.zeros_like(residuals_array)
-    residuals_array_alac[:,0] = residuals_array[:,0]
+    residuals_array_alac = []
 
     # Loop over all observations
-    for i, row in enumerate(residuals_array):
-
-        # Extract ra/dec residual for current observaiton
-        residual_radec = row[1:] # Remove time value
+    for i, row in enumerate(temp.itertuples()):
 
         # Get rotation from RA/DEC to AL/AC
-        pas = temp['position_angle_scan'].iloc[i]
-        rotation_matrix = np.array(
-            [
-                [np.sin(pas), np.cos(pas)],
-                [-np.cos(pas), np.sin(pas)],
-            ]
-        )
+        pas = row.position_angle_scan
+        rotation_matrix = np.array([[np.sin(pas), np.cos(pas)],[-np.cos(pas), np.sin(pas)]])
 
-        # calculate residual and correct RA by cosine of DEC
-        cos_dec = np.cos(temp['dec'].iloc[i])
-        residual_alac = rotation_matrix @ (residual_radec * np.array([cos_dec, 1]))
-        residuals_array_alac[i, 1:] = residual_alac
+        # Rotate to AL/AC frame
+        residual_radec = residuals_array[i,1:].copy()
+        residual_radec[0] *= np.cos(row.dec) # Scale RA by cos(DEC) to get true angular offset
+        residual_alac = rotation_matrix @ residual_radec
+
+        # Normalize by uncertainty
+        if normalize:
+            # Get covariance matrix
+            ra_rnd, dec_rnd, corr_rnd = row.ra_error_random, row.dec_error_random, row.ra_dec_correlation_random
+            ra_sys, dec_sys, corr_sys = row.ra_error_systematic, row.dec_error_systematic, row.ra_dec_correlation_systematic
+            ra_rnd *= np.cos(row.dec) # Scale RA by cos (DEC) to get true angular offset
+            ra_sys *= np.cos(row.dec)
+            cov_rnd = np.array([[ra_rnd ** 2, ra_rnd * dec_rnd * corr_rnd], [ra_rnd * dec_rnd * corr_rnd, dec_rnd ** 2]])
+            cov_sys = np.array([[ra_sys ** 2, ra_sys * dec_sys * corr_sys], [ra_sys * dec_sys * corr_sys, dec_sys ** 2]])
+
+            cov_radec = cov_rnd + cov_sys
+            cov_alac = rotation_matrix @ cov_radec @ rotation_matrix.T
+            sigma_alac = np.sqrt(np.diag(cov_alac))
+            residual_alac /= sigma_alac
+
+        residuals_array_alac.append(residual_alac)
+
+    residuals_array_alac = np.array(residuals_array_alac)
+    epochs = residuals_array[:, 0]
+    residuals_array_alac = np.column_stack((epochs, residuals_array_alac))
 
     return residuals_array_alac
 

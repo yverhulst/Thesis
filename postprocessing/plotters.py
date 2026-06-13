@@ -9,7 +9,8 @@ from Code.postprocessing.helpers import residuals_radec_to_alac
 def plot_residuals_over_time(residuals_accepted,
                              residuals_rejected = None,
                              al_ac = True,
-                             observation_table = None):
+                             observation_table = None,
+                             normalize: bool = False):
     """
     Plot residual values over time
 
@@ -22,14 +23,19 @@ def plot_residuals_over_time(residuals_accepted,
     """
     # Convert to Along-scan/across-scan
     if al_ac and observation_table is not None:
-        residuals_accepted = residuals_radec_to_alac(residuals_accepted, observation_table)
-        residuals_rejected = residuals_radec_to_alac(residuals_rejected, observation_table)
-    epoch_in_yrs = lambda epoch: epoch / (365.25*86400) + 2000
+        residuals_accepted = residuals_radec_to_alac(residuals_accepted, observation_table, normalize)
+        residuals_rejected = residuals_radec_to_alac(residuals_rejected, observation_table, normalize)
+    # Convert to mas
     rad_to_mas = 206264.8 * 1000
+    if not normalize:
+        residuals_accepted[:,1:] *= rad_to_mas
+        residuals_rejected[:,1:] *= rad_to_mas
+
+    epoch_in_yrs = lambda epoch: epoch / (365.25*86400) + 2000
     fig, axs = plt.subplots(1,2)
     axs[0].scatter(
         epoch_in_yrs(residuals_accepted[:, 0]),
-        residuals_accepted[:, 1] *rad_to_mas,
+        residuals_accepted[:, 1],
         marker = 'o',
         color = 'green',
         s = 30,
@@ -38,7 +44,7 @@ def plot_residuals_over_time(residuals_accepted,
     )
     axs[0].scatter(
         epoch_in_yrs(residuals_rejected[:, 0]),
-        residuals_rejected[:, 1] * rad_to_mas,
+        residuals_rejected[:, 1],
         marker = 'x',
         color = 'red',
         s = 30,
@@ -46,7 +52,7 @@ def plot_residuals_over_time(residuals_accepted,
     )
     axs[1].scatter(
         epoch_in_yrs(residuals_accepted[:, 0]),
-        residuals_accepted[:, 2] * rad_to_mas,
+        residuals_accepted[:, 2],
         marker = 'o',
         color = 'green',
         s=30,
@@ -55,7 +61,7 @@ def plot_residuals_over_time(residuals_accepted,
     )
     axs[1].scatter(
         epoch_in_yrs(residuals_rejected[:, 0]),
-        residuals_rejected[:, 2] * rad_to_mas,
+        residuals_rejected[:, 2],
         marker = 'x',
         color = 'red',
         s=30,
@@ -65,11 +71,21 @@ def plot_residuals_over_time(residuals_accepted,
     for ax in axs:
         ax.grid(True)
         ax.set_xlabel('Epoch (yr)')
-        ax.set_ylabel('Residual (mas)')
+        ax.set_ylabel('Residual (mas)' if not normalize else 'Normalized residual (-)')
         ax.legend()
 
     axs[0].set_title('Along-scan (AL)' if al_ac else 'Right ascension')
-    axs[1].set_title('Along-scan (AC)' if al_ac else 'Declination')
+    axs[1].set_title('Across-scan (AC)' if al_ac else 'Declination')
+
+    # Print mean and standard dev.
+    mean_al = np.mean(residuals_accepted[:,1])
+    mean_ac = np.mean(residuals_accepted[:,2])
+    std_al = np.std(residuals_accepted[:,1])
+    std_ac = np.std(residuals_accepted[:,2])
+    axs[0].text(0.75,0.85,f"Mean (acc.) {round(mean_al, 3)}",transform=axs[0].transAxes)
+    axs[0].text(0.75,0.75,f'Std (acc.) {round(std_al,3)}',transform=axs[0].transAxes)
+    axs[1].text(0.75,0.85,f"Mean (acc.) {round(mean_ac, 3)}",transform=axs[1].transAxes)
+    axs[1].text(0.75,0.75,f'Std (acc.) {round(std_ac, 3)}',transform=axs[1].transAxes)
 
     return axs
 
