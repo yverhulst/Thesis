@@ -36,6 +36,9 @@ class DynamicsConfig:
     # Name for configuration
     config_name: str = 'config1'
 
+    # Origin of propagation (only relevant for propagation results)
+    propagation_origin:str = 'SSB'
+
 
 @dataclass(frozen=True)
 class EstimationConfig(DynamicsConfig):

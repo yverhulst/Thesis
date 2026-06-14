@@ -282,7 +282,7 @@ class EstimationPipeline:
             PropagatorSettings:
         """
         bodies_to_propagate= [str(self.mpc_number)]
-        central_bodies = [self.global_frame_origin]
+        central_bodies = [self.config.propagation_origin]
 
         # Define gravitational acceleration of main bodies
         gravity_main_bodies = ['Sun',
@@ -326,7 +326,10 @@ class EstimationPipeline:
         )
 
         # Get initial guess for asteroid at buffered initial epoch
-        initial_state_guess = bodies.get(str(self.mpc_number)).ephemeris.cartesian_state(self.epoch_start_buffer)
+        horizons_query = HorizonsQuery(query_id=f'{self.mpc_number};',
+                                       location='@SSB' if self.config.propagation_origin == 'SSB' else '@10',
+                                       epoch_list = [self.epoch_start_buffer])
+        initial_state_guess = horizons_query.cartesian(self.global_frame_orientation)[0,1:]
 
         # Termination condition
         termination_condition = propagation_setup.propagator.time_termination(self.epoch_end_buffer)
