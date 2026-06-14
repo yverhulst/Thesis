@@ -5,16 +5,13 @@ from tudatpy.dynamics import propagation_setup, parameters_setup
 from tudatpy import estimation
 from tudatpy.estimation import observable_models_setup, estimation_analysis
 from tudatpy.data.horizons import HorizonsQuery
-import pickle as pkl
 from tudatpy.constants import ASTRONOMICAL_UNIT
 import numpy as np
 import pandas as pd
-from datetime import datetime, timedelta
 from Code.data.gaia_astrometry import GaiaQuery
 import os
 from Code.simulations.outlier_rejection import EstimatorWithOutlierRejection
 from Code.simulations.config import EstimationConfig
-from Code.postprocessing.helpers import residuals_radec_to_alac
 
 class EstimationPipeline:
 
@@ -432,6 +429,12 @@ class EstimationPipeline:
             # Observations
             self.observation_table.to_pickle(dir + self.file_id + '_observation_table.pkl')
 
+        # Save class attributes
+        self.pod_output = pod_output
+        self.state_history = state_history
+        self.estimated_parameters = parameters
+        self.parameter_covariance = covariance
+
 
     def run_estimation(self):
         """
@@ -473,6 +476,24 @@ class EstimationPipeline:
         accepted_observation_flags = estimator.accepted_observation_flags
 
         self._save_results(pod_output, accepted_observation_flags)
+        self.estimator_object = estimator
+
+
+    def propagate_covariance(self,
+                             epochs: list):
+        """
+        Propagate covariance matrix to some epoch
+
+        Args:
+            epochs (list): Output times for covariance
+
+        Returns:
+            dict: Covariance matrices
+        """
+        covariance_history = estimation_analysis.propagate_covariance_from_analysis_objects(
+            self.pod_output, self.estimator_object.estimator.state_transition_interface, epochs
+        )
+        return covariance_history
 
 
 
