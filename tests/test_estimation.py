@@ -2,9 +2,12 @@
 import pytest
 from Code.simulations.outlier_rejection import EstimatorWithOutlierRejection
 import numpy as np
+from tudatpy.astro.element_conversion import cartesian_to_keplerian
 from Code.simulations.estimation_pipeline import EstimationPipeline
 from Code.simulations.config import EstimationConfig
-from Code.validation.utils import interpolate_jpl_ephemeris
+from Code.validation.utils import interpolate_jpl_ephemeris, get_jpl_sbdb_data, kepler_to_jpl_elements, covariance_to_jpl_format,MU
+from Code.postprocessing.helpers import interpolate_state_history, translate_state_history
+from tudatpy.astro.element_conversion import j2000_to_eclipj2000
 
 def test_weight_matrix_properties():
     """Test that rejected observations have zeroed rows/columns and non-zero entries are equivalent to case of removing observation entirely"""
@@ -220,7 +223,7 @@ def test_convergence_checker_no_convergence():
     assert not converged
 
 
-@pytest.mark.parametrize('mpc_number',(779, 945))
+@pytest.mark.parametrize('mpc_number',(945,779, 870))
 def test_estimation_state_wrt_horizons(mpc_number):
     """Test that initial state from estimation is within 1 st.deviation from JPL Horizons state"""
     # Setup estimation
@@ -228,19 +231,29 @@ def test_estimation_state_wrt_horizons(mpc_number):
     estimation = EstimationPipeline(estimation_config, mpc_number)
     estimation.run_estimation()
 
-    # Read results
-    state_history = np.load('output/' + estimation.file_id + '_state_history.npy')
-    initial_epoch = state_history[0,0]
-    initial_state = state_history[0,1:]
+    # Get JPL data
+    epoch_jpl, elements_jpl, cov_jpl = get_jpl_sbdb_data(mpc_number)
 
-    # Get JPL state + sigmas
-    ephemeris_file = 'tests/fixtures/jpl_' + str(mpc_number) + '.txt'
-    jpl_ephemeris_data = interpolate_jpl_ephemeris([initial_epoch],ephemeris_file, interpolate_uncertainty=True)[0]
-    initial_state_jpl = jpl_ephemeris_data[1:7]
-    sigma_jpl = jpl_ephemeris_data[7:]
+    # Get state and covariance of estimation at JPL epoch
+    state = interpolate_state_history(estimation.state_history, [epoch_jpl])
+    state = translate_state_history(state, 'Sun')[0,1:]
+    state[:3] = j2000_to_eclipj2000() @ state[:3]
+    state[3:] = j2000_to_eclipj2000() @ state[3:]
+    kepler = cartesian_to_keplerian(state, MU)
+    elements_estimation = kepler_to_jpl_elements(kepler, epoch_jpl)
+    cov_estimation = estimation.propagate_covariance([epoch_jpl])
+    cov_estimation = cov_estimation[epoch_jpl]
+    cov_estimation = covariance_to_jpl_format(cov_estimation, state, epoch_jpl)
 
-    assert np.all((initial_state < initial_state_jpl + sigma_jpl) & (initial_state > initial_state_jpl - sigma_jpl))
+    # Combined covariance
+    combined_cov_matrix = cov_estimation + cov_jpl
 
+    # Compute mahalanobis distance
+    element_diff = elements_jpl - elements_estimation
+
+    mahalanobis = np.sqrt(element_diff @ np.linalg.inv(combined_cov_matrix) @ element_diff)
+
+    assert mahalanobis < .000000003
 
 
 
