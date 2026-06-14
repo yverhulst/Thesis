@@ -1,6 +1,8 @@
 import pandas as pd
 import numpy as np
 from tudatpy.astro.element_conversion import cartesian_to_keplerian as c2k
+from tudatpy.math.interpolators import create_one_dimensional_vector_interpolator, lagrange_interpolation
+from tudatpy.interface import spice
 
 def residuals_radec_to_alac(residuals_array,
                             observation_table,
@@ -89,5 +91,56 @@ def covariance_cart_to_kepler(covariance_matrix:np.ndarray,
     covariance_kepler = jacobian @ covariance_matrix @ jacobian.T
 
     return covariance_kepler
+
+def interpolate_state_history(state_history:np.ndarray,
+                              epochs_output: list | np.ndarray,
+                              order:int = 8):
+    """
+    Interpolate state history to some times
+
+    Args:
+        state_history (np.ndarray): State history to interpolate (epochs, x,y,z,vx,vy,vz)
+        epochs_output (np.ndarray): Epochs at which to return new state history
+        order (int): Order of interpolation
+
+    Returns:
+        np.ndarray: Interpolated state history
+    """
+    # Create interpolation data
+    epochs = state_history[:, 0]
+    if epochs[0] > epochs_output[0] or epochs[-1] < epochs_output[-1]:
+        raise ValueError('Output epochs not in state history interval')
+    states = state_history[:, 1:]
+    states_to_interpolate = {epoch: state for epoch, state in zip(epochs, states)}
+
+    # Get lagrange interpolator
+    interpolator = create_one_dimensional_vector_interpolator(states_to_interpolate, lagrange_interpolation(order))
+    states_interpolated = np.array([interpolator.interpolate(t) for t in epochs_output])
+
+    return np.column_stack((epochs_output, states_interpolated))
+
+
+def translate_state_history(state_history, body):
+    """
+    Translation of state history to some new reference frame centered on body
+
+    Args:
+        state_history (np.ndarray): State history WRT SSB (epochs, x,y,z,vx,vy,vz)
+        body (str): Body name which state should be retrieved wrt to
+
+    Returns:
+        np.ndarray: Translated state history
+    """
+    # Load spice kernel to get body ephemeris
+    spice.load_kernel('data/ephemerides/de440.bsp')
+
+    # Retrieve body ephemeris and translate state history
+    epochs = state_history[:, 0]
+    body_ephemeris = np.array([spice.get_body_cartesian_state_at_epoch(body,'SSB','J2000','NONE',t) for t in epochs])
+    state_history_translated = state_history.copy()
+    state_history_translated[:, 1:] -= body_ephemeris
+
+    return state_history_translated
+
 
 
