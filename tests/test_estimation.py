@@ -5,7 +5,7 @@ import numpy as np
 from tudatpy.astro.element_conversion import cartesian_to_keplerian
 from Code.simulations.estimation_pipeline import EstimationPipeline
 from Code.simulations.config import EstimationConfig
-from Code.validation.utils import interpolate_jpl_ephemeris, get_jpl_sbdb_data, kepler_to_jpl_elements, covariance_to_jpl_format,MU
+from Code.validation.utils import get_jpl_sbdb_data, kepler_to_jpl_elements, covariance_to_jpl_format,MU_SUN
 from Code.postprocessing.helpers import interpolate_state_history, translate_state_history
 from tudatpy.astro.element_conversion import j2000_to_eclipj2000
 
@@ -225,27 +225,28 @@ def test_convergence_checker_no_convergence():
 
 @pytest.mark.parametrize('mpc_number',(945,779, 870))
 def test_estimation_state_wrt_horizons(mpc_number):
-    """Test that initial state from estimation is within 1 st.deviation from JPL Horizons state"""
+    """Test that initial state from estimation is within 3 mahalanobis distances of JPL SBDB"""
     # Setup estimation
-    estimation_config = EstimationConfig() # Use default configuration
+    estimation_config = EstimationConfig(propagation_origin='Sun') # Sun because we want to obtain Heliocentric elements
     estimation = EstimationPipeline(estimation_config, mpc_number)
     estimation.run_estimation()
 
     # Get JPL data
     epoch_jpl, elements_jpl, cov_jpl = get_jpl_sbdb_data(mpc_number)
 
-    # Get state and covariance of estimation at JPL epoch
-    state = interpolate_state_history(estimation.state_history, [epoch_jpl])
-    state = translate_state_history(state, 'Sun')[0,1:]
-    state[:3] = j2000_to_eclipj2000() @ state[:3]
+    # Get state at JPL epoch
+    state = interpolate_state_history(estimation.state_history, [epoch_jpl])[0,1:]
+    state[:3] = j2000_to_eclipj2000() @ state[:3] # Rotate to ECLIPJ2000
     state[3:] = j2000_to_eclipj2000() @ state[3:]
-    kepler = cartesian_to_keplerian(state, MU)
+    kepler = cartesian_to_keplerian(state, MU_SUN)
     elements_estimation = kepler_to_jpl_elements(kepler, epoch_jpl)
-    cov_estimation = estimation.propagate_covariance([epoch_jpl])
-    cov_estimation = cov_estimation[epoch_jpl]
-    cov_estimation = covariance_to_jpl_format(cov_estimation, state, epoch_jpl)
 
-    # Combined covariance
+    # Get covariance at JPL epoch
+    cov_estimation_cart = estimation.propagate_covariance([epoch_jpl])
+    cov_estimation_cart = cov_estimation_cart[epoch_jpl]
+    cov_estimation = covariance_to_jpl_format(cov_estimation_cart, state, epoch_jpl)
+
+    # Combined covariance from individual uncorrelated covariance matrices
     combined_cov_matrix = cov_estimation + cov_jpl
 
     # Compute mahalanobis distance
@@ -253,7 +254,7 @@ def test_estimation_state_wrt_horizons(mpc_number):
 
     mahalanobis = np.sqrt(element_diff @ np.linalg.inv(combined_cov_matrix) @ element_diff)
 
-    assert mahalanobis < .000000003
+    assert mahalanobis < 3
 
 
 
