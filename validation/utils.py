@@ -7,6 +7,7 @@ from tudatpy.astro.element_conversion import cartesian_to_keplerian, true_to_mea
 from tudatpy.constants import ASTRONOMICAL_UNIT, JULIAN_DAY
 from astroquery.jplsbdb import SBDB
 from astropy.units import Quantity
+from tudatpy.astro.element_conversion import j2000_to_eclipj2000
 
 # Column names for the data block, in the order they appear in the file
 # (the Calendar Date column is parsed but dropped from the output).
@@ -15,7 +16,7 @@ COLUMNS = [
     "x", "y", "z", "vx", "vy", "vz",
     "x_s", "y_s", "z_s", "vx_s", "vy_s", "vz_s",
 ]
-MU = 1.32712440042e20  # Gravitational parameter of the sun
+MU_SUN = 1.32712440042e20  # Gravitational parameter of the sun
 
 
 def read_jpl_table(path):
@@ -83,7 +84,7 @@ def kepler_to_jpl_elements(kepler_elements: np.ndarray, epoch):
     Convert [a,e,i,w,om,nu] to [e,q,tp,node,peri,i] in SI units
 
     Args:
-        kepler_elements: Kepler elements in rad in standard ordering
+        kepler_elements: Kepler elements (heliocentric, ECLIPJ2000) in rad in standard ordering
         epoch: Epoch in s since J2000
 
     Returns:
@@ -98,7 +99,7 @@ def kepler_to_jpl_elements(kepler_elements: np.ndarray, epoch):
     a, e, i, w, om, nu = kepler_elements
     q = a * (1 - e) / ASTRONOMICAL_UNIT # Pericenter distance in AU
     ma = true_to_mean_anomaly(e, nu)
-    dt = delta_mean_anomaly_to_elapsed_time(ma,MU,a) # Seconds
+    dt = delta_mean_anomaly_to_elapsed_time(ma,MU_SUN,a) # Seconds
     tp = seconds_since_epoch_to_julian_day(epoch - dt) # Time of closest pericenter passage in Julian days
     om = np.rad2deg(om)
     w  = np.rad2deg(w)
@@ -115,7 +116,7 @@ def covariance_to_jpl_format(covariance:np.ndarray,
 
     Args:
         covariance (np.ndarray): Covariance matrix in Cartesian elements
-        cartesian_state (np.ndarray): Cartesian state
+        cartesian_state (np.ndarray): Cartesian state (J2000 heliocentric)
         epoch (float): Epoch of covariance in s since J2000
 
     Returns:
@@ -123,16 +124,26 @@ def covariance_to_jpl_format(covariance:np.ndarray,
     """
     # Compute Jacobian d(jpl_elems)/d(cart_elems)
     jacobian = []
+    rotate_eq_to_ec = lambda state: np.concatenate((j2000_to_eclipj2000() @ state[:3], j2000_to_eclipj2000() @ state[3:]))
+
     for i in range(6):
+        # Perturb original cartesian state (
         h = 1e-8 * abs(cartesian_state[i])  # Finite-difference step size
         cartesian_state_pert = cartesian_state.copy()
         cartesian_state_pert[i] += h  # f(x+h)
 
-        kepler_unpert = cartesian_to_keplerian(cartesian_state, MU) # TODO conversion to heliocentric first
-        kepler_pert = cartesian_to_keplerian(cartesian_state_pert, MU)
-        jpl_elems_unpert = kepler_to_jpl_elements(kepler_unpert, epoch)
-        jpl_elems_pert = kepler_to_jpl_elements(kepler_pert, epoch)
-        partial = (jpl_elems_pert - jpl_elems_unpert) / h
+        # Cartesian state J2000 -> ECLIPJ2000
+        cartesian_state_ecl = rotate_eq_to_ec(cartesian_state)
+        cartesian_state_ecl_pert = rotate_eq_to_ec(cartesian_state_pert)
+
+        # Cartesian ECLIPJ2000 -> Kepler elements ECLIPJ2000
+        kepler_elems = cartesian_to_keplerian(cartesian_state_ecl, MU_SUN)
+        kepler_elems_pert = cartesian_to_keplerian(cartesian_state_ecl_pert, MU_SUN)
+
+        # Kepler elems -> JPL elements
+        jpl_elems = kepler_to_jpl_elements(kepler_elems, epoch)
+        jpl_elems_pert = kepler_to_jpl_elements(kepler_elems_pert, epoch)
+        partial = (jpl_elems_pert - jpl_elems) / h
 
         jacobian.append(partial)
 
