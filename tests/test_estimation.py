@@ -224,13 +224,14 @@ def test_convergence_checker_no_convergence():
     assert not converged
 
 
-@pytest.fixture(params=[321,456,779,945,3557,12104])
+@pytest.fixture(params=[321,456,779,945,3557,12104], scope='module')
 def estimation_results(request):
     """Get estimation state and covariance in JPL (cometary) elements at JPL epoch"""
     mpc_number = request.param
 
     # Setup estimation
-    estimation_config = EstimationConfig(propagation_origin='Sun') # Sun because we want to obtain Heliocentric elements
+    estimation_config = EstimationConfig(propagation_origin='Sun',# Sun because we want to obtain Heliocentric elements
+                                         light_bending_bodies=2)
     estimation = EstimationPipeline(estimation_config, mpc_number)
     estimation.run_estimation()
 
@@ -259,7 +260,7 @@ def test_estimation_state_wrt_horizons(estimation_results):
     # Get JPL data
     epoch_jpl, elements_jpl, cov_jpl = get_jpl_sbdb_data(mpc_number)
 
-    # Combined covariance from individual uncorrelated covariance matrices
+    # Combined covariance (assume completely uncorrelated solutions)
     combined_cov_matrix = cov_estimation + cov_jpl
 
     # Compute mahalanobis distance
@@ -267,7 +268,7 @@ def test_estimation_state_wrt_horizons(estimation_results):
 
     mahalanobis = np.sqrt(element_diff @ np.linalg.inv(combined_cov_matrix) @ element_diff)
 
-    assert mahalanobis < 4
+    assert mahalanobis < 3
 
 
 def test_estimation_state_wrt_grss(estimation_results):
@@ -285,7 +286,7 @@ def test_estimation_state_wrt_grss(estimation_results):
     scaling_matrix = np.diag((1, 1, 1, 180/np.pi,180/np.pi,180/np.pi))
     cov_grss = scaling_matrix @ cov_grss @ scaling_matrix.T
 
-    # Combined covariance from individual uncorrelated covariance matrices
+    # Combined covariance (assume completely uncorrelated solutions)
     combined_cov_matrix = cov_estimation + cov_grss
 
     # Compute mahalanobis distance
@@ -293,7 +294,7 @@ def test_estimation_state_wrt_grss(estimation_results):
 
     mahalanobis = np.sqrt(element_diff @ np.linalg.inv(combined_cov_matrix) @ element_diff)
 
-    assert mahalanobis < 4
+    assert mahalanobis < 3
 
 
 
