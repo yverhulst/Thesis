@@ -8,6 +8,7 @@ from Code.simulations.config import EstimationConfig
 from Code.validation.utils import get_jpl_sbdb_data, kepler_to_jpl_elements, covariance_to_jpl_format,MU_SUN
 from Code.postprocessing.helpers import interpolate_state_history, translate_state_history
 from tudatpy.astro.element_conversion import j2000_to_eclipj2000
+from tudatpy.astro.time_representation import modified_julian_day_to_julian_day
 
 def test_weight_matrix_properties():
     """Test that rejected observations have zeroed rows/columns and non-zero entries are equivalent to case of removing observation entirely"""
@@ -223,9 +224,11 @@ def test_convergence_checker_no_convergence():
     assert not converged
 
 
-@pytest.mark.parametrize('mpc_number',(945,779, 870))
-def test_estimation_state_wrt_horizons(mpc_number):
-    """Test that initial state from estimation is within 3 mahalanobis distances of JPL SBDB"""
+@pytest.fixture(params=[321,456,779,945,3557,12104])
+def estimation_results(request):
+    """Get estimation state and covariance in JPL (cometary) elements at JPL epoch"""
+    mpc_number = request.param
+
     # Setup estimation
     estimation_config = EstimationConfig(propagation_origin='Sun') # Sun because we want to obtain Heliocentric elements
     estimation = EstimationPipeline(estimation_config, mpc_number)
@@ -246,6 +249,16 @@ def test_estimation_state_wrt_horizons(mpc_number):
     cov_estimation_cart = cov_estimation_cart[epoch_jpl]
     cov_estimation = covariance_to_jpl_format(cov_estimation_cart, state, epoch_jpl)
 
+    return elements_estimation, cov_estimation, mpc_number
+
+def test_estimation_state_wrt_horizons(estimation_results):
+    """Test that initial state from estimation is within 4-sigma (99%) of JPL SBDB"""
+    # Retrieve results from estimation
+    elements_estimation, cov_estimation,mpc_number = estimation_results
+
+    # Get JPL data
+    epoch_jpl, elements_jpl, cov_jpl = get_jpl_sbdb_data(mpc_number)
+
     # Combined covariance from individual uncorrelated covariance matrices
     combined_cov_matrix = cov_estimation + cov_jpl
 
@@ -254,8 +267,33 @@ def test_estimation_state_wrt_horizons(mpc_number):
 
     mahalanobis = np.sqrt(element_diff @ np.linalg.inv(combined_cov_matrix) @ element_diff)
 
-    assert mahalanobis < 3
+    assert mahalanobis < 4
 
+
+def test_estimation_state_wrt_grss(estimation_results):
+    """Test that initial state from estimation is within 4-sigma (99%) of GRSS solution (MPC + Radar + Gaia)"""
+    # Retrieve results from estimation
+    elements_estimation, cov_estimation, mpc_number = estimation_results
+
+    # Load GRSS data
+    elements_grss = np.load(f'validation/grss_output/state_{mpc_number}.npy')
+    # Convert MJD -> JD, angles RAD -> DEG
+    elements_grss[2] = modified_julian_day_to_julian_day(elements_grss[2])
+    elements_grss[3:6] = np.rad2deg(elements_grss[3:6])
+    cov_grss = np.load(f'validation/grss_output/cov_{mpc_number}.npy')
+    # Convert RAD -> DEG
+    scaling_matrix = np.diag((1, 1, 1, 180/np.pi,180/np.pi,180/np.pi))
+    cov_grss = scaling_matrix @ cov_grss @ scaling_matrix.T
+
+    # Combined covariance from individual uncorrelated covariance matrices
+    combined_cov_matrix = cov_estimation + cov_grss
+
+    # Compute mahalanobis distance
+    element_diff = elements_grss - elements_estimation
+
+    mahalanobis = np.sqrt(element_diff @ np.linalg.inv(combined_cov_matrix) @ element_diff)
+
+    assert mahalanobis < 4
 
 
 

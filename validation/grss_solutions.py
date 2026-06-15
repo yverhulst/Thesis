@@ -3,7 +3,7 @@ import numpy as np
 np.set_printoptions(precision=40, linewidth=np.inf)
 
 # We follow the setup from '(12104) Chesley orbit determination test' tutorial
-body_id = '321'
+body_id = '12104'
 init_sol, init_cov, nongrav_info = fit.get_sbdb_info(body_id)
 de_kernel = 440
 
@@ -33,5 +33,5 @@ fit_sim.print_summary()
 fitted_params = np.array(list(fit_sim.x_nom.values()))
 covariance = fit_sim.covariance
 
-np.save(f'state_{body_id}.npy', fitted_params)
-np.save(f'cov_{body_id}.npy', covariance)
+np.save(f'validation/grss_output/state_{body_id}.npy', fitted_params)
+np.save(f'validation/grss_output/cov_{body_id}.npy', covariance)
