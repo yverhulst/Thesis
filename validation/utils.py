@@ -1,6 +1,5 @@
 """Read and parse JPL Horizons cartesian state ephemeris files."""
 import numpy as np
-import pandas as pd
 from tudatpy.astro.time_representation import julian_day_to_seconds_since_epoch, seconds_since_epoch_to_julian_day
 from tudatpy.math.interpolators import create_one_dimensional_vector_interpolator, lagrange_interpolation
 from tudatpy.astro.element_conversion import cartesian_to_keplerian, true_to_mean_anomaly, delta_mean_anomaly_to_elapsed_time
@@ -9,13 +8,6 @@ from astroquery.jplsbdb import SBDB
 from astropy.units import Quantity
 from tudatpy.astro.element_conversion import j2000_to_eclipj2000
 
-# Column names for the data block, in the order they appear in the file
-# (the Calendar Date column is parsed but dropped from the output).
-COLUMNS = [
-    "time",
-    "x", "y", "z", "vx", "vy", "vz",
-    "x_s", "y_s", "z_s", "vx_s", "vy_s", "vz_s",
-]
 MU_SUN = 1.32712440042e20  # Gravitational parameter of the sun
 
 
@@ -28,7 +20,10 @@ def read_jpl_table(path):
         path (str): Path to file
 
     Returns:
-        pd.DataFrame: table containing time in J2000 seconds, state vector and uncertainty
+        np.ndarray: state history array with columns as:
+            time (TDB seconds since J2000), x, y, z, vx, vy, vz (SI units)
+        np.ndarray | None: Uncertainty (if available) with columns as:
+            time (TDB seconds since J2000), x_s, y_s, z_s, vx_s, vy_s, vz_s (SI units),
     """
     with open(path) as f:
         lines = f.readlines()
@@ -47,37 +42,24 @@ def read_jpl_table(path):
         fields = [field.strip() for field in line.split(",")]
         jd = float(fields[0])
         # fields[1] is the calendar date string, which we drop.
-        values = [float(field) if field != 'n.a.' else pd.NA for field in fields[2:14]]
+        values = [float(field) for field in fields[2:14] if field != 'n.a.']
         rows.append([jd] + values)
 
-    df = pd.DataFrame(rows, columns=COLUMNS)
+    data = np.array(rows)
 
-    # Convert state vector and uncertainty to SI
-    df.loc[:, "x":"vz_s"] *= 1000
-    df['time'] = df['time'].apply(julian_day_to_seconds_since_epoch)
+    # Convert time (JDTDB) to TDB seconds since J2000, and states/uncertainty to SI
+    data[:,0] = np.array([julian_day_to_seconds_since_epoch(jd) for jd in data[:, 0]])
+    data[:,1:] *= 1000
 
-    return df
+    state_history = data[:, :7]
+    if data.shape[1] > 7: # Data contains uncertainty values
+        uncertainty = np.column_stack((data[:,0], data[:,7:]))
 
+    else:
+        uncertainty = None
 
-def interpolate_jpl_ephemeris(epochs:list|np.ndarray,
-                              ephemeris_file:str,
-                              interpolate_uncertainty:bool=False):
-    """Interpolate JPL ephemeris to find uncertainty/state at certain epochs"""
-    # Read file
-    ephemeris = read_jpl_table(ephemeris_file)
-    ephemeris_epoch = ephemeris['time'].to_numpy()
-    ephemeris_data = ephemeris[['x','y','z','vx','vy','vz']].to_numpy()
-    if interpolate_uncertainty:
-        ephemeris_uncertainty = ephemeris[['x_s', 'y_s', 'z_s', 'vx_s', 'vy_s', 'vz_s']].to_numpy()
-        ephemeris_data = np.hstack((ephemeris_data, ephemeris_uncertainty))
+    return state_history, uncertainty
 
-    # Interpolate data
-    data_to_interpolate = {epoch: data for epoch, data in zip(ephemeris_epoch, ephemeris_data)}
-    interpolator = create_one_dimensional_vector_interpolator(data_to_interpolate, lagrange_interpolation(8))
-    jpl_interpolated = np.vstack([interpolator.interpolate(t) for t in epochs])
-    jpl_interpolated = np.column_stack((epochs, jpl_interpolated))  # Re-attach epochs for convenience
-
-    return jpl_interpolated
 
 def kepler_to_jpl_elements(kepler_elements: np.ndarray, epoch):
     """
