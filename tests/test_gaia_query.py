@@ -2,7 +2,8 @@ from Code.data.gaia_astrometry import GaiaQuery
 import pandas.testing as pdt
 import pytest
 import numpy as np
-from Code.validation.utils import generate_horizons_state_history
+from Code.validation.utils import read_jpl_table
+from Code.postprocessing.helpers import interpolate_state_history
 from tudatpy.astro.time_representation import date_time_components_to_epoch
 from tudatpy.dynamics.environment_setup import get_default_body_settings, create_system_of_bodies
 from tudatpy.interface import spice
@@ -148,12 +149,14 @@ def test_gaia_barycentric_state_with_jpl_ephemeris(observation_table):
     test_asteroid = TEST_ASTEROID_MPC[0]
     observation_table_test_asteroid = observation_table[observation_table['number_mp'] == test_asteroid]
     epoch_list = observation_table_test_asteroid['epoch'].to_list()
-    states_from_horizons = generate_horizons_state_history(epoch_list,'tests/fixtures/gaia_ephemeris_jpl_barycentric_12h.txt')
+    states_from_horizons,_ = read_jpl_table('tests/fixtures/gaia_ephemeris_jpl_barycentric_12h.txt')
+    states_from_horizons = interpolate_state_history(states_from_horizons, epoch_list) # Interpolate to same times
     states_from_horizons = states_from_horizons[:, 1:]
     states_from_table = observation_table_test_asteroid[['x_gaia', 'y_gaia', 'z_gaia', 'vx_gaia', 'vy_gaia', 'vz_gaia']]
     states_from_table = states_from_table.to_numpy()
 
-    np.testing.assert_allclose(states_from_horizons, states_from_table)
+    np.testing.assert_allclose(states_from_horizons, states_from_table, rtol=1e-05, atol=10)
+    # We use looser tolerances here because a large deviation can exist due to different adopted planetary ephemerides
 
 def test_gaia_geocentric_state_with_jpl_ephemeris(observation_table):
     """Test that the geocentric states of Gaia in observation_table is consistent with those from JPL Horizons"""
@@ -161,14 +164,15 @@ def test_gaia_geocentric_state_with_jpl_ephemeris(observation_table):
     test_asteroid = TEST_ASTEROID_MPC[0]
     observation_table_test_asteroid = observation_table[observation_table['number_mp'] == test_asteroid]
     epoch_list = observation_table_test_asteroid['epoch'].to_list()
-    states_from_horizons = generate_horizons_state_history(epoch_list,'tests/fixtures/gaia_ephemeris_jpl_geocentric_12h.txt')
-    states_from_horizons = states_from_horizons[:, 1:]
+    states_from_horizons,_ = read_jpl_table('tests/fixtures/gaia_ephemeris_jpl_geocentric_12h.txt')
+    states_from_horizons = interpolate_state_history(states_from_horizons, epoch_list)  # interpolate to same times
+    states_from_horizons = states_from_horizons[:, 1:] # Remove times from state history
     states_from_table = observation_table_test_asteroid[['x_gaia_geocentric', 'y_gaia_geocentric', 'z_gaia_geocentric',
                                            'vx_gaia_geocentric', 'vy_gaia_geocentric', 'vz_gaia_geocentric']]
     states_from_table = states_from_table.to_numpy()
 
-    np.testing.assert_allclose(states_from_horizons, states_from_table)
-
+    np.testing.assert_allclose(states_from_horizons, states_from_table, rtol=1e-05, atol=10)
+    # We use looser tolerances here because a large deviation can exist due to different adopted planetary ephemerides
 
 def test_observation_table_epoch_filter(gaia_query):
     """Test filtering of epochs with float bounds"""
@@ -207,7 +211,7 @@ def test_correct_observations_photocenter(gaia_query, mocker):
     observations_test_asteroid_corr = get_obs(observation_table, TEST_ASTEROID_MPC[0])
     observations_other_corr = get_obs(observation_table, TEST_ASTEROID_MPC[1])
 
-    np.testing.assert_allclose(observations_test_asteroid_corr-observations_test_asteroid_uncorr, photocenter_offset_fake)
+    np.testing.assert_allclose(observations_test_asteroid_corr-observations_test_asteroid_uncorr, photocenter_offset_fake, rtol=1e-7, atol=0)
     np.testing.assert_array_equal(observations_other_corr, observations_other_uncorr)
 
 
@@ -232,7 +236,7 @@ def test_correct_observations_light_deflection(gaia_query, mocker):
     observations_test_asteroid_corr = get_obs(observation_table, TEST_ASTEROID_MPC[0])
     observations_other_corr = get_obs(observation_table, TEST_ASTEROID_MPC[1])
 
-    np.testing.assert_allclose(observations_test_asteroid_corr-observations_test_asteroid_uncorr, offset_fake)
+    np.testing.assert_allclose(observations_test_asteroid_corr-observations_test_asteroid_uncorr, offset_fake, rtol=1e-7, atol=0)
     np.testing.assert_array_equal(observations_other_corr, observations_other_uncorr)
 
 def test_get_gaia_ephemeris_geocentric(gaia_query, spice_kernels):
@@ -253,7 +257,7 @@ def test_get_gaia_ephemeris_geocentric(gaia_query, spice_kernels):
                                                       'vx_gaia_geocentric', 'vy_gaia_geocentric', 'vz_gaia_geocentric']]
     states_from_table = np.array(states_from_table)
 
-    np.testing.assert_allclose(states_from_table, states_from_tudat)
+    np.testing.assert_array_equal(states_from_table, states_from_tudat)
 
 def test_get_gaia_ephemeris_barycentric(gaia_query, spice_kernels):
     """Test if states in catalog and ephemeris match (barycentric case)"""
@@ -272,7 +276,7 @@ def test_get_gaia_ephemeris_barycentric(gaia_query, spice_kernels):
     states_from_table = gaia_query.observation_table[['x_gaia', 'y_gaia', 'z_gaia', 'vx_gaia', 'vy_gaia', 'vz_gaia']]
     states_from_table = np.array(states_from_table)
 
-    np.testing.assert_allclose(states_from_table, states_from_tudat)
+    np.testing.assert_array_equal(states_from_table, states_from_tudat)
 
 
 def test_summary_does_not_raise(gaia_query, capsys):
@@ -286,7 +290,7 @@ def test_weight_matrix_symmetry(observation_collection):
     """Test that the weight matrix is symmetric"""
     weight_matrix = observation_collection.get_concatenated_weight_matrix().toarray()
 
-    np.testing.assert_allclose(weight_matrix, weight_matrix.T)
+    np.testing.assert_allclose(weight_matrix, weight_matrix.T, rtol=1e-10, atol=0)
 
 
 def test_covariance_matrix_variance_consistency(observation_collection, observation_table):
@@ -303,7 +307,7 @@ def test_covariance_matrix_variance_consistency(observation_collection, observat
     sys_variance = np.ravel(table[['ra_error_systematic', 'dec_error_systematic']])
     variance_from_table = random_variance ** 2 + sys_variance ** 2
 
-    np.testing.assert_allclose(variance_from_obscol, variance_from_table, atol=1e-15)
+    np.testing.assert_allclose(variance_from_obscol, variance_from_table, rtol=1e-4, atol=0)
 
 
 def test_covariance_matrix_nonzero_entries(observation_collection, observation_table):

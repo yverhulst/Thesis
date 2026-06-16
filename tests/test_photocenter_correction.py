@@ -26,7 +26,7 @@ def test_photocenter_offset_norm_wrt_polynomial(solar_phase_angle):
     offset_from_polynomial = poly(solar_phase_angle) * (diameter/2) / gaia_asteroid_distance
     offset_from_function = _offset_magnitude(solar_phase_angle, diameter, gaia_asteroid_distance)
 
-    assert np.isclose(offset_from_polynomial, offset_from_function, rtol=1e-2, atol=1e-15) # Within 1%
+    assert np.isclose(offset_from_polynomial, offset_from_function, rtol=1e-2, atol=0) # Within 1%
 
 
 def test_photocenter_offset_norm_singularity():
@@ -43,7 +43,7 @@ def test_diameter_retrieval(mpc_number, diameter_from_lookup):
     # Note diameter for 3557 manually calculated from its magnitude H
     diameter_from_func = _retrieve_asteroid_diameter(mpc_number) / 1000 # Convert to km
 
-    assert np.isclose(diameter_from_lookup, diameter_from_func)
+    assert np.isclose(diameter_from_lookup, diameter_from_func, rtol=1e-10, atol=0)
 
 
 def test_solar_phase_angle_calculation():
@@ -54,7 +54,7 @@ def test_solar_phase_angle_calculation():
 
     solar_phase_angle = _solar_phase_angle(_unit(asteroid_wrt_gaia), _unit(asteroid_wrt_sun))
 
-    assert np.isclose(solar_phase_angle, np.pi/4, rtol=0, atol=1e-15)
+    assert np.isclose(solar_phase_angle, np.pi/4, rtol=1e-10, atol=0)
 
 
 def test_offset_direction_properties():
@@ -107,7 +107,7 @@ def test_photocenter_offset_integration(mocker):
     # Compare against results calculated by hand
     true_ra_corr = 2.8160935e-9
     np.testing.assert_allclose(dec_corr, np.zeros(3), rtol=0, atol=1e-15)
-    np.testing.assert_allclose(ra_corr, np.array((-true_ra_corr, -true_ra_corr, true_ra_corr)), rtol=0, atol=1e-15)
+    np.testing.assert_allclose(ra_corr, np.array((-true_ra_corr, -true_ra_corr, true_ra_corr)), rtol=1e-7, atol=0)
 
 
 

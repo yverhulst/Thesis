@@ -36,7 +36,7 @@ def test_light_deflection_magnitude_with_analytical_formula():
     # Eq 72 from Klioner (2003):
     expected_offset = 2 * MU_BODY / (norm(gaia_wrt_body) * SPEED_OF_LIGHT ** 2) * np.tan(phase_angle/2)
 
-    assert np.isclose(offset, expected_offset, rtol=0, atol=1e-15)
+    assert np.isclose(offset, expected_offset, rtol=1e-10, atol=0)
 
 def test_light_deflection_direction_properties():
     """Test properties of light deflection vector direction"""
@@ -100,7 +100,8 @@ def test_light_deflection_integration(mocker):
     expected_dec_error = [0, 0]
     expected_corrections = np.column_stack((expected_ra_corr, expected_dec_error))
 
-    np.testing.assert_allclose(corrections, expected_corrections, rtol=0, atol=1e-15)
+    np.testing.assert_allclose(corrections[:,0], expected_corrections[:,0], rtol=1e-8, atol=0) # RA
+    np.testing.assert_allclose(corrections[:,1], expected_corrections[:,1], rtol=0, atol=1e-15) # DEC
 
 
 
