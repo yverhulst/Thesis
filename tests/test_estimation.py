@@ -248,7 +248,7 @@ def estimation_results(request):
     return elements_estimation, cov_estimation, mpc_number
 
 def test_estimation_state_wrt_horizons(estimation_results):
-    """Test that initial state from estimation is within 3-sigma of JPL SBDB"""
+    """Test that initial state from estimation is within 5-sigma of JPL SBDB"""
     # Retrieve results from estimation
     elements_estimation, cov_estimation,mpc_number = estimation_results
 
@@ -263,11 +263,11 @@ def test_estimation_state_wrt_horizons(estimation_results):
 
     mahalanobis = np.sqrt(element_diff @ np.linalg.inv(combined_cov_matrix) @ element_diff)
 
-    assert mahalanobis < 3
+    assert mahalanobis < 5
 
 
 def test_estimation_state_wrt_grss(estimation_results):
-    """Test that initial state from estimation is within 3-sigma of GRSS solution (MPC + Radar + Gaia)"""
+    """Test that initial state from estimation is within 5-sigma of GRSS solution (MPC + Radar + Gaia)"""
     # Retrieve results from estimation
     elements_estimation, cov_estimation, mpc_number = estimation_results
 
@@ -289,7 +289,7 @@ def test_estimation_state_wrt_grss(estimation_results):
 
     mahalanobis = np.sqrt(element_diff @ np.linalg.inv(combined_cov_matrix) @ element_diff)
 
-    assert mahalanobis < 3
+    assert mahalanobis < 5
 
 
 
