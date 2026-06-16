@@ -2,12 +2,10 @@
 import pytest
 from Code.simulations.outlier_rejection import EstimatorWithOutlierRejection
 import numpy as np
-from tudatpy.astro.element_conversion import cartesian_to_keplerian
 from Code.simulations.estimation_pipeline import EstimationPipeline
 from Code.simulations.config import EstimationConfig
-from Code.validation.utils import get_jpl_sbdb_data, kepler_to_jpl_elements, covariance_to_jpl_format,MU_SUN
-from Code.postprocessing.helpers import interpolate_state_history, translate_state_history
-from tudatpy.astro.element_conversion import j2000_to_eclipj2000
+from Code.validation.utils import get_jpl_sbdb_covariance, cartesian_to_cometary_elements, covariance_cartesian_to_cometary,MU_SUN
+from Code.postprocessing.helpers import interpolate_state_history
 from tudatpy.astro.time_representation import modified_julian_day_to_julian_day
 
 def test_weight_matrix_properties():
@@ -230,35 +228,32 @@ def estimation_results(request):
     mpc_number = request.param
 
     # Setup estimation
-    estimation_config = EstimationConfig(propagation_origin='Sun',# Sun because we want to obtain Heliocentric elements
-                                         light_bending_bodies=2)
+    estimation_config = EstimationConfig(propagation_origin='Sun')# Sun because we want to obtain Heliocentric elements
+
     estimation = EstimationPipeline(estimation_config, mpc_number)
     estimation.run_estimation()
 
-    # Get JPL data
-    epoch_jpl, elements_jpl, cov_jpl = get_jpl_sbdb_data(mpc_number)
+    # Get epoch of JPL covariance
+    epoch_jpl, _, _ = get_jpl_sbdb_covariance(mpc_number)
 
-    # Get state at JPL epoch
+    # Get state at JPL epoch and convert to cometary elements
     state = interpolate_state_history(estimation.state_history, [epoch_jpl])[0,1:]
-    state[:3] = j2000_to_eclipj2000() @ state[:3] # Rotate to ECLIPJ2000
-    state[3:] = j2000_to_eclipj2000() @ state[3:]
-    kepler = cartesian_to_keplerian(state, MU_SUN)
-    elements_estimation = kepler_to_jpl_elements(kepler, epoch_jpl)
+    elements_estimation = cartesian_to_cometary_elements(state, epoch_jpl)
 
-    # Get covariance at JPL epoch
+    # Propagate covariance to epoch and convert to cometary elements
     cov_estimation_cart = estimation.propagate_covariance([epoch_jpl])
     cov_estimation_cart = cov_estimation_cart[epoch_jpl]
-    cov_estimation = covariance_to_jpl_format(cov_estimation_cart, state, epoch_jpl)
+    cov_estimation = covariance_cartesian_to_cometary(cov_estimation_cart, state, epoch_jpl)
 
     return elements_estimation, cov_estimation, mpc_number
 
 def test_estimation_state_wrt_horizons(estimation_results):
-    """Test that initial state from estimation is within 4-sigma (99%) of JPL SBDB"""
+    """Test that initial state from estimation is within 3-sigma of JPL SBDB"""
     # Retrieve results from estimation
     elements_estimation, cov_estimation,mpc_number = estimation_results
 
     # Get JPL data
-    epoch_jpl, elements_jpl, cov_jpl = get_jpl_sbdb_data(mpc_number)
+    epoch_jpl, elements_jpl, cov_jpl = get_jpl_sbdb_covariance(mpc_number)
 
     # Combined covariance (assume completely uncorrelated solutions)
     combined_cov_matrix = cov_estimation + cov_jpl
@@ -272,7 +267,7 @@ def test_estimation_state_wrt_horizons(estimation_results):
 
 
 def test_estimation_state_wrt_grss(estimation_results):
-    """Test that initial state from estimation is within 4-sigma (99%) of GRSS solution (MPC + Radar + Gaia)"""
+    """Test that initial state from estimation is within 3-sigma of GRSS solution (MPC + Radar + Gaia)"""
     # Retrieve results from estimation
     elements_estimation, cov_estimation, mpc_number = estimation_results
 

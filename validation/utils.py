@@ -1,7 +1,6 @@
 """Read and parse JPL Horizons cartesian state ephemeris files."""
 import numpy as np
 from tudatpy.astro.time_representation import julian_day_to_seconds_since_epoch, seconds_since_epoch_to_julian_day
-from tudatpy.math.interpolators import create_one_dimensional_vector_interpolator, lagrange_interpolation
 from tudatpy.astro.element_conversion import cartesian_to_keplerian, true_to_mean_anomaly, delta_mean_anomaly_to_elapsed_time
 from tudatpy.constants import ASTRONOMICAL_UNIT, JULIAN_DAY
 from astroquery.jplsbdb import SBDB
@@ -61,16 +60,16 @@ def read_jpl_table(path):
     return state_history, uncertainty
 
 
-def kepler_to_jpl_elements(kepler_elements: np.ndarray, epoch):
+def cartesian_to_cometary_elements(cartesian_state: np.ndarray, epoch):
     """
-    Convert [a,e,i,w,om,nu] to [e,q,tp,node,peri,i] in SI units
+    Convert Cartesian equatorial J2000 state vector to ecliptic cometary elements (the format used by JPL SBDB)
 
     Args:
-        kepler_elements: Kepler elements (heliocentric, ECLIPJ2000) in rad in standard ordering
+        cartesian_state (np.ndarray): Heliocentric state vector (J2000 equatorial)
         epoch: Epoch in s since J2000
 
     Returns:
-        np.ndarray: JPL-like elements as:
+        np.ndarray: Cometary elements as:
             e: eccentricity
             q: Perihelion distance (AU)
             tp: Time of closest pericenter passage (JD)
@@ -78,7 +77,12 @@ def kepler_to_jpl_elements(kepler_elements: np.ndarray, epoch):
             w: Argument of periapsis (deg)
             i: Inclination (deg)
     """
-    a, e, i, w, om, nu = kepler_elements
+    # Rotate state vector to ecliptic frame
+    rotate_eq_to_ec = lambda state: np.concatenate((j2000_to_eclipj2000() @ state[:3], j2000_to_eclipj2000() @ state[3:]))
+    state_ecliptic = rotate_eq_to_ec(cartesian_state)
+
+    # Compute cometary elements
+    a, e, i, w, om, nu = cartesian_to_keplerian(state_ecliptic, MU_SUN)
     q = a * (1 - e) / ASTRONOMICAL_UNIT # Pericenter distance in AU
     ma = true_to_mean_anomaly(e, nu)
     dt = delta_mean_anomaly_to_elapsed_time(ma,MU_SUN,a) # Seconds
@@ -90,11 +94,11 @@ def kepler_to_jpl_elements(kepler_elements: np.ndarray, epoch):
     return np.array((e, q, tp, om, w, i))
 
 
-def covariance_to_jpl_format(covariance:np.ndarray,
-                             cartesian_state:np.ndarray,
-                             epoch:float):
+def covariance_cartesian_to_cometary(covariance:np.ndarray,
+                                     cartesian_state:np.ndarray,
+                                     epoch:float):
     """
-    Convert parameter covariance matrix from Cartesian elements to JPL-like elements (see kepler_to_jpl_elements)
+    Convert parameter covariance matrix from cartesian J2000 equatorial elements to ecliptic cometary elements
 
     Args:
         covariance (np.ndarray): Covariance matrix in Cartesian elements
@@ -102,11 +106,10 @@ def covariance_to_jpl_format(covariance:np.ndarray,
         epoch (float): Epoch of covariance in s since J2000
 
     Returns:
-        np.ndarray: covariance matrix in JPL-like elements
+        np.ndarray: covariance matrix in cometary elements
     """
     # Compute Jacobian d(jpl_elems)/d(cart_elems)
     jacobian = []
-    rotate_eq_to_ec = lambda state: np.concatenate((j2000_to_eclipj2000() @ state[:3], j2000_to_eclipj2000() @ state[3:]))
 
     for i in range(6):
         # Perturb original cartesian state (
@@ -114,17 +117,9 @@ def covariance_to_jpl_format(covariance:np.ndarray,
         cartesian_state_pert = cartesian_state.copy()
         cartesian_state_pert[i] += h  # f(x+h)
 
-        # Cartesian state J2000 -> ECLIPJ2000
-        cartesian_state_ecl = rotate_eq_to_ec(cartesian_state)
-        cartesian_state_ecl_pert = rotate_eq_to_ec(cartesian_state_pert)
-
-        # Cartesian ECLIPJ2000 -> Kepler elements ECLIPJ2000
-        kepler_elems = cartesian_to_keplerian(cartesian_state_ecl, MU_SUN)
-        kepler_elems_pert = cartesian_to_keplerian(cartesian_state_ecl_pert, MU_SUN)
-
-        # Kepler elems -> JPL elements
-        jpl_elems = kepler_to_jpl_elements(kepler_elems, epoch)
-        jpl_elems_pert = kepler_to_jpl_elements(kepler_elems_pert, epoch)
+        # Get cometary elements from Cartesian state
+        jpl_elems = cartesian_to_cometary_elements(cartesian_state, epoch)
+        jpl_elems_pert = cartesian_to_cometary_elements(cartesian_state_pert, epoch)
         partial = (jpl_elems_pert - jpl_elems) / h
 
         jacobian.append(partial)
@@ -136,7 +131,7 @@ def covariance_to_jpl_format(covariance:np.ndarray,
 
     return covariance_jpl_elems
 
-def get_jpl_sbdb_data(mpc_number:int):
+def get_jpl_sbdb_covariance(mpc_number:int):
     """
     Retrieve orbital elements and covariance matrix from SBDB
 
