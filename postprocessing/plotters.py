@@ -4,7 +4,7 @@ Functionality for plotting
 import matplotlib.pyplot as plt
 import numpy as np
 from Code.postprocessing.helpers import residuals_radec_to_alac
-
+from tudatpy.astro.frame_conversion import inertial_to_rsw_rotation_matrix
 
 def plot_residuals_over_time(residuals_accepted,
                              residuals_rejected = None,
@@ -175,21 +175,23 @@ def plot_position_diff(state_history1:np.ndarray,
         ax.set_title('Absolute position difference')
     else:
         if rtn:
-            raise NotImplementedError # TODO
+            rotation_matrices = [inertial_to_rsw_rotation_matrix(state)
+                                 for state in state_history1[:,1:]] # RSW frame centered on state history 1
+            diff = np.array([rotation_matrices[i] @ diff[i] for i in range(len(rotation_matrices))])
         diff_x, diff_y, diff_z = diff.T
-        ax.plot(epoch_in_yrs(epochs), diff_x, color='red', label='x')
-        ax.plot(epoch_in_yrs(epochs), diff_y, color='blue', label='y')
-        ax.plot(epoch_in_yrs(epochs), diff_z, color='green', label='z')
+        ax.plot(epoch_in_yrs(epochs), diff_x, color='red', label='R' if rtn else 'x')
+        ax.plot(epoch_in_yrs(epochs), diff_y, color='blue', label='S' if rtn else 'y')
+        ax.plot(epoch_in_yrs(epochs), diff_z, color='green', label='W' if rtn else 'z')
 
         if uncertainty is not None:
             rows_to_select = (uncertainty[:,0] > min(epochs)) & (uncertainty[:,0] < max(epochs))
             epochs, sig_x, sig_y, sig_z = uncertainty[rows_to_select].T
             ax.fill_between(epoch_in_yrs(epochs), -sigma_level*sig_x, sigma_level*sig_x, color='red', alpha=0.3,
-                            label=rf'{sigma_level}*$\sigma$_x')
+                            label=rf'{sigma_level}*$\sigma_x$')
             ax.fill_between(epoch_in_yrs(epochs), -sigma_level*sig_y, sigma_level*sig_y, color='blue', alpha=0.3,
-                            label=rf'{sigma_level}*$\sigma$_y')
+                            label=rf'{sigma_level}*$\sigma_y$')
             ax.fill_between(epoch_in_yrs(epochs), -sigma_level*sig_z, sigma_level*sig_z, color='green', alpha=0.3,
-                            label=rf'{sigma_level}*$\sigma$_z')
+                            label=rf'{sigma_level}*$\sigma_z$')
 
         ax.set_ylabel('Position difference (m)')
 
