@@ -231,17 +231,17 @@ def estimation_results(request):
     estimation_config = EstimationConfig(propagation_origin='Sun')# Sun because we want to obtain Heliocentric elements
 
     estimation = EstimationPipeline(estimation_config, mpc_number)
-    estimation.run_estimation()
+    estimation_results = estimation.run_estimation()
 
     # Get epoch of JPL covariance
     epoch_jpl, _, _ = get_jpl_sbdb_covariance(mpc_number)
 
     # Get state at JPL epoch and convert to cometary elements
-    state = interpolate_state_history(estimation.state_history, [epoch_jpl])[0,1:]
+    state = interpolate_state_history(estimation_results.state_history, [epoch_jpl])[0,1:]
     elements_estimation = cartesian_to_cometary_elements(state, epoch_jpl)
 
     # Propagate covariance to epoch and convert to cometary elements
-    cov_estimation_cart = estimation.propagate_covariance([epoch_jpl])
+    cov_estimation_cart = estimation.propagate_covariance([epoch_jpl], estimation_results.parameter_covariance)
     cov_estimation_cart = cov_estimation_cart[epoch_jpl]
     cov_estimation = covariance_cartesian_to_cometary(cov_estimation_cart, state, epoch_jpl)
 

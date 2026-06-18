@@ -13,7 +13,7 @@ import os
 from Code.simulations.outlier_rejection import EstimatorWithOutlierRejection
 from Code.simulations.config import EstimationConfig
 from Code.simulations.results import EstimationResults
-from pathlib import Path
+from dataclasses import dataclass, asdict
 
 class EstimationPipeline:
 
@@ -40,7 +40,7 @@ class EstimationPipeline:
         self.global_frame_orientation = 'J2000'
         self.epoch_start_buffer = self.gaia_query.epoch_start - self.config.time_buffer
         self.epoch_end_buffer = self.gaia_query.epoch_end + self.config.time_buffer
-        self.estimator = None
+        self._state_transition_interface = None # Necessary for covariance propagation
 
     @property
     def observation_table(self):
@@ -376,6 +376,52 @@ class EstimationPipeline:
             correct_photocenter = self.config.correct_photocenter
         )
 
+    def _get_results(self,
+                     pod_output,
+                     estimator) -> EstimationResults:
+        """
+        Build the EstimationResults object from estimation output
+
+        Args:
+            pod_output: EstimationAnalysisOutput object
+            estimator: EstimatorWithOutlierRejection object
+        """
+        observation_epochs = self.observation_table.epoch.to_numpy()
+        residuals = pod_output.residual_history[:, 0]  # is 2N x 1 since iterations are handled externally
+        residuals = np.reshape(residuals, (-1, 2))  # Reshape into N x 2
+        residuals = np.column_stack((observation_epochs, residuals))  # Attach epochs
+
+        # Get state history for final iteration
+        simulation_results = pod_output.simulation_results_per_iteration[0]  # SingleArcVariationalSimulationResults
+        state_history = simulation_results.dynamics_results.state_history
+        propagation_epochs = list(state_history.keys())
+        state_history_values = list(state_history.values())
+        state_history = np.column_stack((propagation_epochs, state_history_values))  # Convert to array
+
+        # Get metadata
+        metadata = {
+            'mpc_number': self.mpc_number,
+            'number_of_observations': len(residuals),
+            'number_of_accepted_observations': estimator.accepted_observation_flags.sum(),
+            'number_of_rejected_observations': (~estimator.accepted_observation_flags).sum(),
+            'initial_propagation_epoch': propagation_epochs[0],
+            'final_propagation_epoch': propagation_epochs[-1],
+            'estimation_converged': estimator.converged,
+            'iterations_performed': estimator.iterations_performed,
+        }
+
+        results = EstimationResults(
+            config=asdict(self.config), # Save config as readable dict
+            metadata=metadata,
+            residuals_ra_dec=residuals,
+            state_history=state_history,
+            parameter_covariance=pod_output.covariance,
+            estimated_parameters=pod_output.parameter_history[:, -1], # TODO check whether this is consistent with returned residuals and cov.
+            outlier_rejection_flags=estimator.accepted_observation_flags,
+            observation_table=self.observation_table,
+        )
+        return results
+
     def run_estimation(self,):
         """
         Run the estimation pipeline and save the results
@@ -403,7 +449,7 @@ class EstimationPipeline:
             observation_settings=observation_model_settings,
             propagator_settings=propagator_settings,
         )
-        self.estimator = EstimatorWithOutlierRejection(
+        estimator = EstimatorWithOutlierRejection(
             tudat_estimator = tudat_estimator,
             observation_collection=observation_collection,
             chi2_rej=self.config.chi2_rejection,
@@ -412,19 +458,13 @@ class EstimationPipeline:
             starting_tolerance = self.config.outlier_rejection_start_tol
         )
 
-        pod_output = self.estimator.perform_estimation()
+        pod_output = estimator.perform_estimation()
 
         # Save outputs
-        estimation_results = EstimationResults.from_pod_output(
-            pod_output = pod_output,
-            mpc_number = self.mpc_number,
-            observation_table=self.observation_table,
-            outlier_rejection_flags=self.estimator.accepted_observation_flags,
-            converged=self.estimator.converged,
-            estimation_config=self.config
-        )
+        self._state_transition_interface = estimator.estimator.state_transition_interface
+        results = self._get_results(pod_output, estimator)
 
-        return estimation_results
+        return results
 
     def propagate_covariance(self,
                              epochs: list,
@@ -440,7 +480,7 @@ class EstimationPipeline:
             dict: Covariance matrices
         """
         covariance_history = estimation_analysis.propagate_covariance(
-            parameter_covariance,self.estimator.estimator.state_transition_interface, epochs
+            parameter_covariance,self._state_transition_interface, epochs
         )
         return covariance_history
 
