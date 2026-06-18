@@ -288,7 +288,7 @@ class GaiaQuery:
                               file_path: str):
         """
         Retrieve astrometric observations from local .csv files. Files 00 through 19 must be saved in the directory.
-        The archive is saved as a .pkl in the corresponding directory to make subsequent calls faster.
+        The archive is saved as a .parquet in the corresponding directory to make subsequent calls faster.
 
         Args:
             mpc_numbers (tuple, list): List of asteroid MPC numbers to retrieve
@@ -297,9 +297,9 @@ class GaiaQuery:
         if not isinstance(mpc_numbers, (list,tuple)):
             mpc_numbers = [mpc_numbers]
 
-        # Load from cached pkl file
+        # Load from parquet
         try:
-            table = pd.read_pickle(file_path + 'gaia_archive_dataframe.pkl')
+            table = pd.read_parquet(file_path + 'gaia_archive_dataframe.parquet')
         # Load from .csv files
         except FileNotFoundError:
             table = pd.DataFrame()
@@ -312,7 +312,7 @@ class GaiaQuery:
                 table = pd.concat([table, table_chunk], ignore_index=True)
 
             # Cache for future calls
-            table.to_pickle(file_path + 'gaia_archive_dataframe.pkl')
+            table.to_parquet(file_path + 'gaia_archive_dataframe.parquet')
 
         # Filter and sort
         table = table[table['number_mp'].isin(mpc_numbers)]

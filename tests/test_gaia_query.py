@@ -73,7 +73,7 @@ def test_local_astroquery_consistency(observation_table):
 def test_local_cached_archive_consistency():
     """Test consistency between local archive and cached archive"""
     # Check if cached archive exists
-    cached_archive = LOCAL_FILE_PATH + 'gaia_archive_dataframe.pkl'
+    cached_archive = LOCAL_FILE_PATH + 'gaia_archive_dataframe.parquet'
     assert os.path.exists(cached_archive), 'No cached archive found'
 
     # Retrieve from pkl
