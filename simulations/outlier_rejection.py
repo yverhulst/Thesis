@@ -35,7 +35,7 @@ class EstimatorWithOutlierRejection:
         self.observation_collection = observation_collection
         self.chi2_rec = chi2_rec
         self.chi2_rej = chi2_rej
-        self.iterations = iterations
+        self.max_iterations = iterations
         self.tolerance = starting_tolerance
 
         # Recover weight/covariance matrix from observation collection
@@ -47,7 +47,7 @@ class EstimatorWithOutlierRejection:
         # Set observation acceptance flags (all true initially)
         number_of_obs = len(self.observation_collection.get_concatenated_observation_times())
         self.accepted_observation_flags = np.full(number_of_obs, True)
-
+        self.iterations_performed = 0
         self.converged = False # Flag if estimation has converged
 
     @property
@@ -211,7 +211,7 @@ class EstimatorWithOutlierRejection:
         """
         # Start iterations
         cost_function_value = np.inf # Initial value for cost function
-        for iter in range(self.iterations):
+        for iter in range(self.max_iterations):
 
             # Exclude observations by adjusting weight matrix
             modified_observation_collection = create_new_observation_collection(self.observation_collection)
@@ -246,10 +246,11 @@ class EstimatorWithOutlierRejection:
                 cost_function_value
             )
 
-            if self.converged or iter == (self.iterations - 1):
+            if self.converged or iter == (self.max_iterations - 1):
+                self.iterations_performed = iter + 1
                 break
 
-            if iter == int(self.iterations / 2): # Loosen tolerance if we are halfway through iterations
+            if iter == int(self.max_iterations / 2): # Loosen tolerance if we are halfway through iterations
                 self.tolerance *= 10
 
             # Calculate chi^2 values
