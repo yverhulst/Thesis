@@ -33,9 +33,6 @@ class DynamicsConfig:
     integrator_rtol: float = None
     integrator_atol: float = None
 
-    # Name for configuration
-    config_name: str = 'config1'
-
     # Origin of propagation (only relevant for propagation results)
     propagation_origin:str = 'SSB'
 
@@ -92,8 +89,6 @@ class EstimationConfig(DynamicsConfig):
     # Step size for retrieving asteroids own reference ephemeris
     asteroid_ephemeris_step_size: float = 12 * 60 # Minutes
 
-    # Saving results
-    output_directory: str = 'output/'
 
     def __post_init__(self):
         """Input validation"""

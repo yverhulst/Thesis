@@ -12,6 +12,8 @@ from Code.data.gaia_astrometry import GaiaQuery
 import os
 from Code.simulations.outlier_rejection import EstimatorWithOutlierRejection
 from Code.simulations.config import EstimationConfig
+from Code.simulations.results import EstimationResults
+from pathlib import Path
 
 class EstimationPipeline:
 
@@ -38,6 +40,7 @@ class EstimationPipeline:
         self.global_frame_orientation = 'J2000'
         self.epoch_start_buffer = self.gaia_query.epoch_start - self.config.time_buffer
         self.epoch_end_buffer = self.gaia_query.epoch_end + self.config.time_buffer
+        self.estimator = None
 
     @property
     def observation_table(self):
@@ -378,67 +381,8 @@ class EstimationPipeline:
             correct_photocenter = self.config.correct_photocenter
         )
 
-    def _save_results(self,
-                      pod_output,
-                      accepted_observation_flags):
-        """
-        Internal helper function to return results and save to files. Save residuals (accepted and rejected),
-        state history, parameter values and covariance matrix and write to files
-
-        Args:
-            pod_output: Estimation output containing state history, covariance etc
-            accepted_observation_flags: Flags from outlier rejection which are flagged as accepted
-        """
-        # Get accepted and rejected observations
-        observation_epochs = self.observation_table.epoch.to_numpy()
-        residuals = pod_output.residual_history[:,0] # is 2N x 1 since iterations are handled externally
-        residuals = np.reshape(residuals, (-1 ,2)) # Reshape into N x 2
-        residuals = np.column_stack((observation_epochs, residuals))
-        residuals_accepted = residuals[accepted_observation_flags]
-        residuals_rejected = residuals[~accepted_observation_flags]
-
-        # Get state history for final iteration
-        simulation_results = pod_output.simulation_results_per_iteration[0] # SingleArcVariationalSimulationResults
-        state_history = simulation_results.dynamics_results.state_history
-        propagation_epochs = list(state_history.keys())
-        state_history_values = list(state_history.values())
-        state_history = np.column_stack((propagation_epochs, state_history_values)) # Convert to array
-
-        # Get parameters (0th entry because this corresponds to the residuals in pod_output)
-        parameters = pod_output.parameter_history[:, 0]
-
-        # Get parameter covariance
-        covariance = pod_output.covariance
-
-        # Save everything into files
-        dir = self.config.output_directory
-
-        if dir:
-
-            # Residuals
-            np.save(dir + self.file_id + '_residuals_acc.npy', residuals_accepted)
-            np.save(dir + self.file_id + '_residuals_rej.npy', residuals_rejected)
-
-            # State history
-            np.save(dir + self.file_id + '_state_history.npy', state_history)
-
-            # Parameters
-            np.save(dir + self.file_id + '_parameters.npy', parameters)
-
-            # Covariance
-            np.save(dir + self.file_id + '_covariance.npy', covariance)
-
-            # Observations
-            self.observation_table.to_pickle(dir + self.file_id + '_observation_table.pkl')
-
-        # Save class attributes
-        self.pod_output = pod_output
-        self.state_history = state_history
-        self.estimated_parameters = parameters
-        self.parameter_covariance = covariance
-
-
-    def run_estimation(self):
+    def run_estimation(self,
+                       save_to_dir: str | Path = None):
         """
         Run the estimation pipeline and save the results
         """
@@ -465,7 +409,7 @@ class EstimationPipeline:
             observation_settings=observation_model_settings,
             propagator_settings=propagator_settings,
         )
-        estimator = EstimatorWithOutlierRejection(
+        self.estimator = EstimatorWithOutlierRejection(
             tudat_estimator = tudat_estimator,
             observation_collection=observation_collection,
             chi2_rej=self.config.chi2_rejection,
@@ -474,28 +418,36 @@ class EstimationPipeline:
             starting_tolerance = self.config.outlier_rejection_start_tol
         )
 
-        pod_output = estimator.perform_estimation()
-        accepted_observation_flags = estimator.accepted_observation_flags
+        pod_output = self.estimator.perform_estimation()
 
-        self._save_results(pod_output, accepted_observation_flags)
-        self.estimator_object = estimator
+        # Save outputs
+        estimation_results = EstimationResults.from_pod_output(pod_output,
+                                                               self.gaia_query.observation_table,
+                                                               self.estimator.accepted_observation_flags,
+                                                               self.config)
+        if save_to_dir:
+            estimation_results.save(save_to_dir)
 
+        return estimation_results
 
     def propagate_covariance(self,
-                             epochs: list):
+                             epochs: list,
+                             parameter_covariance: np.ndarray):
         """
         Propagate covariance matrix to some epoch
 
         Args:
             epochs (list): Output times for covariance
+            parameter_covariance (np.ndarray): Covariance matrix
 
         Returns:
             dict: Covariance matrices
         """
-        covariance_history = estimation_analysis.propagate_covariance_from_analysis_objects(
-            self.pod_output, self.estimator_object.estimator.state_transition_interface, epochs
+        covariance_history = estimation_analysis.propagate_covariance(
+            parameter_covariance,self.estimator.estimator.state_transition_interface, epochs
         )
         return covariance_history
+
 
 
 
