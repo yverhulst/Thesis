@@ -56,8 +56,8 @@ class EstimationResults:
         (dir_to_save / 'metadata.json').write_text(json.dumps(self.metadata, indent=2, default=str))
 
     @classmethod
-    def load_from_files(cls,
-                        dir_to_load: str, ):
+    def load(cls,
+             dir_to_load: str | Path):
         """Load results into an estimationResults object"""
         dir_to_load = Path(dir_to_load)
 
