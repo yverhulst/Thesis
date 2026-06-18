@@ -10,7 +10,8 @@ class EstimationResults:
     # Configuration used as dictionary
     config: dict
 
-    # TODO metadata
+    # Auxiliary info on estimation run
+    metadata: dict
 
     # Residuals as [t, dRA, dDEC]
     residuals_ra_dec: np.ndarray
@@ -35,6 +36,7 @@ class EstimationResults:
         """Save results into dir_to_save"""
         dir_to_save = Path(dir_to_save)
         dir_to_save.mkdir(parents=True, exist_ok=True) # Create directory if it does not exist yet
+
         #  Numerical results
         np.savez(
             dir_to_save / 'numerical.npz',
@@ -45,10 +47,13 @@ class EstimationResults:
             state_history = self.state_history,
         )
         # Observations
-        self.observation_table.to_pickle(dir_to_save / 'observation_table.pkl')
+        self.observation_table.to_parquet(dir_to_save / 'observation_table.parquet')
 
         # Configuration
         (dir_to_save / 'config.json').write_text(json.dumps(self.config, indent=2, default=str))
+
+        # Metadata
+        (dir_to_save / 'metadata.json').write_text(json.dumps(self.metadata, indent=2, default=str))
 
     @classmethod
     def load_from_files(cls,
@@ -58,20 +63,23 @@ class EstimationResults:
         numerical_results = np.load(dir_to_load / 'numerical.npz')
         results = cls(
             config = json.loads((dir_to_load / 'config.json').read_text()),
+            metadata = json.loads((dir_to_load / 'metadata.json').read_text()),
             residuals_ra_dec = numerical_results['residuals_ra_dec'],
             parameter_covariance = numerical_results['parameter_covariance'],
             estimated_parameters = numerical_results['estimated_parameters'],
             outlier_rejection_flags = numerical_results['outlier_rejection_flags'],
             state_history = numerical_results['state_history'],
-            observation_table = pd.read_pickle(dir_to_load / 'observation_table.pkl')
+            observation_table = pd.read_parquet(dir_to_load / 'observation_table.parquet')
         )
         return results
 
     @classmethod
     def from_pod_output(cls,
                         pod_output,
+                        mpc_number: int,
                         observation_table,
                         outlier_rejection_flags,
+                        converged: bool,
                         estimation_config):
         """Load from pod output"""
         observation_epochs = observation_table.epoch.to_numpy()
@@ -86,8 +94,20 @@ class EstimationResults:
         state_history_values = list(state_history.values())
         state_history = np.column_stack((propagation_epochs, state_history_values)) # Convert to array
 
+        # Get metadata
+        metadata = {
+            'mpc_number': mpc_number,
+            'number_of_observations': len(residuals),
+            'number_of_accepted_observations': outlier_rejection_flags.sum(),
+            'number_of_rejected_observations': (~outlier_rejection_flags).sum(),
+            'initial_propagation_epoch': propagation_epochs[0],
+            'final_propagation_epoch': propagation_epochs[-1],
+            'estimation_converged': converged,
+        }
+
         results = cls(
             config = asdict(estimation_config),
+            metadata = metadata,
             residuals_ra_dec = residuals,
             state_history = state_history,
             parameter_covariance = pod_output.covariance,

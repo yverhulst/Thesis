@@ -47,11 +47,6 @@ class EstimationPipeline:
         return self.gaia_query.observation_table
 
 
-    @property
-    def file_id(self):
-        """Identifier for result files"""
-        return self.config.config_name + '_' + str(self.mpc_number)
-
     # Internel helper functions to load external data
     def _load_kernels(self):
         """
@@ -381,8 +376,7 @@ class EstimationPipeline:
             correct_photocenter = self.config.correct_photocenter
         )
 
-    def run_estimation(self,
-                       save_to_dir: str | Path = None):
+    def run_estimation(self,):
         """
         Run the estimation pipeline and save the results
         """
@@ -421,12 +415,14 @@ class EstimationPipeline:
         pod_output = self.estimator.perform_estimation()
 
         # Save outputs
-        estimation_results = EstimationResults.from_pod_output(pod_output,
-                                                               self.gaia_query.observation_table,
-                                                               self.estimator.accepted_observation_flags,
-                                                               self.config)
-        if save_to_dir:
-            estimation_results.save(save_to_dir)
+        estimation_results = EstimationResults.from_pod_output(
+            pod_output = pod_output,
+            mpc_number = self.mpc_number,
+            observation_table=self.observation_table,
+            outlier_rejection_flags=self.estimator.accepted_observation_flags,
+            converged=self.estimator.converged,
+            estimation_config=self.config
+        )
 
         return estimation_results
 
