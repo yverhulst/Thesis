@@ -95,8 +95,7 @@ class EstimationPipeline:
         dir = self.config.perturber_data_directory + 'sb441gm.txt'
         perturbers = pd.read_csv(dir,
                                  delimiter=' ',
-                                 names=['designation', 'mpc_number', 'spkid', 'gm'],
-                                 na_values='?')
+                                 names=['designation', 'mpc_number', 'spkid', 'gm'],)
         perturbers['gm'] *= ASTRONOMICAL_UNIT ** 3 / 86400 ** 2  # Convert to SI
         self.perturber_data = perturbers
 
