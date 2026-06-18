@@ -416,7 +416,7 @@ class EstimationPipeline:
             residuals_ra_dec=residuals,
             state_history=state_history,
             parameter_covariance=pod_output.covariance,
-            estimated_parameters=pod_output.parameter_history[:, -1], # TODO check whether this is consistent with returned residuals and cov.
+            estimated_parameters=pod_output.parameter_history[:, 0], # Pre-correction parameters consistent with states and residuals
             outlier_rejection_flags=estimator.accepted_observation_flags,
             observation_table=self.observation_table,
         )
