@@ -36,6 +36,7 @@ class GaiaQuery:
         Create a Gaia query object
         """
         self._table = pd.DataFrame() # Holds astrometry and metadata after calling retrieve_data
+        self._measurement_covariance = {}
 
     @property
     def observation_table(self):
@@ -169,6 +170,7 @@ class GaiaQuery:
             # Form full weight matrix for all observations of asteroid
             measurement_covariance_matrix = block_diag(*measurement_covariance_matrix)
             weight_matrix = np.linalg.inv(measurement_covariance_matrix)
+            self._measurement_covariance[mpc_number] = measurement_covariance_matrix
 
             observation_set.set_full_weight_matrix(weight_matrix)
 

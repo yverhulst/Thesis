@@ -452,6 +452,7 @@ class EstimationPipeline:
         estimator = EstimatorWithOutlierRejection(
             tudat_estimator = tudat_estimator,
             observation_collection=observation_collection,
+            measurement_covariance_matrix=self.gaia_query._measurement_covariance[self.mpc_number],
             chi2_rej=self.config.chi2_rejection,
             chi2_rec=self.config.chi2_recovery,
             iterations=self.config.maximum_iterations,

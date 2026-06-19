@@ -9,6 +9,7 @@ class EstimatorWithOutlierRejection:
     def __init__(self,
                  tudat_estimator: estimation_analysis.Estimator,
                  observation_collection,
+                 measurement_covariance_matrix: np.ndarray,
                  chi2_rec: float = 7,
                  chi2_rej: float = 8,
                  iterations: int = 30,
@@ -19,6 +20,7 @@ class EstimatorWithOutlierRejection:
         Args:
             tudat_estimator (Estimator): Regular Tudat estimator object
             observation_collection: Observation collection input to the estimator
+            measurement_covariance_matrix: Measurement covariance matrix directly from the GaiaQuery object
             chi2_rec (float): Chi^2 recovery threshold
             chi2_rej (float): Chi^2 rejection threshold
             iterations (int): Maximum number of iterations to perform
@@ -37,12 +39,7 @@ class EstimatorWithOutlierRejection:
         self.chi2_rej = chi2_rej
         self.max_iterations = iterations
         self.tolerance = starting_tolerance
-
-        # Recover weight/covariance matrix from observation collection
-        weight_matrix = observation_collection.get_concatenated_weight_matrix().toarray()
-        covariance_matrix = np.linalg.inv(weight_matrix)
-        covariance_matrix = 0.5 * (covariance_matrix + covariance_matrix.T) # Force symmetry
-        self.measurement_covariance = covariance_matrix
+        self.measurement_covariance = measurement_covariance_matrix
 
         # Set observation acceptance flags (all true initially)
         number_of_obs = len(self.observation_collection.get_concatenated_observation_times())
