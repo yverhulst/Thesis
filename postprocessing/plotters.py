@@ -3,39 +3,30 @@ Functionality for plotting
 """
 import matplotlib.pyplot as plt
 import numpy as np
-from Code.postprocessing.helpers import residuals_radec_to_alac
+from Code.postprocessing.helpers import RAD2MAS
 from tudatpy.astro.frame_conversion import inertial_to_rsw_rotation_matrix
 
 def plot_residuals_over_time(residuals_array,
                              outlier_rejection_flags: np.ndarray,
                              al_ac = True,
-                             observation_table = None,
-                             normalize: bool = False):
+                             axs = None):
     """
     Plot residual values over time
 
     Args:
-        residuals_array (np.ndarray): RA/DEC residual values (Nx3 as time, RA, DEC)
+        residuals_array (np.ndarray): Array of residuals to plot as [t, r1, r2] where r1 r2 are ra/dec or al/ac
         outlier_rejection_flags (np.ndarray): Flags indicating if observation is accepted or rejected by outlier rejection
-        al_ac (bool): If true, convert RA/DEC to AL/AC
-        observation_table (np.ndarray): Table containing observations and position scan angles
-
+        al_ac (bool): If residuals are of type AL/AC (true) or RA/Dec (false)
     """
-    # Convert to Along-scan/across-scan
-    if al_ac and observation_table is not None:
-        residuals_array = residuals_radec_to_alac(residuals_array, observation_table, normalize)
-
-    # Convert to mas
-    rad_to_mas = 206264.8 * 1000
-    if not normalize:
-        residuals_array[:,1:] *= rad_to_mas
-
     # Select accepted and rejected observations
-    residuals_accepted = residuals_array[outlier_rejection_flags]
-    residuals_rejected = residuals_array[~outlier_rejection_flags]
+    residuals_accepted = residuals_array[outlier_rejection_flags] * RAD2MAS
+    residuals_rejected = residuals_array[~outlier_rejection_flags] * RAD2MAS
 
     epoch_in_yrs = lambda epoch: epoch / (365.25*86400) + 2000
-    fig, axs = plt.subplots(1,2)
+
+    if axs is None:
+        fig, axs = plt.subplots(1,2)
+
     axs[0].scatter(
         epoch_in_yrs(residuals_accepted[:, 0]),
         residuals_accepted[:, 1],
@@ -75,21 +66,21 @@ def plot_residuals_over_time(residuals_array,
     for ax in axs:
         ax.grid(True)
         ax.set_xlabel('Epoch (yr)')
-        ax.set_ylabel('Residual (mas)' if not normalize else 'Normalized residual (-)')
+        ax.set_ylabel('Residual (mas)')
         ax.legend()
 
     axs[0].set_title('Along-scan (AL)' if al_ac else 'Right ascension')
     axs[1].set_title('Across-scan (AC)' if al_ac else 'Declination')
 
     # Print mean and standard dev.
-    mean_al = np.mean(residuals_accepted[:,1])
-    mean_ac = np.mean(residuals_accepted[:,2])
-    std_al = np.std(residuals_accepted[:,1])
-    std_ac = np.std(residuals_accepted[:,2])
-    axs[0].text(0.75,0.85,f"Mean (acc.) {round(mean_al, 3)}",transform=axs[0].transAxes)
-    axs[0].text(0.75,0.75,f'Std (acc.) {round(std_al,3)}',transform=axs[0].transAxes)
-    axs[1].text(0.75,0.85,f"Mean (acc.) {round(mean_ac, 3)}",transform=axs[1].transAxes)
-    axs[1].text(0.75,0.75,f'Std (acc.) {round(std_ac, 3)}',transform=axs[1].transAxes)
+    # mean_al = np.mean(residuals_accepted[:,1])
+    # mean_ac = np.mean(residuals_accepted[:,2])
+    # std_al = np.std(residuals_accepted[:,1])
+    # std_ac = np.std(residuals_accepted[:,2])
+    # axs[0].text(0.75,0.85,f"Mean (acc.) {round(mean_al, 3)}",transform=axs[0].transAxes)
+    # axs[0].text(0.75,0.75,f'Std (acc.) {round(std_al,3)}',transform=axs[0].transAxes)
+    # axs[1].text(0.75,0.85,f"Mean (acc.) {round(mean_ac, 3)}",transform=axs[1].transAxes)
+    # axs[1].text(0.75,0.75,f'Std (acc.) {round(std_ac, 3)}',transform=axs[1].transAxes)
 
     return axs
 
@@ -98,32 +89,25 @@ def plot_residuals_over_time(residuals_array,
 def plot_residual_scatter(residuals_array,
                           outlier_rejection_flags: np.ndarray,
                           al_ac = True,
-                          observation_table = None):
+                          axs = None):
     """
     Scatter residuals in AL/AC or RA/DEC
 
     Args:
-        residuals_accepted:
-        residuals_rejected:
-        al_ac:
-        observation_table:
-
-    Returns:
+        residuals_array (np.ndarray): Array of residuals as [time, r1, r2]
+        outlier_rejection_flags (np.ndarray): Flags of outlier rejection
+        al_ac (bool): If residual array is of type AL/AC (true) or RA/Dec (false)
 
     """
-    # Convert to Along-scan/across-scan
-    if al_ac and observation_table is not None:
-        residuals_array = residuals_radec_to_alac(residuals_array, observation_table)
+    if axs is None:
+        fig, axs = plt.subplots()
 
-    rad_to_mas = 206264.8 * 1000
+    residuals_accepted = residuals_array[outlier_rejection_flags] * RAD2MAS
+    residuals_rejected = residuals_array[~outlier_rejection_flags] * RAD2MAS
 
-    residuals_accepted = residuals_array[outlier_rejection_flags]
-    residuals_rejected = residuals_array[~outlier_rejection_flags]
-
-    fig, ax = plt.subplots()
-    ax.scatter(
-        residuals_accepted[:,1] * rad_to_mas,
-        residuals_accepted[:,2] * rad_to_mas,
+    axs.scatter(
+        residuals_accepted[:,1],
+        residuals_accepted[:,2],
         marker = 'o',
         color = 'green',
         s = 30,
@@ -131,21 +115,21 @@ def plot_residual_scatter(residuals_array,
         facecolors='none'
     )
     if len(residuals_rejected) > 0:
-        ax.scatter(
-            residuals_rejected[:,1] * rad_to_mas,
-            residuals_rejected[:,2] * rad_to_mas,
+        axs.scatter(
+            residuals_rejected[:,1] ,
+            residuals_rejected[:,2],
             marker = 'x',
             color = 'red',
             s = 30,
             label = 'Rejected',
         )
-    ax.set_xlabel('Residual AL (mas)' if al_ac else 'Residual RA (mas)')
-    ax.set_ylabel('Residual AC (mas)' if al_ac else 'Residual DEC (mas)')
-    ax.grid(True)
-    ax.legend()
+    axs.set_xlabel('Residual AL (mas)' if al_ac else 'Residual RA (mas)')
+    axs.set_ylabel('Residual AC (mas)' if al_ac else 'Residual DEC (mas)')
+    axs.grid(True)
+    axs.legend()
     #ax.set_aspect('equal')
 
-    return ax
+    return axs
 
 def plot_position_diff(state_history1:np.ndarray,
                        state_history2:np.ndarray,

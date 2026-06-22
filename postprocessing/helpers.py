@@ -4,62 +4,86 @@ from tudatpy.astro.element_conversion import cartesian_to_keplerian as c2k
 from tudatpy.math.interpolators import create_one_dimensional_vector_interpolator, lagrange_interpolation
 from tudatpy.interface import spice
 
+#Constants
+RAD2MAS = 206264.8 * 1000
+
+def radec_to_alac(position_angle_scan: float,
+                  declination: float,) -> np.ndarray:
+    """Transformation matrix RA/DEC deviation to AL/AC"""
+    rotation_matrix = np.array([[np.sin(position_angle_scan), np.cos(position_angle_scan)],
+                                [-np.cos(position_angle_scan), np.sin(position_angle_scan)]])
+    jacobian = rotation_matrix @ np.array([[np.cos(declination), 0], [0, 1]])
+
+    return jacobian
+
+
 def residuals_radec_to_alac(residuals_array,
-                            observation_table,
-                            normalize=False,):
+                            observation_table,):
     """
     Convert RA/DEC residuals to AL/AC
 
     Args:
         residuals_array (np.ndarray): Nx3 array of time + RA,DEC residuals
         observation_table (pd.DataFrame): Table that contains observations and associated position angles
-        normalize (bool, optional): Normalize by observation uncertainty
 
     Returns:
         np.ndarray: New Nx3 array of time + AL,AC residuals
     """
-    # Input checks
-    assert residuals_array.shape[1] == 3
-    epochs = residuals_array[:, 0]
-    temp = observation_table[observation_table['epoch'].isin(epochs)] # Match table entries with residual entries
-    assert np.array_equal(epochs, temp['epoch'].values)
+    epochs, residuals = residuals_array[:,0], residuals_array[:,1:]
+    # Check inputs
+    if not residuals_array.shape[1] == 3:
+        raise ValueError('Residuals array must have 3 columns')
+    if not np.array_equal(epochs, observation_table.epoch.values):
+        raise ValueError('Observation table entries must match residuals')
 
-    residuals_array_alac = []
+    # Extract declinations and position scan angles
+    decs = observation_table.dec.values
+    ps_angles = observation_table.position_angle_scan.values
 
-    # Loop over all observations
-    for i, row in enumerate(temp.itertuples()):
+    residuals_alac = np.array([radec_to_alac(psa, dec) @ res
+                      for psa, dec, res in zip(ps_angles, decs, residuals)])
 
-        # Get rotation from RA/DEC to AL/AC
-        pas = row.position_angle_scan
-        rotation_matrix = np.array([[np.sin(pas), np.cos(pas)],[-np.cos(pas), np.sin(pas)]])
+    return np.column_stack((epochs, residuals_alac))
 
-        # Rotate to AL/AC frame
-        residual_radec = residuals_array[i,1:].copy()
-        residual_radec[0] *= np.cos(row.dec) # Scale RA by cos(DEC) to get true angular offset
-        residual_alac = rotation_matrix @ residual_radec
 
-        # Normalize by uncertainty
-        if normalize:
-            # Get covariance matrix
-            ra_rnd, dec_rnd, corr_rnd = row.ra_error_random, row.dec_error_random, row.ra_dec_correlation_random
-            ra_sys, dec_sys, corr_sys = row.ra_error_systematic, row.dec_error_systematic, row.ra_dec_correlation_systematic
-            ra_rnd *= np.cos(row.dec) # Scale RA by cos (DEC) to get true angular offset
-            ra_sys *= np.cos(row.dec)
-            cov_rnd = np.array([[ra_rnd ** 2, ra_rnd * dec_rnd * corr_rnd], [ra_rnd * dec_rnd * corr_rnd, dec_rnd ** 2]])
-            cov_sys = np.array([[ra_sys ** 2, ra_sys * dec_sys * corr_sys], [ra_sys * dec_sys * corr_sys, dec_sys ** 2]])
+def normalize_residuals(residuals_array,
+                        observation_table,
+                        measurement_covariance) ->np.ndarray:
+    """
+    Normalize set of AL/AC residuals by uncertainty
 
-            cov_radec = cov_rnd + cov_sys
-            cov_alac = rotation_matrix @ cov_radec @ rotation_matrix.T
-            sigma_alac = np.sqrt(np.diag(cov_alac))
-            residual_alac /= sigma_alac
+    Args:
+        residuals_array (np.ndarray): Nx3 array of time + AL,AC residuals
+        observation_table (pd.DataFrame): Table that contains observations and associated position angles
+        measurement_covariance (np.ndarray): Covariance matrix of measurements
 
-        residuals_array_alac.append(residual_alac)
+    Returns:
+        np.ndarray: New Nx3 of [time, dAL/sig_AL, dAC/sig_AC]
+    """
+    # Check inputs
+    if not residuals_array.shape[1] == 3:
+        raise ValueError('Residuals array must have 3 columns')
+    if not np.array_equal(residuals_array[:,0], observation_table.epoch.values):
+        raise ValueError('Observation table entries must match residuals')
 
-    residuals_array_alac = np.array(residuals_array_alac)
-    epochs = residuals_array[:, 0]
-    residuals_array_alac = np.column_stack((epochs, residuals_array_alac))
+    decs, ps_angles = observation_table.dec.values, observation_table.position_angle_scan.values
+    sigma_array = [] # Nx2 with AL/AC sigmas
 
-    return residuals_array_alac
+    for i, res in enumerate(residuals_array):
+        # Extract covariance for current observation
+        idx = np.array([2 * i, 2 * i + 1])
+        cov_radec = measurement_covariance[np.ix_(idx, idx)]
+
+        # Get jacobian and rotate covariance
+        jac = radec_to_alac(ps_angles[i], decs[i])
+        cov_alac = jac @ cov_radec @ jac.T
+
+        sigma_array.append(
+            np.sqrt(np.diag(cov_alac)))
+
+    residuals_normalized = residuals_array.copy()
+    residuals_normalized[:,1:] /= sigma_array
+    return residuals_normalized
 
 def covariance_cart_to_kepler(covariance_matrix:np.ndarray,
                               cartesian_state:np.ndarray):
@@ -141,6 +165,41 @@ def translate_state_history(state_history, body):
     state_history_translated[:, 1:] -= body_ephemeris
 
     return state_history_translated
+
+def rms(residuals:np.ndarray):
+    """Calculate root-mean square of residuals"""
+    if residuals.ndim > 1:
+        raise ValueError('Residuals array has more than 1 dimension')
+
+    return np.sqrt(np.mean(np.square(residuals)))
+
+
+def reduced_chi2(residuals_array,
+                 weight_matrix,
+                 number_of_obs,
+                 dof = 6):
+    """
+    Get reduced chi^2 statistic
+
+    Args:
+        residuals_array (np.ndarray): RA/DEC residuals as [t, dRA, dDEC]
+        weight_matrix (np.ndarray): Weight matrix used in estimation (MUST INCLUDE ZEROED ROWS/COLUMNS FOR OUTLIERS)
+        number_of_obs (int): Number of observations accepted into the fit
+        dof (float): Degrees of freedom (default = 6)
+
+    Returns:
+        float: reduced chi^2 statistic
+    """
+    assert residuals_array.shape[1] == 3
+
+    residual_flattened = residuals_array[:, 1:].flatten() # Ordered RA,DEC, RA, DEC etc.
+    nu = number_of_obs - dof
+
+    return residual_flattened.T @ weight_matrix @ residual_flattened / nu
+
+
+
+
 
 
 

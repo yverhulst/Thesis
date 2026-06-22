@@ -14,6 +14,8 @@ from Code.simulations.outlier_rejection import EstimatorWithOutlierRejection
 from Code.simulations.config import EstimationConfig
 from Code.simulations.results import EstimationResults
 from dataclasses import dataclass, asdict
+from tudatpy.astro.element_conversion import j2000_to_eclipj2000
+from Code.postprocessing.helpers import rms, reduced_chi2, residuals_radec_to_alac, RAD2MAS
 
 class EstimationPipeline:
 
@@ -175,6 +177,24 @@ class EstimationPipeline:
                     gravitational_parameter=gm
                 )
 
+        # Add ring model
+        if self.config.small_body_perturbations == 3:
+            body_settings.add_empty_settings('Main-belt remaining mass')
+            gm = 3.4e-11 * spice.get_body_gravitational_parameter('Sun')
+            radius = 3.165 * ASTRONOMICAL_UNIT
+            body_settings.get('Main-belt remaining mass').gravity_field_settings = environment_setup.gravity_field.ring_model(
+                gm, radius, 'Ring', True
+            )
+            body_settings.get('Main-belt remaining mass').rotation_model_settings = environment_setup.rotation_model.constant_rotation_model(
+                'J2000',
+                'Ring',
+                j2000_to_eclipj2000(),
+            )
+            body_settings.get('Main-belt remaining mass').ephemeris_settings = environment_setup.ephemeris.constant(
+                np.zeros(6), self.global_frame_origin, self.global_frame_orientation
+            )
+
+
         # Add asteroids own ephemeris for computation of corrections and its initial state.
         body_settings.add_empty_settings(str(self.mpc_number))
 
@@ -315,6 +335,9 @@ class EstimationPipeline:
         for body in perturbing_bodies:
             accelerations[body] = [propagation_setup.acceleration.point_mass_gravity()]
 
+        if self.config.small_body_perturbations == 3:
+            accelerations['Main-belt remaining mass'] = [propagation_setup.acceleration.ring_gravity()]
+
         # Create acceleration model
         acceleration_settings = {str(self.mpc_number): accelerations}
 
@@ -398,9 +421,19 @@ class EstimationPipeline:
         state_history_values = list(state_history.values())
         state_history = np.column_stack((propagation_epochs, state_history_values))  # Convert to array
 
+        # Get goodness-of-fit
+        residuals_alac = residuals_radec_to_alac(residuals,self.observation_table )
+        rms_al, rms_ac = rms(residuals_alac[:,1]), rms(residuals_alac[:,2])
+        adjusted_weight_matrix = estimator._get_weight_matrix() # Corresponds to final iteration
+        number_of_obs = estimator.number_of_accepted_obs
+        red_chi2 = reduced_chi2(residuals,adjusted_weight_matrix,number_of_obs)
+
         # Get metadata
         metadata = {
             'mpc_number': self.mpc_number,
+            'rms_al(mas)': rms_al *RAD2MAS,
+            'rms_ac(mas)': rms_ac * RAD2MAS,
+            'reduced_chi2': red_chi2,
             'number_of_observations': len(residuals),
             'number_of_accepted_observations': estimator.accepted_observation_flags.sum(),
             'number_of_rejected_observations': (~estimator.accepted_observation_flags).sum(),
@@ -414,6 +447,7 @@ class EstimationPipeline:
             config=asdict(self.config), # Save config as readable dict
             metadata=metadata,
             residuals_ra_dec=residuals,
+            residuals_al_ac=residuals_alac,
             state_history=state_history,
             parameter_covariance=pod_output.covariance,
             estimated_parameters=pod_output.parameter_history[:, 0], # Pre-correction parameters consistent with states and residuals
