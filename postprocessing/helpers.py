@@ -193,7 +193,7 @@ def reduced_chi2(residuals_array,
     assert residuals_array.shape[1] == 3
 
     residual_flattened = residuals_array[:, 1:].flatten() # Ordered RA,DEC, RA, DEC etc.
-    nu = number_of_obs - dof
+    nu = 2 * number_of_obs - dof
 
     return residual_flattened.T @ weight_matrix @ residual_flattened / nu
 
