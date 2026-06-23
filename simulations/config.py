@@ -41,8 +41,6 @@ class DynamicsConfig:
         input_validation = [
             self.relativistic_eom in [0,1,2],
             self.small_body_perturbations in [0,1,2,3],
-            self.fixed_timestep == None or self.fixed_timestep > 0,
-            not self.fixed_timestep and self.integrator_rtol,
             self.propagation_origin in ['SSB', 'Sun']
         ]
         if not all(input_validation):
@@ -98,5 +96,6 @@ class EstimationConfig(DynamicsConfig):
             self.light_time_correction_bodies in [0,1],
             self.time_buffer > 0
         ]
+        super().__post_init__()
         if not all(input_validation):
             raise ValueError('Input error EstimationConfig')
