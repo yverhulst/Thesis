@@ -345,16 +345,22 @@ class EstimationPipeline:
             bodies, acceleration_settings, bodies_to_propagate, central_bodies
         )
 
-        # Get initial guess for asteroid at buffered initial epoch
+        # Estimation epoch halfway through observation arc
+        estimation_epoch = (self.epoch_start_buffer + self.epoch_end_buffer) / 2
+
+        # Retrieve initial guess from JPL Horizons
         horizons_query = HorizonsQuery(query_id=f'{self.mpc_number};',
                                        location='@SSB' if self.config.propagation_origin == 'SSB' else '@10',
-                                       epoch_list = [self.epoch_start_buffer])
+                                       epoch_list = [estimation_epoch])
         initial_state_guess = horizons_query.cartesian(self.global_frame_orientation)[0,1:]
 
-        # Termination condition
-        termination_condition = propagation_setup.propagator.time_termination(self.epoch_end_buffer)
+        # Set up termination condition
+        termination_forward = propagation_setup.propagator.time_termination(self.epoch_end_buffer)
+        termination_backward = propagation_setup.propagator.time_termination(self.epoch_start_buffer)
+        termination_condition = propagation_setup.propagator.non_sequential_termination(
+            termination_forward, termination_backward)
 
-        # Numerical integrator
+        # Set up numerical integrator
         if self.config.fixed_timestep: # Use fixed Runge-Kutta
             integrator_settings = propagation_setup.integrator.runge_kutta_fixed_step(
                 time_step = self.config.fixed_timestep,
@@ -369,7 +375,7 @@ class EstimationPipeline:
             acceleration_models=acceleration_models,
             bodies_to_integrate=bodies_to_propagate,
             initial_states=initial_state_guess,
-            initial_time=self.epoch_start_buffer,
+            initial_time=estimation_epoch,
             integrator_settings=integrator_settings,
             termination_settings=termination_condition,
         )
