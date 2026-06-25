@@ -3,6 +3,7 @@ import pandas as pd
 import numpy as np
 from tudatpy.astro.time_representation import julian_day_to_seconds_since_epoch, TCB_to_TDB
 from tudatpy.constants import ASTRONOMICAL_UNIT
+from tudatpy.astro.element_conversion import j2000_to_eclipj2000, cartesian_to_keplerian
 
 COLUMNS_TO_SELECT = (
     'number_mp', # MPC number
@@ -64,7 +65,9 @@ class GaiaOrbits:
             raise RuntimeError('Error while querying Gaia archives') from e
 
         table = table.to_pandas()
+        table = table[table['epoch_state_vector'] != 0] # Filter entries with missing data
         table = self._to_tudat_format(table)
+        table = self._add_orbital_elements(table)
 
         self._table = table
 
@@ -81,6 +84,21 @@ class GaiaOrbits:
         # Scaling factors
         length_conversion = ASTRONOMICAL_UNIT * TIME_SCALE_CORRECTION * STATE_SCALING_FACTOR # AU length to m
         velocity_conversion = ASTRONOMICAL_UNIT * STATE_SCALING_FACTOR / 86400
+
+        # Upper triangle components to array
+        to_array = lambda a: np.array(
+            [
+                [a[0], a[1], a[2], a[3], a[4], a[5]],
+                [a[1], a[6], a[7], a[8], a[9], a[10]],
+                [a[2], a[7], a[11], a[12], a[13], a[14]],
+                [a[3], a[8], a[12], a[15], a[16], a[17]],
+                [a[4], a[9], a[13], a[16], a[18], a[19]],
+                [a[5], a[10], a[14], a[17], a[19], a[20]]
+            ]
+        )
+
+        table['orbital_elements_var_covar_matrix'] = table['orbital_elements_var_covar_matrix'].apply(to_array)
+        table['h_state_vector_var_covar_matrix'] = table['h_state_vector_var_covar_matrix'].apply(to_array)
 
         # Convert orbital element covariance
         a_scaling = np.identity(6)
@@ -100,7 +118,29 @@ class GaiaOrbits:
 
         return table
 
+    def _add_orbital_elements(self, table):
+        """
+        Calculate and add orbital elements
+
+        Args:
+            table (pd.DataFrame): Table
+
+        Returns:
+            pd.DataFrame: Table with added orbital elements as [a,e,i,w,node,nu]
+        """
+        to_ecliptic = lambda x: np.concatenate((j2000_to_eclipj2000() @ x[:3], j2000_to_eclipj2000() @ x[3:]))
+        table = table.assign(
+            orbital_elements=lambda x: x['h_state_vector']
+            .apply(to_ecliptic)
+            .apply(cartesian_to_keplerian, gravitational_parameter=1.32712440042e20),
+        )
+        return table
+
+
 
 test = GaiaOrbits()
-test.retrieve_data(779, 'bla')
-print(test.table_for_mpc(779))
+objects = list(range(900,1100))
+test.retrieve_data(objects, '')
+sig_a = np.array([np.sqrt(x[0,0]) for x in test.table['orbital_elements_var_covar_matrix']])
+a = np.array([x[0] for x in test.table['orbital_elements']])
+print(sig_a/a)
