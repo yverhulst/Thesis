@@ -4,10 +4,8 @@ import numpy as np
 from tudatpy.astro.time_representation import julian_day_to_seconds_since_epoch, TCB_to_TDB
 from tudatpy.constants import ASTRONOMICAL_UNIT
 from tudatpy.astro.element_conversion import j2000_to_eclipj2000, cartesian_to_keplerian
-import time
 from pathlib import Path
 import ast
-import matplotlib.pyplot as plt
 
 COLUMNS_TO_SELECT = [
     'number_mp', # MPC number
@@ -89,23 +87,25 @@ class GaiaOrbits:
         table = table[table['epoch_state_vector'] != 0] # Filter entries with missing data
         table = self._to_tudat_format(table)
         table = self._add_orbital_elements(table)
+        table = self._add_convenience_columns(table)
 
         self._table = table
 
     def retrieve_data_locally(self,
-                              mpc_numbers: int | list | tuple,
-                              files_dir: Path | str) -> pd.DataFrame:
+                              files_dir: Path | str,
+                              mpc_numbers: int | list | tuple = None,):
         """
-        Retrieve data locally from directory 'SsoSource'
+        Mirrors retrieve_data, but retrieves from local files. Unlike retrieve_data, mpc_numbers can be empty in which
+        case all data for all objects is retreived.
 
         Args:
-            mpc_numbers:
-            files_dir:
+            mpc_numbers (int, list, tuple): MPC numbers to retrieve orbits for. If none, select all objects in catalog
+            files_dir (Path, str): Directory with local SsoSource files
 
         Returns:
-
+            None
         """
-        if not isinstance(mpc_numbers, (list, tuple)):
+        if isinstance(mpc_numbers, int): # Convert single mpc to list
             mpc_numbers = [mpc_numbers]
         files_dir = Path(files_dir)
 
@@ -127,7 +127,8 @@ class GaiaOrbits:
             table.to_parquet(files_dir / 'gaia_source.parquet')
 
         table = table[COLUMNS_TO_SELECT]
-        table = table[table['number_mp'].isin(mpc_numbers)] # Filter out MPC numbers
+        if mpc_numbers is not None: # Filter out MPC numbers
+            table = table[table['number_mp'].isin(mpc_numbers)]
         table = table[table['epoch_state_vector'] != 0] # Filter empty datasets
 
         # Read literal lists and convert to arrays
@@ -144,6 +145,7 @@ class GaiaOrbits:
 
         table = self._to_tudat_format(table)
         table = self._add_orbital_elements(table)
+        table = self._add_convenience_columns(table)
         self._table = table
 
     def _to_tudat_format(self,
@@ -220,3 +222,28 @@ class GaiaOrbits:
         )
 
         return table
+
+
+    def _add_convenience_columns(self, table) -> pd.DataFrame:
+        """
+        Add some columns for to make accessing elements more convenient
+        """
+        # Important orbital elements
+        orbital_elements = np.vstack(table.orbital_elements)
+        a, e, i, _, _, _ = orbital_elements.T
+        table['a'] = a
+        table['e'] = e
+        table['i'] = i
+        table['q'] = a * (1 -e) # Perihelion distance
+        table['Q'] = a * (1 + e) # Aphelion distance
+
+        # Uncertainty in semi major axis
+        cov_stacked = np.vstack(table['orbital_elements_var_covar_matrix'])
+        table['sigma_a'] = cov_stacked[0:-1:6, 0]
+
+        return table
+
+
+
+
+
