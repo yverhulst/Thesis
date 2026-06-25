@@ -15,7 +15,7 @@ class DynamicsConfig:
     small_body_perturbations: int = 1
     perturber_data_directory: str = 'data/ephemerides/'
 
-    # Include sun J2 term
+    # Include sun J2 term (only possible without EIH formulation)
     sun_j2: bool = False
 
     # Include Yarkovsky acceleration
@@ -41,7 +41,8 @@ class DynamicsConfig:
         input_validation = [
             self.relativistic_eom in [0,1,2],
             self.small_body_perturbations in [0,1,2,3],
-            self.propagation_origin in ['SSB', 'Sun']
+            self.propagation_origin in ['SSB', 'Sun'],
+            not (self.sun_j2 and self.relativistic_eom == 2)
         ]
         if not all(input_validation):
             raise ValueError('Input error DynamicsConfig')

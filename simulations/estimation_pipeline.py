@@ -17,6 +17,22 @@ from dataclasses import dataclass, asdict
 from tudatpy.astro.element_conversion import j2000_to_eclipj2000
 from Code.postprocessing.helpers import rms, reduced_chi2, residuals_radec_to_alac, RAD2MAS
 
+# SPICE kernels, in order:
+KERNELS_TO_LOAD = (
+    'jup348.bsp',
+    'mar099s.bsp',
+    'naif0012.tls',
+    'nep097.bsp',
+    'pck00011.tpc',
+    'plu060.bsp',
+    'sat459.bsp',
+    'sb441-n373.bsp',
+    'ura111xl-799.bsp',
+    'de440.bsp',
+    'gm_de440.tpc'
+)
+SUN_J2 = 2e-7 # source: Rozelot et al. 2017
+
 class EstimationPipeline:
 
     def __init__(self,
@@ -54,13 +70,10 @@ class EstimationPipeline:
         """
         Load the JPL DE440 kernels
         """
-        # Find all in directory
         dir = self.config.kernel_directory
-        kernel_names = os.listdir(dir)
-        kernel_names = [k for k in kernel_names if k[-3:] in ('bsp','tpc','tls')]
 
         # Load
-        for kernel in kernel_names:
+        for kernel in KERNELS_TO_LOAD:
             spice.load_kernel(dir + kernel)
 
     def _load_archive(self):
@@ -145,6 +158,22 @@ class EstimationPipeline:
         for body in main_bodies:
             body_settings.get(body).gravity_field_settings = environment_setup.gravity_field.central_spice(
                 body
+            )
+
+        # Add sun J2 term
+        if self.config.sun_j2:
+            body_settings.get('Sun').rotation_model_settings = environment_setup.rotation_model.spice(
+                self.global_frame_orientation,
+                'Sun frame',
+                'IAU_Sun'
+            )
+            sun_c20_norm = -SUN_J2 / np.sqrt(5)
+            body_settings.get('Sun').gravity_field_settings = environment_setup.gravity_field.spherical_harmonic(
+                spice.get_body_gravitational_parameter('Sun'),
+                spice.get_average_radius('Sun'),
+                normalized_cosine_coefficients = np.array((1, 0, sun_c20_norm)).reshape(-1,1),
+                normalized_sine_coefficients = np.array((1, 0, 0)).reshape(-1,1),
+                associated_reference_frame='Sun frame'
             )
 
         # Add Gaia spacecraft
@@ -319,11 +348,14 @@ class EstimationPipeline:
                 body: [propagation_setup.acceleration.point_mass_gravity()]
                 for body in gravity_main_bodies
             }
+            if self.config.sun_j2:
+                accelerations['Sun'] = [propagation_setup.acceleration.spherical_harmonic_gravity(2,0)]
 
             if self.config.relativistic_eom == 1: # Schwarzschild term for sun
                 accelerations['Sun'] += [propagation_setup.acceleration.relativistic_correction(
                     use_schwarzschild=True, use_de_sitter=False, use_lense_thirring=False
                 )]
+
         else: # EIH type
             accelerations = {
                 body : [propagation_setup.acceleration.einstein_infeld_hofmann()]
