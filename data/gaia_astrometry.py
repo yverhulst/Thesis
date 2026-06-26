@@ -16,6 +16,7 @@ from scipy.constants import arcsec
 from Code.data.photocenter_correction import photocenter_offset_spherical
 from Code.data.light_deflection_correction import relativistic_light_deflection
 import copy
+from pathlib import Path
 
 # Constants
 J2010 = 2455197.5  # Reference time J2010.0 in Julian days
@@ -299,11 +300,12 @@ class GaiaQuery:
         if not isinstance(mpc_numbers, (list,tuple)):
             mpc_numbers = [mpc_numbers]
 
-        # Load from parquet
-        try:
-            table = pd.read_parquet(file_path + 'gaia_archive_dataframe.parquet')
-        # Load from .csv files
-        except FileNotFoundError:
+        # Generate parquet if it does not exist yet.
+        archive_path = Path(file_path) / 'gaia_astrometry_archive.parquet'
+        if not archive_path.exists():
+
+            print('Loading archive from CSV files\n')
+
             table = pd.DataFrame()
             for i in range(20):
                 print(f'Loading file number {i}/19...')
@@ -313,15 +315,22 @@ class GaiaQuery:
                                           comment='#')
                 table = pd.concat([table, table_chunk], ignore_index=True)
 
-            # Cache for future calls
-            table.to_parquet(file_path + 'gaia_archive_dataframe.parquet')
+            # Save to parquet
+            table.to_parquet(archive_path)
 
-        # Filter and sort
-        table = table[table['number_mp'].isin(mpc_numbers)]
-        table = table[table['astrometric_outcome_ccd'] == 1]
-        table = table[table['astrometric_outcome_transit'] == 1]
+        # Read from parquet
+        filters = [
+            ('number_mp', 'in', mpc_numbers),
+            ('astrometric_outcome_ccd', '==', 1),
+            ('astrometric_outcome_transit', '==', 1),
+        ]
+        table = pd.read_parquet(
+            file_path + 'gaia_astrometry_archive.parquet',
+            filters=filters,
+        )
         if table.empty:
             raise LookupError(f'No observations found for mpc numbers {mpc_numbers}')
+
         table = table[TABLE_COLUMNS]
         table = table.sort_values(by='epoch')
 
