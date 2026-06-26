@@ -21,9 +21,6 @@ class DynamicsConfig:
     # Include Yarkovsky acceleration
     yarkovsky_parameter: float = None # m/s^2
 
-    # Kernels
-    kernel_directory: str = 'data/ephemerides/'
-
     # Include solar radiation pressure
     srp_coefficient: float = 0
 
@@ -50,10 +47,6 @@ class DynamicsConfig:
 
 @dataclass(frozen=True)
 class EstimationConfig(DynamicsConfig):
-
-    # Option to load locally
-    load_local: bool = True
-    gaia_archive_directory: str = 'data/SsoObservation/'
 
     # Observation epoch filter
     filter_initial_epoch: float | datetime = -np.inf

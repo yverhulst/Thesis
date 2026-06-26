@@ -31,44 +31,42 @@ KERNELS_TO_LOAD = (
     'de440.bsp',
     'gm_de440.tpc'
 )
+KERNEL_DIRECTORY = 'data/ephemerides/'
+ARCHIVE_DIRECTORY = 'data/SsoObservation/'
 SUN_J2 = 2e-7 # source: Rozelot et al. 2017
+
 
 class EstimationPipeline:
 
     def __init__(self,
                  estimation_configuration: EstimationConfig,
                  mpc_number: int,
-                 query_object: GaiaQuery = None):
+                 custom_gaia_query: GaiaQuery = None,
+                 custom_reference_ephemeris = None):
         """
         Setup the orbit estimation pipeline
 
         Args:
             estimation_configuration: Configuration object
             mpc_number: MPC number of asteroid to run estimation on
-            query_object (GaiaQuery): GaiaQuery object containing observations for mpc_number. If none, loaded internally.
+            custom_gaia_query: GaiaQuery object
+            custom_reference_ephemeris: Ephemeris object.
         """
         self.config = estimation_configuration
         self.mpc_number = mpc_number
+        self.global_frame_origin = 'SSB'
+        self.global_frame_orientation = 'J2000'
 
-        # Load data
+        self._load_observations(custom_gaia_query)
+        self.epoch_start_buffer = self.gaia_query.epoch_start - self.config.time_buffer
+        self.epoch_end_buffer = self.gaia_query.epoch_end + self.config.time_buffer
+
+        self._load_reference_ephemeris(custom_reference_ephemeris)
         self._load_kernels()
         self._load_perturber_data()
 
-        # Load archive
-        if query_object is not None:
-            if query_object.mpc_numbers != np.array(self.mpc_number):
-                raise ValueError('Query object must contains observations for given mpc number')
-            self.gaia_query = query_object
-        else:
-            self._load_archive()
-        self.gaia_query.filter(self.config.filter_initial_epoch, self.config.filter_final_epoch)
-
-        # Default params
-        self.global_frame_origin = 'SSB'
-        self.global_frame_orientation = 'J2000'
-        self.epoch_start_buffer = self.gaia_query.epoch_start - self.config.time_buffer
-        self.epoch_end_buffer = self.gaia_query.epoch_end + self.config.time_buffer
         self._state_transition_interface = None # Necessary for covariance propagation
+
 
     @property
     def observation_table(self):
@@ -80,27 +78,52 @@ class EstimationPipeline:
         """
         Load the JPL DE440 kernels
         """
-        dir = self.config.kernel_directory
-
         # Load
         for kernel in KERNELS_TO_LOAD:
-            spice.load_kernel(dir + kernel)
+            spice.load_kernel(KERNEL_DIRECTORY + kernel)
 
-    def _load_archive(self):
-        """
-        Load Gaia archive for asteroid MPC number
-        """
-        gaia_query = GaiaQuery()
-        # Load data locally
-        if self.config.load_local:
-            dir = self.config.gaia_archive_directory
-            gaia_query.retrieve_data_locally(mpc_numbers=[self.mpc_number],
-                                             file_path=dir)
-        # Load from astroquery
-        else:
-            gaia_query.retrieve_data(mpc_numbers=[self.mpc_number])
+    def _load_observations(self,
+                           query_object):
+        """Helper function to load observations and set GaiaQuery attribute"""
+        # Validate custom query object:
+        if query_object is not None:
+            if query_object.mpc_numbers != np.array(self.mpc_number):
+                raise ValueError('Query object must contains observations for given mpc number')
 
-        self.gaia_query = gaia_query
+        else: # Load new Gaia query object
+            query_object = GaiaQuery()
+            query_object.retrieve_data_locally(self.mpc_number,
+                                               ARCHIVE_DIRECTORY)
+
+        query_object.filter( # Filter by epochs
+            self.config.filter_initial_epoch,
+            self.config.filter_final_epoch
+        )
+        self.gaia_query = query_object
+
+
+    def _load_reference_ephemeris(self,
+                                  ephemeris_settings):
+        """Helper function to load reference ephemeris settings"""
+        # Validate custom reference ephemeris
+        if ephemeris_settings is not None:
+            pass #TODO
+
+        else: # Load reference ephemeris from JPL Horizons
+            query = HorizonsQuery(
+                query_id=f'{self.mpc_number};',
+                location='@SSB',
+                epoch_start=self.epoch_start_buffer,
+                epoch_end=self.epoch_end_buffer,
+                epoch_step=f'{self.config.asteroid_ephemeris_step_size}m',
+                extended_query=True
+            )
+            ephemeris_settings = query.create_ephemeris_tabulated(
+                self.global_frame_origin, self.global_frame_orientation
+            )
+
+        self.reference_ephemeris = ephemeris_settings
+
 
     def _load_perturber_data(self):
         """
@@ -230,19 +253,7 @@ class EstimationPipeline:
 
         # Add asteroids own ephemeris for computation of corrections and its initial state.
         body_settings.add_empty_settings(str(self.mpc_number))
-
-        query = HorizonsQuery(
-            query_id=f'{self.mpc_number};',
-            location='@SSB',
-            epoch_start=self.epoch_start_buffer - 3600, # to prevent errors when retrieving initial state
-            epoch_end=self.epoch_end_buffer,
-            epoch_step=f'{self.config.asteroid_ephemeris_step_size}m',
-            extended_query=True
-        )
-        ephemeris_tabulated = query.create_ephemeris_tabulated(
-            self.global_frame_origin, self.global_frame_orientation
-        )
-        body_settings.get(str(self.mpc_number)).ephemeris_settings = ephemeris_tabulated
+        body_settings.get(str(self.mpc_number)).ephemeris_settings = self.reference_ephemeris
         body_settings.get(str(self.mpc_number)).gravity_field_settings = environment_setup.gravity_field.central(0)
 
         return environment_setup.create_system_of_bodies(body_settings)
@@ -384,11 +395,17 @@ class EstimationPipeline:
         # Estimation epoch halfway through observation arc
         estimation_epoch = (self.epoch_start_buffer + self.epoch_end_buffer) / 2
 
-        # Retrieve initial guess from JPL Horizons
-        horizons_query = HorizonsQuery(query_id=f'{self.mpc_number};',
-                                       location='@SSB' if self.config.propagation_origin == 'SSB' else '@10',
-                                       epoch_list = [estimation_epoch])
-        initial_state_guess = horizons_query.cartesian(self.global_frame_orientation)[0,1:]
+        # Retrieve initial guess from reference ephemeris
+        initial_state_guess = bodies.get(str(self.mpc_number)).ephemeris.cartesian_state(estimation_epoch)
+        if self.config.propagation_origin != 'SSB': # Translate to propagation origin
+            origin_state = spice.get_body_cartesian_state_at_epoch(
+                self.config.propagation_origin,
+                'SSB',
+                'J2000',
+                'NONE',
+                estimation_epoch,
+            )
+            initial_state_guess -= origin_state
 
         # Set up termination condition
         termination_forward = propagation_setup.propagator.time_termination(self.epoch_end_buffer)
