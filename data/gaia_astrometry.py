@@ -71,7 +71,7 @@ class GaiaQuery:
         """
         Which asteroid MPC numbers appear in the observations table
         """
-        return pd.unique(self.observation_table['number_mp'])
+        return pd.unique(self._table['number_mp'])
 
     def copy(self):
         """
@@ -81,6 +81,30 @@ class GaiaQuery:
             GaiaQuery: Deep copy of the object
         """
         return copy.deepcopy(self)
+
+    def copy_for_mpc(self,
+                     mpc_numbers: int|list|tuple):
+        """
+        Return a copy of the query object for a selection of asteroids. Can be useful to create multiple query
+        objects of individual asteroids without calling retrieve_data every time.
+
+        Args:
+            mpc_numbers (list): MPC numbers to keep in copy
+
+        Returns:
+            GaiaQuery: Copy containing only data for mpc_numbers given
+        """
+        if isinstance(mpc_numbers, int):
+            mpc_numbers = [mpc_numbers]
+
+        if any(m not in self.mpc_numbers for m in mpc_numbers):
+            raise ValueError('Requested MPC numbers are not in loaded observation table')
+
+        new = self.copy()
+        new._table = new._table.query('number_mp in @mpc_numbers')
+        new._measurement_covariance = {}
+
+        return new
 
     def to_tudat(self,
                  bodies: SystemOfBodies):

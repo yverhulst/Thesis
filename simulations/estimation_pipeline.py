@@ -37,21 +37,31 @@ class EstimationPipeline:
 
     def __init__(self,
                  estimation_configuration: EstimationConfig,
-                 mpc_number: int):
+                 mpc_number: int,
+                 query_object: GaiaQuery = None):
         """
         Setup the orbit estimation pipeline
 
         Args:
             estimation_configuration: Configuration object
             mpc_number: MPC number of asteroid to run estimation on
+            query_object (GaiaQuery): GaiaQuery object containing observations for mpc_number. If none, loaded internally.
         """
         self.config = estimation_configuration
         self.mpc_number = mpc_number
 
         # Load data
         self._load_kernels()
-        self._load_archive()
         self._load_perturber_data()
+
+        # Load archive
+        if query_object is not None:
+            if query_object.mpc_numbers != np.array(self.mpc_number):
+                raise ValueError('Query object must contains observations for given mpc number')
+            self.gaia_query = query_object
+        else:
+            self._load_archive()
+        self.gaia_query.filter(self.config.filter_initial_epoch, self.config.filter_final_epoch)
 
         # Default params
         self.global_frame_origin = 'SSB'
@@ -89,12 +99,6 @@ class EstimationPipeline:
         # Load from astroquery
         else:
             gaia_query.retrieve_data(mpc_numbers=[self.mpc_number])
-
-        # Filter by epochs
-        gaia_query.filter(
-            epoch_start = self.config.filter_initial_epoch,
-            epoch_end = self.config.filter_final_epoch
-        )
 
         self.gaia_query = gaia_query
 
