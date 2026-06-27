@@ -239,7 +239,7 @@ class GaiaOrbits:
 
         # Uncertainty in semi major axis
         cov_stacked = np.vstack(table['orbital_elements_var_covar_matrix'])
-        table['sigma_a'] = cov_stacked[0:-1:6, 0]
+        table['sigma_a'] = np.sqrt(cov_stacked[0:-1:6, 0])
 
         return table
 
