@@ -2,7 +2,7 @@
 import pytest
 from Code.simulations.outlier_rejection import EstimatorWithOutlierRejection
 import numpy as np
-from Code.simulations.estimation_pipeline import EstimationPipeline
+from Code.simulations.estimation import Estimation
 from Code.simulations.config import EstimationConfig
 from Code.validation.utils import get_jpl_sbdb_covariance, cartesian_to_cometary_elements, covariance_cartesian_to_cometary,MU_SUN
 from Code.postprocessing.helpers import interpolate_state_history
@@ -230,7 +230,7 @@ def estimation_results(request):
     # Setup estimation
     estimation_config = EstimationConfig(propagation_origin='Sun')# Sun because we want to obtain Heliocentric elements
 
-    estimation = EstimationPipeline(estimation_config, mpc_number)
+    estimation = Estimation(estimation_config, mpc_number)
     estimation_results = estimation.run_estimation()
 
     # Get epoch of JPL covariance

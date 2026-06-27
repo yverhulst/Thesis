@@ -1,0 +1,285 @@
+from tudatpy.dynamics import environment_setup
+from tudatpy.dynamics import propagation_setup
+from tudatpy.constants import ASTRONOMICAL_UNIT
+import numpy as np
+import pandas as pd
+from tudatpy.astro.element_conversion import j2000_to_eclipj2000
+from tudatpy.interface import spice
+from simulations.config import DynamicsConfig
+
+# SPICE kernels, in order:
+KERNELS_TO_LOAD = (
+    'jup348.bsp',
+    'mar099s.bsp',
+    'naif0012.tls',
+    'nep097.bsp',
+    'pck00011.tpc',
+    'plu060.bsp',
+    'sat459.bsp',
+    'sb441-n373.bsp',
+    'ura111xl-799.bsp',
+    'de440.bsp',
+    'gm_de440.tpc'
+)
+KERNEL_DIRECTORY = 'data/ephemerides/'
+PERTURBER_DATA_DIRECTORY = 'data/ephemerides/'
+SUN_J2 = 2e-7 # source: Rozelot et al. 2017
+
+class DynamicsBuilder:
+
+    def __init__(self,
+                 config: DynamicsConfig,
+                 mpc_number: int):
+        """
+        Class that builds the prerequisites for estimation/propagation
+
+        Args:
+            config (DynamicsConfig): Configuration object containing settings for dynamics
+            mpc_number (int): MPC number of asteroid that is propagated/estimated
+        """
+        self.config = config
+        self.mpc_number = mpc_number
+        self.global_frame_origin = 'SSB'
+        self.global_frame_orientation = 'J2000'
+        self._load_kernels()
+        self._load_perturber_data()
+
+    def _load_kernels(self):
+        """
+        Load the JPL DE440 kernels
+        """
+        for kernel in KERNELS_TO_LOAD:
+            spice.load_kernel(KERNEL_DIRECTORY + kernel)
+
+    def _load_perturber_data(self):
+        """
+        Load perturber asteroid data including names and masses
+        Returns:
+
+        """
+        # Load into dataframe
+        dir = PERTURBER_DATA_DIRECTORY + 'sb441gm.txt'
+        perturbers = pd.read_csv(dir,
+                                 delimiter=' ',
+                                 names=['designation', 'mpc_number', 'spkid', 'gm'],)
+        perturbers['gm'] *= ASTRONOMICAL_UNIT ** 3 / 86400 ** 2  # Convert to SI
+        self.perturber_data = perturbers
+
+
+    def build_system_of_bodies(self,
+                               gaia_ephemeris_settings = None,
+                               body_reference_ephemeris_settings = None,):
+        """
+        Build SystemOfBodies object
+
+        Args:
+            gaia_ephemeris_settings: If given, add Gaia and its ephemeris to bodies
+            body_reference_ephemeris_settings: If given, add reference ephemeris to propagated/estimated body
+
+        Returns:
+            SystemOfBodies: SystemOfBodies object
+        """
+        # Planets, pluto and moon
+        main_bodies = [
+            "Sun",
+            "Mercury",
+            "Venus",
+            "Earth",
+            "Moon",
+            "Mars",
+            "Jupiter",
+            "Saturn",
+            "Uranus",
+            "Neptune",
+            "Pluto"
+        ]
+        # Define planetary barycenters
+        barycenters = [
+            'Mercury Barycenter',
+            'Venus Barycenter',
+            'Mars Barycenter',
+            'Jupiter Barycenter',
+            'Saturn Barycenter',
+            'Uranus Barycenter',
+            'Neptune Barycenter',
+            'Pluto Barycenter'
+        ]
+
+        body_settings = environment_setup.get_default_body_settings(
+            main_bodies, self.global_frame_origin, self.global_frame_orientation  # Retrieves ephemeris from Spice
+        )
+
+        # Add barycenters of major planets to be used for propagation
+        for body in barycenters:
+            body_settings.add_empty_settings(body)
+            body_settings.get(body).gravity_field_settings = environment_setup.gravity_field.central_spice(body)
+            body_settings.get(body).ephemeris_settings = environment_setup.ephemeris.direct_spice(
+                self.global_frame_origin, self.global_frame_orientation, body
+            )
+
+        # Reset grav. parameter to correspond with those from DE440 ephemeris
+        for body in main_bodies:
+            body_settings.get(body).gravity_field_settings = environment_setup.gravity_field.central_spice(
+                body
+            )
+
+        # Add sun J2 term
+        if self.config.sun_j2:
+            body_settings.get('Sun').rotation_model_settings = environment_setup.rotation_model.spice(
+                self.global_frame_orientation,
+                'Sun frame',
+                'IAU_Sun'
+            )
+            sun_c20_norm = -SUN_J2 / np.sqrt(5)
+            body_settings.get('Sun').gravity_field_settings = environment_setup.gravity_field.spherical_harmonic(
+                spice.get_body_gravitational_parameter('Sun'),
+                spice.get_average_radius('Sun'),
+                normalized_cosine_coefficients=np.array((1, 0, sun_c20_norm)).reshape(-1, 1),
+                normalized_sine_coefficients=np.array((1, 0, 0)).reshape(-1, 1),
+                associated_reference_frame='Sun frame'
+            )
+
+        # Add perturbers
+        if self.config.small_body_perturbations != 0:
+
+            # Option 1: first 16 bodies, option 2: all 373 bodies
+            max_idx = 16 if self.config.small_body_perturbations == 1 else len(self.perturber_data)
+
+            for i in range(max_idx):
+
+                designation, mpc_number, spkid, gm = self.perturber_data.iloc[i]
+
+                if int(mpc_number) == self.mpc_number:
+                    continue  # Body is being estimated
+
+                body_settings.add_empty_settings(designation)
+
+                # Add ephemeris from Spice kernels (SB441 dataset)
+                body_settings.get(designation).ephemeris_settings = environment_setup.ephemeris.direct_spice(
+                    self.global_frame_origin, self.global_frame_orientation, str(spkid))
+
+                # Add mass from SB441 dataset
+                body_settings.get(designation).gravity_field_settings = environment_setup.gravity_field.central(
+                    gravitational_parameter=gm
+                )
+
+        # Add ring model
+        if self.config.small_body_perturbations == 3:
+            body_settings.add_empty_settings('Main-belt remaining mass')
+            gm = 3.4e-11 * spice.get_body_gravitational_parameter('Sun')
+            radius = 3.165 * ASTRONOMICAL_UNIT
+            body_settings.get(
+                'Main-belt remaining mass').gravity_field_settings = environment_setup.gravity_field.ring_model(
+                gm, radius, 'Ring', True
+            )
+            body_settings.get(
+                'Main-belt remaining mass').rotation_model_settings = environment_setup.rotation_model.constant_rotation_model(
+                'J2000',
+                'Ring',
+                j2000_to_eclipj2000(),
+            )
+            body_settings.get('Main-belt remaining mass').ephemeris_settings = environment_setup.ephemeris.constant(
+                np.zeros(6), self.global_frame_origin, self.global_frame_orientation
+            )
+
+        # Add asteroid
+        body_settings.add_empty_settings(str(self.mpc_number))
+        body_settings.get(str(self.mpc_number)).gravity_field_settings = environment_setup.gravity_field.central(0)
+
+        if body_reference_ephemeris_settings is not None:
+            body_settings.get(str(self.mpc_number)).ephemeris_settings = body_reference_ephemeris_settings
+
+        # Add Gaia spacecraft
+        body_settings.add_empty_settings('Gaia')
+
+        if gaia_ephemeris_settings is not None:
+            body_settings.get('Gaia').ephemeris_settings = gaia_ephemeris_settings
+
+        return environment_setup.create_system_of_bodies(body_settings)
+
+
+    def build_propagator_settings(self,
+                                  bodies,
+                                  initial_state,
+                                  initial_time,
+                                  termination_condition):
+        """
+        Build the propagator settings
+
+        Args:
+            bodies:
+
+        Returns:
+
+        """
+        central_bodies = [self.config.propagation_origin]
+        bodies_to_propagate = [str(self.mpc_number)]
+
+        # Define gravitational acceleration of main bodies
+        gravity_main_bodies = ['Sun',
+                               'Mercury Barycenter',
+                               'Venus Barycenter',
+                               'Earth',
+                               'Moon',
+                               'Mars Barycenter',
+                               'Jupiter Barycenter',
+                               'Saturn Barycenter',
+                               'Uranus Barycenter',
+                               'Neptune Barycenter',
+                               'Pluto Barycenter', ]
+
+        if self.config.relativistic_eom in (0, 1):  # Point mass gravity type
+            accelerations = {
+                body: [propagation_setup.acceleration.point_mass_gravity()]
+                for body in gravity_main_bodies
+            }
+            if self.config.sun_j2:
+                accelerations['Sun'] = [propagation_setup.acceleration.spherical_harmonic_gravity(2, 0)]
+
+            if self.config.relativistic_eom == 1:  # Schwarzschild term for sun
+                accelerations['Sun'] += [propagation_setup.acceleration.relativistic_correction(
+                    use_schwarzschild=True, use_de_sitter=False, use_lense_thirring=False
+                )]
+
+        else:  # EIH type
+            accelerations = {
+                body: [propagation_setup.acceleration.einstein_infeld_hofmann()]
+                for body in gravity_main_bodies
+            }
+
+        # Add gravitational perturbations from asteroid perturbers
+        perturbing_bodies = list(set(self.perturber_data.designation) & set(bodies.list_of_bodies()))
+        for body in perturbing_bodies:
+            accelerations[body] = [propagation_setup.acceleration.point_mass_gravity()]
+
+        if self.config.small_body_perturbations == 3:
+            accelerations['Main-belt remaining mass'] = [propagation_setup.acceleration.ring_gravity()]
+
+        # Create acceleration model
+        acceleration_settings = {str(self.mpc_number): accelerations}
+
+        acceleration_models = propagation_setup.create_acceleration_models(
+            bodies, acceleration_settings, bodies_to_propagate, central_bodies
+        )
+
+        if self.config.fixed_timestep: # Use fixed Runge-Kutta
+            integrator_settings = propagation_setup.integrator.runge_kutta_fixed_step(
+                time_step = self.config.fixed_timestep,
+                coefficient_set = self.config.integrator_coefficient_set
+            )
+        else: # Use variable-step
+            raise NotImplementedError
+
+        propagator_settings = propagation_setup.propagator.translational(
+            central_bodies=central_bodies,
+            acceleration_models=acceleration_models,
+            bodies_to_integrate=bodies_to_propagate,
+            initial_states=initial_state,
+            initial_time=initial_time,
+            integrator_settings=integrator_settings,
+            termination_settings=termination_condition,
+        )
+
+        return propagator_settings
+
+

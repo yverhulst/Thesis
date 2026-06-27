@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from tudatpy.dynamics.propagation_setup.integrator import CoefficientSets
 import numpy as np
+from tudatpy.astro.time_representation import DateTime
 
 
 @dataclass(frozen=True)
@@ -13,7 +14,6 @@ class DynamicsConfig:
 
     # Use small body perturbations.  0: None, 1: 16 massive main belt, 2: all, 3: ring
     small_body_perturbations: int = 1
-    perturber_data_directory: str = 'data/ephemerides/'
 
     # Include sun J2 term (only possible without EIH formulation)
     sun_j2: bool = False
@@ -35,12 +35,12 @@ class DynamicsConfig:
 
     def __post_init__(self):
         """Input validation"""
-        input_validation = [
+        input_validation = (
             self.relativistic_eom in [0,1,2],
             self.small_body_perturbations in [0,1,2,3],
             self.propagation_origin in ['SSB', 'Sun'],
             not (self.sun_j2 and self.relativistic_eom == 2)
-        ]
+        )
         if not all(input_validation):
             raise ValueError('Input error DynamicsConfig')
 
@@ -48,9 +48,9 @@ class DynamicsConfig:
 @dataclass(frozen=True)
 class EstimationConfig(DynamicsConfig):
 
-    # Observation epoch filter
-    filter_initial_epoch: float | datetime = -np.inf
-    filter_final_epoch: float | datetime = np.inf
+    # Define observational arc
+    observation_start: float = DateTime(2014, 7, 26, 0, 0, 0).epoch()
+    observation_end: float = DateTime(2020, 1, 20, 0, 0, 0).epoch()
 
     # Correct photocenter
     correct_photocenter: bool = True
@@ -69,27 +69,20 @@ class EstimationConfig(DynamicsConfig):
     # Gaia ephemeris type. False = barycentric, True = geocentric
     gaia_geocentric: bool = True
 
-    # Estimation time buffer (s)
-    time_buffer: float = 31 * 86400
-
     # Outlier rejection
     chi2_recovery: float = 24
     chi2_rejection: float = 25
     outlier_rejection_start_tol: float = 1e-8
     maximum_iterations: int = 30
 
-    # Step size for retrieving asteroids own reference ephemeris
-    asteroid_ephemeris_step_size: float = 12 * 60 # Minutes
-
-
     def __post_init__(self):
         """Input validation"""
-        input_validation = [
+        input_validation = (
             self.light_bending_bodies in [0,1,2],
             self.light_time_correction_type in [0,1,2],
             self.light_time_correction_bodies in [0,1],
-            self.time_buffer > 0
-        ]
+            self.observation_start < self.observation_end,
+        )
         super().__post_init__()
         if not all(input_validation):
             raise ValueError('Input error EstimationConfig')
