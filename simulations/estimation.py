@@ -13,7 +13,7 @@ from Code.postprocessing.helpers import rms, reduced_chi2, residuals_radec_to_al
 from Code.simulations.helpers import DynamicsBuilder
 from tudatpy.dynamics.environment_setup.ephemeris import tabulated,  EphemerisSettings
 
-ARCHIVE_DIRECTORY = 'data/SsoObservation/'
+ARCHIVE_DIRECTORY = 'data/SsoObservation/gaia_astrometry_archive.parquet'
 
 class Estimation:
 
@@ -50,7 +50,7 @@ class Estimation:
         """Make the GaiaQuery object and retrieve data"""
 
         query_object = GaiaQuery()
-        query_object.retrieve_data_locally(self.mpc_number,
+        query_object.retrieve_data_locally([self.mpc_number],
                                            ARCHIVE_DIRECTORY)
 
         return query_object
