@@ -48,7 +48,7 @@ class Estimation:
 
     def _load_observations(self):
         """Make the GaiaQuery object and retrieve data"""
-
+        print("Loading observations...")
         query_object = GaiaQuery()
         query_object.retrieve_data_locally([self.mpc_number],
                                            ARCHIVE_DIRECTORY)
@@ -58,6 +58,7 @@ class Estimation:
 
     def _load_reference_ephemeris(self,):
         """Loads reference ephemeris for asteroid from Horizons"""
+        print('Loading reference ephemeris from JPL Horizons...')
         step_size = 12 * 60
         buffer = 2 * 30 * 86400
         start_time = self.config.observation_start - buffer
@@ -174,13 +175,15 @@ class Estimation:
 
     def _get_results(self,
                      pod_output,
-                     estimator) -> EstimationResults:
+                     estimator,
+                     estimation_epoch) -> EstimationResults:
         """
         Build the EstimationResults object from estimation output
 
         Args:
             pod_output: EstimationAnalysisOutput object
             estimator: EstimatorWithOutlierRejection object
+            estimation_epoch (float): Epoch at which parameters were estimated.
         """
         observation_epochs = self.observation_table.epoch.to_numpy()
         residuals = pod_output.residual_history[:, 0]  # is 2N x 1 since iterations are handled externally
@@ -214,6 +217,7 @@ class Estimation:
             'final_propagation_epoch': propagation_epochs[-1],
             'estimation_converged': estimator.converged,
             'iterations_performed': estimator.iterations_performed,
+            'estimation_epoch': estimation_epoch,
         }
 
         results = EstimationResults(
@@ -299,12 +303,12 @@ class Estimation:
             iterations=self.config.maximum_iterations,
             starting_tolerance = self.config.outlier_rejection_start_tol
         )
-
+        print('Starting estimation...\n')
         pod_output = estimator.perform_estimation()
-
+        print('\nFinished estimation')
         # Save outputs
         self._state_transition_interface = estimator.estimator.state_transition_interface
-        results = self._get_results(pod_output, estimator)
+        results = self._get_results(pod_output, estimator, estimation_epoch)
 
         return results
 
