@@ -257,15 +257,6 @@ class Estimation:
 
         # Retrieve initial guess from reference ephemeris
         initial_state_guess = bodies.get(str(self.mpc_number)).ephemeris.cartesian_state(estimation_epoch)
-        if self.config.propagation_origin != 'SSB':  # Translate to propagation origin
-            origin_state = spice.get_body_cartesian_state_at_epoch(
-                self.config.propagation_origin,
-                'SSB',
-                'J2000',
-                'NONE',
-                estimation_epoch,
-            )
-            initial_state_guess -= origin_state
 
         # Set up termination condition
         buffer = 2 * 30 * 86400 # 2 months

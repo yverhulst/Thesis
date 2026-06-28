@@ -179,7 +179,7 @@ class DynamicsBuilder:
                 j2000_to_eclipj2000(),
             )
             body_settings.get('Main-belt remaining mass').ephemeris_settings = environment_setup.ephemeris.constant(
-                np.zeros(6), self.global_frame_origin, self.global_frame_orientation
+                np.zeros(6), 'Sun', self.global_frame_orientation
             )
 
         # Add asteroid
@@ -212,7 +212,7 @@ class DynamicsBuilder:
         Returns:
 
         """
-        central_bodies = [self.config.propagation_origin]
+        central_bodies = [self.global_frame_origin]
         bodies_to_propagate = [str(self.mpc_number)]
 
         # Define gravitational acceleration of main bodies

@@ -5,7 +5,7 @@ import numpy as np
 from Code.simulations.estimation import Estimation
 from Code.simulations.config import EstimationConfig
 from Code.validation.utils import get_jpl_sbdb_covariance, cartesian_to_cometary_elements, covariance_cartesian_to_cometary,MU_SUN
-from Code.postprocessing.helpers import interpolate_state_history
+from Code.postprocessing.helpers import interpolate_state_history, translate_state_history
 from tudatpy.astro.time_representation import modified_julian_day_to_julian_day
 
 def test_weight_matrix_properties():
@@ -228,7 +228,7 @@ def estimation_results(request):
     mpc_number = request.param
 
     # Setup estimation
-    estimation_config = EstimationConfig(propagation_origin='Sun')# Sun because we want to obtain Heliocentric elements
+    estimation_config = EstimationConfig()
 
     estimation = Estimation(estimation_config, mpc_number)
     estimation_results = estimation.run_estimation()
@@ -237,13 +237,14 @@ def estimation_results(request):
     epoch_jpl, _, _ = get_jpl_sbdb_covariance(mpc_number)
 
     # Get state at JPL epoch and convert to cometary elements
-    state = interpolate_state_history(estimation_results.state_history, [epoch_jpl])[0,1:]
-    elements_estimation = cartesian_to_cometary_elements(state, epoch_jpl)
+    state = interpolate_state_history(estimation_results.state_history, [epoch_jpl])
+    state_heliocentric = translate_state_history(state, 'Sun')[0,1:]
+    elements_estimation = cartesian_to_cometary_elements(state_heliocentric, epoch_jpl)
 
     # Propagate covariance to epoch and convert to cometary elements
     cov_estimation_cart = estimation.propagate_covariance([epoch_jpl], estimation_results.parameter_covariance)
     cov_estimation_cart = cov_estimation_cart[epoch_jpl]
-    cov_estimation = covariance_cartesian_to_cometary(cov_estimation_cart, state, epoch_jpl)
+    cov_estimation = covariance_cartesian_to_cometary(cov_estimation_cart, state_heliocentric, epoch_jpl)
 
     return elements_estimation, cov_estimation, mpc_number
 

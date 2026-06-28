@@ -10,7 +10,7 @@ from tudatpy.astro.time_representation import DateTime
 class DynamicsConfig:
 
     # Use relativistic dynamics. 0: No perturbation; 1: Schwarzschild term from sun; 2:Full EIH for major planets
-    relativistic_eom: int = 1
+    relativistic_eom: int = 2
 
     # Use small body perturbations.  0: None, 1: 16 massive main belt, 2: all, 3: ring
     small_body_perturbations: int = 1
@@ -30,15 +30,11 @@ class DynamicsConfig:
     integrator_rtol: float = None
     integrator_atol: float = None
 
-    # Origin of propagation (only relevant for propagation results)
-    propagation_origin:str = 'SSB'
-
     def __post_init__(self):
         """Input validation"""
         input_validation = (
             self.relativistic_eom in [0,1,2],
             self.small_body_perturbations in [0,1,2,3],
-            self.propagation_origin in ['SSB', 'Sun'],
             not (self.sun_j2 and self.relativistic_eom == 2)
         )
         if not all(input_validation):
