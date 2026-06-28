@@ -92,39 +92,23 @@ class GaiaOrbits:
         self._table = table
 
     def retrieve_data_locally(self,
-                              files_dir: Path | str,
+                              archive_file_path: Path | str,
                               mpc_numbers: int | list | tuple = None,):
         """
-        Mirrors retrieve_data, but retrieves from local files. Unlike retrieve_data, mpc_numbers can be empty in which
-        case all data for all objects is retreived.
+        Retrieve orbit data locally from .parquet file. Mirrors retrieve_data, but mpc_numbers can be empty, in which
+        case all data is retrieved.
 
         Args:
+            archive_file_path (Path | str): Path to the archive .parquet file.
             mpc_numbers (int, list, tuple): MPC numbers to retrieve orbits for. If none, select all objects in catalog
-            files_dir (Path, str): Directory with local SsoSource files
 
         Returns:
             None
         """
         if isinstance(mpc_numbers, int): # Convert single mpc to list
             mpc_numbers = [mpc_numbers]
-        files_dir = Path(files_dir)
 
-        try:
-            table = pd.read_parquet(files_dir / 'gaia_source.parquet')
-
-        except FileNotFoundError:
-            table = pd.DataFrame()
-
-            for i in range(20):
-                print(f'Loading file number {i}/19...')
-                file_number = str(i) if i >= 10 else '0' + str(i)
-                file_name = 'SsoSource_' + file_number + '.csv'
-                table_chunk = pd.read_csv(files_dir / file_name,
-                                          comment='#')
-                table = pd.concat([table, table_chunk], ignore_index=True)
-
-            # Cache for future calls
-            table.to_parquet(files_dir / 'gaia_source.parquet')
+        table = pd.read_parquet(archive_file_path)
 
         table = table[COLUMNS_TO_SELECT]
         if mpc_numbers is not None: # Filter out MPC numbers
@@ -147,6 +131,37 @@ class GaiaOrbits:
         table = self._add_orbital_elements(table)
         table = self._add_convenience_columns(table)
         self._table = table
+
+    @staticmethod
+    def generate_parquet(archive_dir: Path | str,
+                         dir_to_save: Path | str,):
+        """
+        Generate a parquet file from CSV files
+
+        Args:
+            archive_dir (Path | str): Path to the archive directory
+            dir_to_save (Path | str): Path to the directory to save the parquet file
+
+        Returns:
+            None
+        """
+        print('Loading archive from CSV files...\n')
+
+        table = pd.DataFrame()
+
+        for i in range(20):
+            # Get file path
+            print(f'Loading file number {i}/19...')
+            file_number = str(i) if i >= 10 else '0' + str(i)
+            file_name = 'SsoSource_' + file_number + '.csv'
+            csv_file = Path(archive_dir) / file_name
+            # Concatenate into one table
+            table_chunk = pd.read_csv(csv_file,
+                                      comment='#')
+            table = pd.concat([table, table_chunk], ignore_index=True)
+
+        # Save into parquet
+        table.to_parquet(Path(dir_to_save) / 'gaia_source_archive.parquet')
 
     def _to_tudat_format(self,
                          table):
