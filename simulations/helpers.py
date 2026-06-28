@@ -22,7 +22,7 @@ KERNELS_TO_LOAD = (
     'gm_de440.tpc'
 )
 KERNEL_DIRECTORY = 'data/ephemerides/'
-PERTURBER_DATA_DIRECTORY = 'data/ephemerides/'
+PERTURBER_FILE = 'data/ephemerides/sb441gm.txt'
 SUN_J2 = 2e-7 # source: Rozelot et al. 2017
 
 class DynamicsBuilder:
@@ -58,8 +58,7 @@ class DynamicsBuilder:
 
         """
         # Load into dataframe
-        dir = PERTURBER_DATA_DIRECTORY + 'sb441gm.txt'
-        perturbers = pd.read_csv(dir,
+        perturbers = pd.read_csv(PERTURBER_FILE,
                                  delimiter=' ',
                                  names=['designation', 'mpc_number', 'spkid', 'gm'],)
         perturbers['gm'] *= ASTRONOMICAL_UNIT ** 3 / 86400 ** 2  # Convert to SI
@@ -163,7 +162,7 @@ class DynamicsBuilder:
                     gravitational_parameter=gm
                 )
 
-        # Add ring model
+        # Add ring model as ring in ecliptic x-y plane centered on the sun
         if self.config.small_body_perturbations == 3:
             body_settings.add_empty_settings('Main-belt remaining mass')
             gm = 3.4e-11 * spice.get_body_gravitational_parameter('Sun')

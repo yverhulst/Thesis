@@ -22,16 +22,16 @@ class Propagation:
         self.config = dynamics_configuration
         self.mpc_number = mpc_number
 
-    def propagate_forwards(self,
-                           initial_time: float,
-                           initial_state: np.ndarray,
-                           termination_time: float,) -> dict:
+    def propagate(self,
+                  initial_time: float,
+                  initial_state: np.ndarray,
+                  termination_time: float, ) -> dict:
         """
-        Propagate state forwards in time
+        Propagate state forwards or backwards in time depending on times given.
 
         Args:
             initial_time (float): Time corresponding to initial state
-            initial_state (np.ndarray): Initial state vector
+            initial_state (np.ndarray): Initial state vector (barycentric J2000)
             termination_time (float): Termination time
 
         Returns:
@@ -39,8 +39,10 @@ class Propagation:
         """
         builder = DynamicsBuilder(self.config, self.mpc_number)
 
+        # Build bodies
         bodies = builder.build_system_of_bodies()
 
+        # Build propagator settings
         propagation_settings = builder.build_propagator_settings(
             bodies,
             initial_state,
@@ -48,15 +50,12 @@ class Propagation:
             propagation_setup.propagator.time_termination(termination_time),
         )
 
+        # Perform simulation
         dynamics_simulator = simulator.create_dynamics_simulator(bodies, propagation_settings)
-
         state_history = dynamics_simulator.propagation_results.state_history
 
         return state_history
 
-    def propagate_backwards(self,):
-
-        raise NotImplementedError
 
     def propagate_non_sequentially(self,
                                    initial_time: float,
@@ -68,17 +67,22 @@ class Propagation:
 
         Args:
             initial_time (float): Time corresponding to initial state
-            initial_state (np.ndarray): Initial state vector
+            initial_state (np.ndarray): Initial state vector (barycentric J2000)
             termination_time_forward (float): Forwards termination time
             termination_time_backward (float): Backwards termination time
 
         Returns:
             dict: State history
         """
+        if not (termination_time_backward < initial_time < termination_time_forward):
+            raise ValueError('Initial time must be between termination times for non-sequential propagation')
+
         builder = DynamicsBuilder(self.config, self.mpc_number)
 
+        # Build bodies
         bodies = builder.build_system_of_bodies()
 
+        # Build propagation settings
         termination_condition_forwards = propagation_setup.propagator.time_termination(termination_time_forward)
         termination_condition_backwards = propagation_setup.propagator.time_termination(termination_time_backward)
         termination_condition = propagation_setup.propagator.non_sequential_termination(
@@ -92,8 +96,8 @@ class Propagation:
             termination_condition
         )
 
+        # Perform simulation
         dynamics_simulator = simulator.create_dynamics_simulator(bodies, propagation_settings)
-
         state_history = dynamics_simulator.propagation_results.state_history
 
         return state_history
@@ -101,39 +105,42 @@ class Propagation:
 
 def generate_reference_ephemeris_from_propagation(config: DynamicsConfig,
                                                   mpc_number: int,
-                                                  orbit_table: pd.DataFrame,) -> dict:
+                                                  reference_epoch: float,
+                                                  reference_state: np.ndarray) -> dict:
     """
-    Generate a reference ephemeris for propagation by propagating the state vectors from Gaia DPAC
+    Generate a reference ephemeris for propagation by propagating the state vectors from Gaia DPAC over the FPR
+    observational arc.
 
     Args:
         config (DynamicsConfig): Config to use for the propagation
         mpc_number (int): MPC number of asteroid
-        orbit_table (pd.DataFrame) : table containing state vector elements for asteroid
+        reference_epoch (float): Epoch corresponding to state vector
+        reference_state (np.ndarray): State vector from Gaia archive (Heliocentric J2000)
 
     Returns:
-        dict: Ephemeris as state vector history
+        dict: Ephemeris as state vector history (barycentric J2000)
     """
-    # Get data from Gaia
-    gaia_vals = orbit_table[orbit_table['number_mp'] == mpc_number].iloc[0]
-    initial_epoch, initial_state_heliocentric = gaia_vals['epoch_state_vector'], gaia_vals['h_state_vector']
-
-    # Get sun barycentric state vector
+    # Get sun barycentric state at reference epoch
     spice.load_kernel('data/ephemerides/de440.bsp')
     sun_state_vector = spice.get_body_cartesian_state_at_epoch(
         target_body_name='Sun',
         observer_body_name='SSB',
         reference_frame_name='J2000',
         aberration_corrections='NONE',
-        ephemeris_time=initial_epoch
+        ephemeris_time=reference_epoch
     )
-    initial_state = initial_state_heliocentric + sun_state_vector
+    # Translate heliocentric state to barycentric for propagation
+    initial_state = reference_state + sun_state_vector
 
     # Perform propagation over the Gaia FPR timespan
     prop = Propagation(config, mpc_number)
+
+    # Timespan corresponding to FPR data timespan:
     forwards_time = DateTime(2022, 1, 1, 0, 0, 0).epoch()
     backwards_time = DateTime(2014, 1, 1, 0, 0, 0).epoch()
+
     state_history = prop.propagate_non_sequentially(
-        initial_epoch, initial_state, forwards_time, backwards_time
+        reference_epoch, initial_state, forwards_time, backwards_time
     )
 
     return state_history
