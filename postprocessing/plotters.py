@@ -19,8 +19,8 @@ def plot_residuals_over_time(residuals_array,
         al_ac (bool): If residuals are of type AL/AC (true) or RA/Dec (false)
     """
     # Select accepted and rejected observations
-    residuals_accepted = residuals_array[outlier_rejection_flags] * RAD2MAS
-    residuals_rejected = residuals_array[~outlier_rejection_flags] * RAD2MAS
+    residuals_accepted = residuals_array[outlier_rejection_flags]
+    residuals_rejected = residuals_array[~outlier_rejection_flags]
 
     epoch_in_yrs = lambda epoch: epoch / (365.25*86400) + 2000
 
@@ -29,7 +29,7 @@ def plot_residuals_over_time(residuals_array,
 
     axs[0].scatter(
         epoch_in_yrs(residuals_accepted[:, 0]),
-        residuals_accepted[:, 1],
+        residuals_accepted[:, 1] * RAD2MAS,
         marker = 'o',
         color = 'green',
         s = 30,
@@ -38,7 +38,7 @@ def plot_residuals_over_time(residuals_array,
     )
     axs[1].scatter(
         epoch_in_yrs(residuals_accepted[:, 0]),
-        residuals_accepted[:, 2],
+        residuals_accepted[:, 2] * RAD2MAS,
         marker = 'o',
         color = 'green',
         s=30,
@@ -48,7 +48,7 @@ def plot_residuals_over_time(residuals_array,
     if len(residuals_rejected) > 0:
         axs[0].scatter(
             epoch_in_yrs(residuals_rejected[:, 0]),
-            residuals_rejected[:, 1],
+            residuals_rejected[:, 1] * RAD2MAS,
             marker = 'x',
             color = 'red',
             s = 30,
@@ -56,7 +56,7 @@ def plot_residuals_over_time(residuals_array,
         )
         axs[1].scatter(
             epoch_in_yrs(residuals_rejected[:, 0]),
-            residuals_rejected[:, 2],
+            residuals_rejected[:, 2] * RAD2MAS,
             marker = 'x',
             color = 'red',
             s=30,
@@ -136,7 +136,8 @@ def plot_position_diff(state_history1:np.ndarray,
                        rtn : bool = False,
                        norm: bool = False,
                        uncertainty: np.ndarray = None,
-                       sigma_level: float = 3):
+                       sigma_level: float = 3,
+                       title:str = None,):
     """
     Plot position difference betw
 
@@ -190,5 +191,6 @@ def plot_position_diff(state_history1:np.ndarray,
     ax.set_xlabel('Epoch (yr)')
     ax.grid(True)
     ax.legend()
+    ax.set_title(title)
     return ax
 
