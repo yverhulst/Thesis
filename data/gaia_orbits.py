@@ -37,18 +37,20 @@ class GaiaOrbits:
         """
         return self._table.copy()
 
-    def table_for_mpc(self,
-                      mpc_number) -> pd.DataFrame:
+    def get_state_for_mpc(self,
+                          mpc_number: int):
         """
-        Retrieve data for a single MPC number
+        Retrieve state vector from the table for a single MPC number
 
         Args:
             mpc_number (int): Asteroid to retrieve data for
 
         Returns:
-            pd.DataFrame: Filtered dataframe
+            float: epoch,
+            np.ndarray: State vector (heliocentric J2000)
         """
-        return self.table[self.table['number_mp'] == mpc_number].iloc[0]
+        filtered = self.table.query('number_mp == @mpc_number').iloc[0]
+        return filtered.epoch_state_vector, filtered.h_state_vector
 
 
     def retrieve_data(self,
