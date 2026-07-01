@@ -38,6 +38,7 @@ class GaiaQuery:
         """
         self._table = pd.DataFrame() # Holds astrometry and metadata after calling retrieve_data
         self._measurement_covariance = {}
+        self._corrected = False # Indicates if corrections have been applied
 
     @property
     def observation_table(self):
@@ -225,6 +226,9 @@ class GaiaQuery:
         Returns:
             None
         """
+        if self._corrected: # Check if this function has already been used for current object
+            raise RuntimeError('Observations: corrections already applied.')
+
         if not isinstance(mpc_numbers, (list,tuple)):
             mpc_numbers = [mpc_numbers]
 
@@ -250,6 +254,8 @@ class GaiaQuery:
                 light_bending_offsets = relativistic_light_deflection(mpc_number, self.observation_table,
                                                                       bodies, light_deflection)
                 self._table.loc[mask, ['ra', 'dec']] += light_bending_offsets
+
+        self._corrected = True
 
     def retrieve_data(self,
                       mpc_numbers: tuple[int] | list[int],
