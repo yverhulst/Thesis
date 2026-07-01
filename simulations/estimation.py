@@ -293,6 +293,7 @@ class Estimation:
             estimated_parameters=parameter_settings,
             observation_settings=observation_model_settings,
             propagator_settings=propagator_settings,
+            integrate_on_creation=False
         )
         estimator = EstimatorWithOutlierRejection(
             tudat_estimator = tudat_estimator,
