@@ -1,8 +1,5 @@
 """Consolidate dynamics and estimation configuration options"""
 from dataclasses import dataclass
-from datetime import datetime
-from tudatpy.dynamics.propagation_setup.integrator import CoefficientSets
-import numpy as np
 from tudatpy.astro.time_representation import DateTime
 
 
@@ -25,10 +22,7 @@ class DynamicsConfig:
     srp_coefficient: float = 0
 
     # Integrator settings
-    integrator_coefficient_set: CoefficientSets = CoefficientSets.rkf_78
-    fixed_timestep: float = 24 * 3600 # If fixed timestep is given, fixed step integrator is used
-    integrator_rtol: float = None
-    integrator_atol: float = None
+    integrator_option: str = 'benchmark'
 
     def __post_init__(self):
         """Input validation"""
