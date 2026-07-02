@@ -12,7 +12,7 @@ import numpy as np
 import pandas as pd
 from tudatpy.astro.element_conversion import j2000_to_eclipj2000
 from tudatpy.interface import spice
-from simulations.config import DynamicsConfig
+from Code.simulations.config import DynamicsConfig, Integrator, FixedRKF, VariableRKF, ABM
 
 # SPICE kernels, in order:
 KERNELS_TO_LOAD = (
@@ -268,7 +268,41 @@ class DynamicsBuilder:
             bodies, acceleration_settings, bodies_to_propagate, central_bodies
         )
 
-        integrator_settings = INTEGRATOR_OPTIONS[self.config.integrator_option]
+        # Setup integrator
+        integrator_config = self.config.integrator
+        if isinstance(integrator_config, FixedRKF):
+            # Fixed RKF integrator
+            integrator_settings = runge_kutta_fixed_step(
+                integrator_config.step_size,
+                integrator_config.coefficient_set
+            )
+        elif isinstance(integrator_config, VariableRKF): # Variable RKF
+            # Apply tolerances on norm of position and velocity
+            step_size_control = step_size_control_blockwise_scalar_tolerance(
+                block_indices=standard_cartesian_state_element_blocks(6, 7),# 6x6 for variational equations + state column
+                relative_error_tolerance=integrator_config.rtol,
+                absolute_error_tolerance=integrator_config.atol,
+            )
+            validation_settings = step_size_validation(integrator_config.min_step, integrator_config.max_step)
+
+            integrator_settings = runge_kutta_variable_step(
+                integrator_config.initial_step,
+                integrator_config.coefficient_set,
+                step_size_control,
+                validation_settings
+            )
+
+        elif isinstance(integrator_config, ABM):  #Adams-Bashforth-Moulton
+            integrator_settings = adams_bashforth_moulton(
+                integrator_config.initial_step,
+                integrator_config.min_step,
+                integrator_config.max_step,
+                integrator_config.rtol,
+                integrator_config.atol
+            )# Order settings (min = 6, max = 11) and bandwith are default
+
+        else:
+            raise TypeError
 
         propagator_settings = propagation_setup.propagator.translational(
             central_bodies=central_bodies,
@@ -283,96 +317,3 @@ class DynamicsBuilder:
         return propagator_settings
 
 
-def make_rkf_variable_integrator_settings(coefficient_set: CoefficientSets,
-                                         rtol: float,
-                                         atol: float,
-                                         initial_step: float,
-                                         min_step: float,
-                                         max_step: float,):
-    """
-    Make integrator settings for Runge-Kutta integrator. Use blockwise scalar tolerance: errors are calculated over
-    position and velocity blocks
-
-    Args:
-        coefficient_set: coefficient set to use
-        rtol: relative tolerance
-        atol: absolute tolerance
-        initial_step: Initial step size
-        max_step: Maximum step size
-        fixed_timestep: If given, use fixed timestep
-
-    Returns:
-        IntegratorSettings: Integrator settings object
-    """
-    step_size_control = step_size_control_blockwise_scalar_tolerance(
-        block_indices = standard_cartesian_state_element_blocks(6, 7), # 6x6 for variational equations + state column
-        relative_error_tolerance=rtol,
-        absolute_error_tolerance=atol,
-    )
-    validation_settings = step_size_validation(min_step, max_step)
-    integrator_settings = runge_kutta_variable_step(
-        initial_step,
-        coefficient_set,
-        step_size_control,
-        validation_settings,
-    )
-
-    return integrator_settings
-
-def make_rkf_fixed_integrator_settings(coefficient_set: CoefficientSets,
-                                       step_size: float):
-    """
-    Make integrator settings for Runge-Kutta integrator (fixed)
-
-    Args:
-        coefficient_set:
-        step_size:
-
-    Returns:
-        IntegratorSettings: Integrator settings object
-    """
-    integrator_settings = runge_kutta_fixed_step(
-        step_size, coefficient_set
-    )
-    return integrator_settings
-
-def make_abm_integrator_settings(initial_step: float,
-                                 min_step: float,
-                                 max_step: float,
-                                 rtol: float,
-                                 atol: float,):
-    """
-    Make integrator settings for Adams-Bashforth-Moulton.
-
-    Args:
-        initial_step (float): Initial step size
-        min_step (float): Minimum step size
-        max_step (float): Maximum step size
-        rtol (float): Relative tolerance
-        atol (float): Absolute tolerance
-
-    Returns:
-        IntegratorSettings: Integrator settings object
-    """
-    integrator_settings = adams_bashforth_moulton(
-        initial_step,
-        min_step,
-        max_step,
-        rtol,
-        atol
-    )
-        # Order settings (min = 6, max = 11) and bandwith are default
-    return integrator_settings
-
-INTEGRATOR_OPTIONS = {
-    'fixed_1hour': make_rkf_fixed_integrator_settings(CoefficientSets.rkf_78, 3600),
-    'fixed_12hour': make_rkf_fixed_integrator_settings(CoefficientSets.rkf_78, 12*3600),
-    'fixed_24hour': make_rkf_fixed_integrator_settings(CoefficientSets.rkf_78, 24*3600),
-    'fixed_48hour': make_rkf_fixed_integrator_settings(CoefficientSets.rkf_78, 48*3600),
-    'fixed_72hour': make_rkf_fixed_integrator_settings(CoefficientSets.rkf_78, 72*3600),
-    'fixed_1week': make_rkf_fixed_integrator_settings(CoefficientSets.rkf_78, 7*86400),
-    'benchmark': make_rkf_fixed_integrator_settings(CoefficientSets.rkf_78, 86400),
-    'abm': make_abm_integrator_settings(initial_step=12*3600, min_step=12*3600, max_step=14*86400, rtol=1e-2, atol=1e-2),
-    'rkf1': make_rkf_variable_integrator_settings(CoefficientSets.rkf_78,rtol=1e-5, atol=1e-5, initial_step = 12*3600, min_step = 1*3600, max_step = 14*86400),
-    #'rkf78e-12': make_abm_integrator_settings(CoefficientSets.rkf_78,),
-}

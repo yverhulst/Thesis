@@ -1,11 +1,55 @@
-"""Consolidate dynamics and estimation configuration options"""
+"""Configuration classes to be used in the estimation and propagation routines"""
 from dataclasses import dataclass
 from tudatpy.astro.time_representation import DateTime
+from tudatpy.dynamics.propagation_setup.integrator import CoefficientSets
+
+@dataclass(frozen=True)
+class Integrator:
+    """Integrator setup"""
+    pass
+
+@dataclass(frozen=True)
+class FixedRKF(Integrator):
+    """Fixed Runge-Kutta integrator"""
+    # Step size for fixed RKF integrator
+    step_size: float
+
+    # Coefficient set
+    coefficient_set: CoefficientSets
+
+@dataclass(frozen=True)
+class VariableRKF(Integrator):
+    """Variable stepsize Runge-Kutta integrator"""
+    coefficient_set: CoefficientSets
+
+    rtol: float
+
+    atol: float
+
+    initial_step: float
+
+    min_step: float
+
+    max_step: float
+
+@dataclass(frozen=True)
+class ABM(Integrator):
+    """Adams-Bashforth-Moulton variable integrator"""
+
+    initial_step: float
+
+    min_step: float
+
+    max_step: float
+
+    rtol: float
+
+    atol: float
 
 
 @dataclass(frozen=True)
 class DynamicsConfig:
-
+    """Configurations for dynamics (propagation/estimation)"""
     # Use relativistic dynamics. 0: No perturbation; 1: Schwarzschild term from sun; 2:Full EIH for major planets
     relativistic_eom: int = 2
 
@@ -22,14 +66,15 @@ class DynamicsConfig:
     srp_coefficient: float = 0
 
     # Integrator settings
-    integrator_option: str = 'benchmark'
+    integrator: Integrator = FixedRKF(86400, CoefficientSets.rkf_78)
 
     def __post_init__(self):
         """Input validation"""
         input_validation = (
             self.relativistic_eom in [0,1,2],
             self.small_body_perturbations in [0,1,2,3],
-            not (self.sun_j2 and self.relativistic_eom == 2)
+            not (self.sun_j2 and self.relativistic_eom == 2),
+            isinstance(self.integrator, Integrator)
         )
         if not all(input_validation):
             raise ValueError('Input error DynamicsConfig')
@@ -37,7 +82,7 @@ class DynamicsConfig:
 
 @dataclass(frozen=True)
 class EstimationConfig(DynamicsConfig):
-
+    """Configurations for estimation class"""
     # Define observational arc
     observation_start: float = DateTime(2014, 7, 26, 0, 0, 0).epoch()
     observation_end: float = DateTime(2020, 1, 20, 0, 0, 0).epoch()
