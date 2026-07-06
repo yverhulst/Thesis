@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 from tudatpy.data.sbdb import SBDBquery
 from numpy.linalg import norm
-from Code.data.utils import _offset_vector_to_corrections, _unit
+from data.utils import _offset_vector_to_corrections, _unit
 
 def _retrieve_asteroid_diameter(mpc_number):
     """

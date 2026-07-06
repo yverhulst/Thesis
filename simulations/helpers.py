@@ -10,9 +10,10 @@ from tudatpy.dynamics.propagation_setup.integrator import (CoefficientSets,
                                                            step_size_validation)
 import numpy as np
 import pandas as pd
+from pathlib import Path
 from tudatpy.astro.element_conversion import j2000_to_eclipj2000
 from tudatpy.interface import spice
-from Code.simulations.config import DynamicsConfig, Integrator, FixedRKF, VariableRKF, ABM
+from simulations.config import DynamicsConfig, Integrator, FixedRKF, VariableRKF, ABM
 
 # SPICE kernels, in order:
 KERNELS_TO_LOAD = (
@@ -28,8 +29,8 @@ KERNELS_TO_LOAD = (
     'de440.bsp',
     'gm_de440.tpc'
 )
-KERNEL_DIRECTORY = 'data/ephemerides/'
-PERTURBER_FILE = 'data/ephemerides/sb441gm.txt'
+KERNEL_DIRECTORY = Path.cwd() /'data'/'ephemerides'
+PERTURBER_FILE =  Path.cwd() /'data'/'ephemerides' / 'sb441gm.txt'
 SUN_J2 = 2e-7 # source: Rozelot et al. 2017
 
 class DynamicsBuilder:
@@ -56,7 +57,7 @@ class DynamicsBuilder:
         Load the JPL DE440 kernels
         """
         for kernel in KERNELS_TO_LOAD:
-            spice.load_kernel(KERNEL_DIRECTORY + kernel)
+            spice.load_kernel(str(KERNEL_DIRECTORY / kernel))
 
     def _load_perturber_data(self):
         """

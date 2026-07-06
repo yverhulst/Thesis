@@ -4,7 +4,7 @@ Functions to calculate light deflection corrections to observations
 import numpy as np
 from numpy.linalg import norm
 import pandas as pd
-from Code.data.utils import _offset_vector_to_corrections
+from data.utils import _offset_vector_to_corrections
 from tudatpy.constants import SPEED_OF_LIGHT
 
 def _calculate_light_deflection(gaia_state,

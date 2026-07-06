@@ -1,5 +1,5 @@
-from Code.simulations.helpers import DynamicsBuilder
-from Code.simulations.config import DynamicsConfig
+from simulations.helpers import DynamicsBuilder
+from simulations.config import DynamicsConfig
 from tudatpy.dynamics import propagation_setup, simulator
 from tudatpy.util import result2array
 from tudatpy.interface import spice

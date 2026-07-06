@@ -1,9 +1,9 @@
-from Code.data.gaia_astrometry import GaiaQuery
+from data.gaia_astrometry import GaiaQuery
 import pandas.testing as pdt
 import pytest
 import numpy as np
-from Code.validation.utils import read_jpl_table
-from Code.postprocessing.helpers import interpolate_state_history
+from validation.utils import read_jpl_table
+from postprocessing.helpers import interpolate_state_history
 from tudatpy.astro.time_representation import date_time_components_to_epoch
 from tudatpy.dynamics.environment_setup import get_default_body_settings, create_system_of_bodies
 from tudatpy.interface import spice

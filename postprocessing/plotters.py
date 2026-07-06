@@ -3,7 +3,7 @@ Functionality for plotting
 """
 import matplotlib.pyplot as plt
 import numpy as np
-from Code.postprocessing.helpers import RAD2MAS
+from postprocessing.helpers import RAD2MAS
 from tudatpy.astro.frame_conversion import inertial_to_rsw_rotation_matrix
 
 def plot_residuals_over_time(residuals_array,

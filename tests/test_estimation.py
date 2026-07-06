@@ -1,11 +1,11 @@
 """Tests for estimation related functionality"""
 import pytest
-from Code.simulations.outlier_rejection import EstimatorWithOutlierRejection
+from simulations.outlier_rejection import EstimatorWithOutlierRejection
 import numpy as np
-from Code.simulations.estimation import Estimation
-from Code.simulations.config import EstimationConfig
-from Code.validation.utils import get_jpl_sbdb_covariance, cartesian_to_cometary_elements, covariance_cartesian_to_cometary,MU_SUN
-from Code.postprocessing.helpers import interpolate_state_history, translate_state_history
+from simulations.estimation import Estimation
+from simulations.config import EstimationConfig
+from validation.utils import get_jpl_sbdb_covariance, cartesian_to_cometary_elements, covariance_cartesian_to_cometary,MU_SUN
+from postprocessing.helpers import interpolate_state_history, translate_state_history
 from tudatpy.astro.time_representation import modified_julian_day_to_julian_day
 
 def test_weight_matrix_properties():

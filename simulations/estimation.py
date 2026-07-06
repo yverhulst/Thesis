@@ -4,16 +4,17 @@ from tudatpy import estimation
 from tudatpy.estimation import observable_models_setup, estimation_analysis
 from tudatpy.data.horizons import HorizonsQuery
 import numpy as np
-from Code.data.gaia_astrometry import GaiaQuery
-from Code.simulations.outlier_rejection import EstimatorWithOutlierRejection
-from Code.simulations.config import EstimationConfig
-from Code.simulations.results import EstimationResults
+from data.gaia_astrometry import GaiaQuery
+from simulations.outlier_rejection import EstimatorWithOutlierRejection
+from simulations.config import EstimationConfig
+from simulations.results import EstimationResults
 from dataclasses import dataclass, asdict
-from Code.postprocessing.helpers import rms, reduced_chi2, residuals_radec_to_alac, RAD2MAS
-from Code.simulations.helpers import DynamicsBuilder
+from postprocessing.helpers import rms, reduced_chi2, residuals_radec_to_alac, RAD2MAS
+from simulations.helpers import DynamicsBuilder
 from tudatpy.dynamics.environment_setup.ephemeris import tabulated,  EphemerisSettings
+from pathlib import Path
 
-ARCHIVE_DIRECTORY = 'data/SsoObservation/gaia_astrometry_archive.parquet'
+ARCHIVE_DIRECTORY = Path.cwd() /'data'/'SsoObservation'/'gaia_astrometry_archive.parquet'
 
 class Estimation:
 

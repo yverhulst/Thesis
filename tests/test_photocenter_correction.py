@@ -2,7 +2,7 @@
 Unit tests for photocenter correction calculations in photocenter_correction.py
 """
 import pytest
-from Code.data.photocenter_correction import (_solar_phase_angle,
+from data.photocenter_correction import (_solar_phase_angle,
                                               _offset_direction,
                                               _offset_magnitude,
                                               _offset_vector_to_corrections,

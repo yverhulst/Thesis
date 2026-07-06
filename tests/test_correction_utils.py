@@ -1,4 +1,4 @@
-from Code.data.utils import _offset_vector_to_corrections
+from data.utils import _offset_vector_to_corrections
 import numpy as np
 
 def test_corrections_zero_offset_gives_zero():

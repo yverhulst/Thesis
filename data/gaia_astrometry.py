@@ -13,8 +13,8 @@ from tudatpy.dynamics.environment_setup import ephemeris
 from datetime import datetime
 from scipy.linalg import block_diag
 from scipy.constants import arcsec
-from Code.data.photocenter_correction import photocenter_offset_spherical
-from Code.data.light_deflection_correction import relativistic_light_deflection
+from data.photocenter_correction import photocenter_offset_spherical
+from data.light_deflection_correction import relativistic_light_deflection
 import copy
 from pathlib import Path
 

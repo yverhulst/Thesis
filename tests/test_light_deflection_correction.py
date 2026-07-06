@@ -3,7 +3,7 @@ Unit tests for light deflection correction calculations in light_deflection_corr
 """
 import numpy as np
 from numpy.linalg import norm
-from Code.data.light_deflection_correction import _calculate_light_deflection, relativistic_light_deflection
+from data.light_deflection_correction import _calculate_light_deflection, relativistic_light_deflection
 from tudatpy.constants import SPEED_OF_LIGHT
 import pandas as pd
 
