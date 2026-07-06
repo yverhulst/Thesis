@@ -1,42 +1,27 @@
-from Code.simulations.config import EstimationConfig
-from Code.simulations.estimation_pipeline import EstimationPipeline
+from simulations.config import EstimationConfig
+from simulations.estimation import Estimation
 import numpy as np
-from Code.postprocessing.plotters import plot_residuals_over_time, plot_residual_scatter, plot_position_diff
+from postprocessing.plotters import plot_residuals_over_time, plot_residual_scatter, plot_position_diff
 import matplotlib.pyplot as plt
 import pandas as pd
-from Code.validation.jpl import generate_horizons_state_history
-
-##################################
-# Generate/Load results
-##################################
-mpc_number = 3557
-config = EstimationConfig(chi2_recovery=7, chi2_rejection=8)
-estimation = EstimationPipeline(config, mpc_number)
-
-#estimation.run_estimation()
-file_id = estimation.file_id
+import time
+from simulations.config import ABM
 
 
-##################################
-# Plot results
-##################################
-residuals_acc = np.load('output/' + file_id + '_residuals_acc.npy')
-residuals_rej =  np.load('output/' + file_id + '_residuals_rej.npy')
-state_history = np.load('output/' + file_id + '_state_history.npy')
-observation_table = pd.read_pickle('output/' + file_id + '_observation_table.pkl')
-
-number_of_accepted_obs = len(residuals_acc)
-number_of_rejected_obs = len(residuals_rej)
-print(f'Number of accepted observations {number_of_accepted_obs}')
-print(f'Number of rejected observations {number_of_rejected_obs}')
-
-plot_residuals_over_time(residuals_acc, residuals_rej, al_ac=True, observation_table = observation_table)
-plot_residual_scatter(residuals_acc, residuals_rej, al_ac=True, observation_table = observation_table)
-
-jpl_state_history = generate_horizons_state_history(state_history, mpc_number)
-plt.figure()
-plt.plot(jpl_state_history[:,0], jpl_state_history[:,2])
-plot_position_diff(state_history, jpl_state_history)
-
+start = time.time()
+integrator = ABM(
+    initial_step=12*3600,
+    min_step = 12*3600,
+    max_step = 3*86400,
+    rtol=1e-10,
+    atol=1e-10,
+)
+config = EstimationConfig(integrator=integrator, small_body_perturbations=1)
+est = Estimation(config, 779)
+results = est.run_estimation()
+end = time.time()
+print('Time',end - start)
+plot_residuals_over_time(results.residuals_al_ac, results.outlier_rejection_flags)
 plt.show()
+print(results.metadata)
 

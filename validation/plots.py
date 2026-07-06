@@ -1,8 +1,7 @@
 """Plots for validation"""
 from Code.simulations.config import EstimationConfig
-from Code.simulations.estimation_pipeline import EstimationPipeline
+from old.estimation_pipeline import EstimationPipeline
 import matplotlib.pyplot as plt
-import pandas as pd
 from Code.validation.utils import read_jpl_table
 from Code.postprocessing.helpers import interpolate_state_history
 from Code.postprocessing.plotters import plot_position_diff
@@ -16,7 +15,8 @@ def position_diff_wrt_horizons(
     estimation_config = EstimationConfig()
     estimation = EstimationPipeline(estimation_config, mpc_number)
     estimation.run_estimation()
-    state_history = estimation.state_history
+    #state_history = estimation.state_history
+    state_history = np.load(f'output/main_belt_modeling/full373_779_state_history.npy')
 
     # Propagate covariance to state history times
     epochs = state_history[:,0]
@@ -32,7 +32,7 @@ def position_diff_wrt_horizons(
     plot_position_diff(state_history, state_history_jpl, uncertainty=uncertainty_jpl[:,:4], rtn=True)
     plt.title('Position Difference estimation-JPL (JPL uncertainty)')
 
-    plot_position_diff(state_history, state_history_jpl, uncertainty = estimation_uncertainty)
+    plot_position_diff(state_history, state_history_jpl, uncertainty = estimation_uncertainty, rtn=True)
     plt.title('Position Difference estimation-JPL (formal errors)')
 
     plot_position_diff(state_history, state_history_jpl, norm=True)
