@@ -1,7 +1,7 @@
 """Configuration classes to be used in the estimation and propagation routines"""
 from dataclasses import dataclass
 from tudatpy.astro.time_representation import DateTime
-from tudatpy.dynamics.propagation_setup.integrator import CoefficientSets
+from tudatpy.dynamics.propagation_setup.integrator import CoefficientSets, OrderToIntegrate
 
 @dataclass(frozen=True)
 class Integrator:
@@ -16,6 +16,9 @@ class FixedRKF(Integrator):
 
     # Coefficient set
     coefficient_set: CoefficientSets
+
+    # Order to use
+    order_to_use: OrderToIntegrate = OrderToIntegrate.lower
 
 @dataclass(frozen=True)
 class VariableRKF(Integrator):

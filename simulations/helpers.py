@@ -275,7 +275,8 @@ class DynamicsBuilder:
             # Fixed RKF integrator
             integrator_settings = runge_kutta_fixed_step(
                 integrator_config.step_size,
-                integrator_config.coefficient_set
+                integrator_config.coefficient_set,
+                integrator_config.order_to_use
             )
         elif isinstance(integrator_config, VariableRKF): # Variable RKF
             # Apply tolerances on norm of position and velocity
