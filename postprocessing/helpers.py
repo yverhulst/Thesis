@@ -1,8 +1,10 @@
 import pandas as pd
 import numpy as np
 from tudatpy.astro.element_conversion import cartesian_to_keplerian as c2k
-from tudatpy.math.interpolators import create_one_dimensional_vector_interpolator, lagrange_interpolation
+from tudatpy.math.interpolators import (create_one_dimensional_vector_interpolator, lagrange_interpolation,
+BoundaryInterpolationType, LagrangeInterpolatorBoundaryHandling)
 from tudatpy.interface import spice
+from tudatpy.util import result2array
 
 #Constants
 RAD2MAS = 206264.8 * 1000
@@ -116,32 +118,65 @@ def covariance_cart_to_kepler(covariance_matrix:np.ndarray,
 
     return covariance_kepler
 
-def interpolate_state_history(state_history:np.ndarray,
+def interpolate_state_history(state_history:np.ndarray | dict,
                               epochs_output: list | np.ndarray,
                               order:int = 8):
     """
-    Interpolate state history to some times
+    Interpolate state history using Lagrange interpolation
 
-    Args:
-        state_history (np.ndarray): State history to interpolate (epochs, x,y,z,vx,vy,vz)
-        epochs_output (np.ndarray): Epochs at which to return new state history
-        order (int): Order of interpolation
+    Parameters
+    ----------
+    state_history : dict
+        State history
+    epochs_output : list | np.ndarray
+        Times to output
+    order : int
+        Order of interpolation
 
-    Returns:
-        np.ndarray: Interpolated state history
+    Returns
+    -------
+    dict
+        Interpolated state history
     """
-    # Create interpolation data
+    # Get lagrange interpolator settings
+    interpolation_settings = lagrange_interpolation(
+        order,
+        boundary_interpolation=BoundaryInterpolationType.throw_exception_at_boundary,
+        lagrange_boundary_handling=LagrangeInterpolatorBoundaryHandling.lagrange_no_boundary_interpolation
+    )
+    interpolator = create_one_dimensional_vector_interpolator(state_history, interpolation_settings)
+    states_interpolated = {t: interpolator.interpolate(t) for t in epochs_output}
+
+    return states_interpolated
+
+def interpolate_state_history_arrays(state_history: np.ndarray,
+                                     epochs_output: list | np.ndarray,
+                                     order:int = 8):
+    """
+    Interpolate state history where state histories are arrays using Lagrange interpolation
+
+    Parameters
+    ----------
+    state_history : np.ndarray
+        State history as array
+    epochs_output : list | np.ndarray
+        Times to output
+    order : int
+        Order of interpolation
+
+    Returns
+    -------
+    np.ndarray
+        Interpolated state history
+    """
     epochs = state_history[:, 0]
-    if epochs[0] > epochs_output[0] or epochs[-1] < epochs_output[-1]:
-        raise ValueError('Output epochs not in state history interval')
     states = state_history[:, 1:]
-    states_to_interpolate = {epoch: state for epoch, state in zip(epochs, states)}
+    state_history = {epoch: state for epoch, state in zip(epochs, states)}
 
-    # Get lagrange interpolator
-    interpolator = create_one_dimensional_vector_interpolator(states_to_interpolate, lagrange_interpolation(order))
-    states_interpolated = np.array([interpolator.interpolate(t) for t in epochs_output])
+    interpolated_states = interpolate_state_history(state_history, epochs_output, order)
 
-    return np.column_stack((epochs_output, states_interpolated))
+    return result2array(interpolated_states)
+
 
 
 def translate_state_history(state_history, body):
