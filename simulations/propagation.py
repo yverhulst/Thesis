@@ -22,6 +22,9 @@ class Propagation:
         self.config = dynamics_configuration
         self.mpc_number = mpc_number
 
+        # Stored after propagation
+        self.propagation_results = None
+
     def propagate(self,
                   initial_time: float,
                   initial_state: np.ndarray,
@@ -53,6 +56,7 @@ class Propagation:
         # Perform simulation
         dynamics_simulator = simulator.create_dynamics_simulator(bodies, propagation_settings)
         state_history = dynamics_simulator.propagation_results.state_history
+        self.propagation_results = dynamics_simulator.propagation_results
 
         return state_history
 
@@ -99,6 +103,7 @@ class Propagation:
         # Perform simulation
         dynamics_simulator = simulator.create_dynamics_simulator(bodies, propagation_settings)
         state_history = dynamics_simulator.propagation_results.state_history
+        self.propagation_results = dynamics_simulator.propagation_results
 
         return state_history
 
