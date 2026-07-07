@@ -13,7 +13,7 @@ import pandas as pd
 from pathlib import Path
 from tudatpy.astro.element_conversion import j2000_to_eclipj2000
 from tudatpy.interface import spice
-from simulations.config import DynamicsConfig, Integrator, FixedRKF, VariableRKF, ABM
+from simulations.config import DynamicsConfig, Integrator, FixedRKF, VariableRKF, ABM, EstimationConfig
 
 # SPICE kernels, in order:
 KERNELS_TO_LOAD = (
@@ -280,8 +280,9 @@ class DynamicsBuilder:
             )
         elif isinstance(integrator_config, VariableRKF): # Variable RKF
             # Apply tolerances on norm of position and velocity
+            block_indices = (6,7) if isinstance(self.config, EstimationConfig) else (6,1) # 6x6 for variational equations + state column
             step_size_control = step_size_control_blockwise_scalar_tolerance(
-                block_indices=standard_cartesian_state_element_blocks(6, 7),# 6x6 for variational equations + state column
+                block_indices=standard_cartesian_state_element_blocks(*block_indices),
                 relative_error_tolerance=integrator_config.rtol,
                 absolute_error_tolerance=integrator_config.atol,
             )
