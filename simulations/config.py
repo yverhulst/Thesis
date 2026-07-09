@@ -39,22 +39,23 @@ class VariableRKF(Integrator):
 class ABM(Integrator):
     """Adams-Bashforth-Moulton variable integrator"""
 
+    rtol: float
+
+    atol: float
+
     initial_step: float
 
     min_step: float
 
     max_step: float
 
-    rtol: float
-
-    atol: float
 
 
 @dataclass(frozen=True)
 class DynamicsConfig:
     """Configurations for dynamics (propagation/estimation)"""
     # Use relativistic dynamics. 0: No perturbation; 1: Schwarzschild term from sun; 2:Full EIH for major planets
-    relativistic_eom: int = 2
+    relativistic_eom: int = 1
 
     # Use small body perturbations.  0: None, 1: 16 massive main belt, 2: all, 3: ring
     small_body_perturbations: int = 1
