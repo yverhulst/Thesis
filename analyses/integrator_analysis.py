@@ -134,7 +134,13 @@ def run_integrator_comparison(
             epochs, r_diff = compare_solutions(state_history_benchmark, states_saved[name])
 
             ax1.plot(epochs, r_diff, label=name)
-            ax2.scatter(function_evaluations[name], max(r_diff), label=name)
+            if name[:2] == 'RK':
+                marker='o'
+            elif name[:2] == 'DP':
+                marker='^'
+            else:
+                marker= 's'
+            ax2.scatter(function_evaluations[name], max(r_diff), label=name, marker=marker)
 
         ax2.axhline(1, linestyle='dashed', color='red', label='Threshold')
 
@@ -162,6 +168,7 @@ def check_interpolation_errors(state_history,
     final_epoch = max(epochs) - time_buffer
     epochs = [e for e in epochs if initial_epoch <= e <= final_epoch]
 
+    # Select epochs randomly throughout interval to interpolate
     epochs_interpolation = np.sort(rng.uniform(min(epochs), max(epochs), len(epochs)))
     state_history_low = interpolate_state_history(state_history, epochs_interpolation, order=8)
     state_history_high = interpolate_state_history(state_history, epochs_interpolation, order=12)
@@ -224,16 +231,23 @@ if __name__ == '__main__':
     min_step =  3600 # 1 hr
     max_step = 5 * 86400 # 5 days
     integrator_options = {
-        'RKF1210 10^-14': VariableRKF(CoefficientSets.rkf_1210, 1e-14, 1e-14, min_step,min_step,max_step),
-        'RKF1210 10^-12': VariableRKF(CoefficientSets.rkf_1210, 1e-12, 1e-12, min_step,min_step,max_step),
-        'RKF1210 10^-10': VariableRKF(CoefficientSets.rkf_1210, 1e-10, 1e-10, min_step,min_step,max_step),
-        # 'RKF7(8) 10^-14': VariableRKF(CoefficientSets.rkf_78, 1e-14, 1e-14, min_step,min_step,max_step),
-        # 'RKF7(8) 10^-12': VariableRKF(CoefficientSets.rkf_78, 1e-12, 1e-12, min_step,min_step,max_step),
-        # 'RKF7(8) 10^-10': VariableRKF(CoefficientSets.rkf_78, 1e-10, 1e-10, min_step,min_step,max_step),
-        'DP87 10^-14': VariableRKF(CoefficientSets.rkdp_87, 1e-14, 1e-14, min_step,min_step,max_step),
+       # 'RKF1210 10^-14': VariableRKF(CoefficientSets.rkf_1210, 1e-14, 1e-14, min_step,min_step,max_step),
+       #  'RKF1210 10^-13': VariableRKF(CoefficientSets.rkf_1210, 1e-13, 1e-13, min_step,min_step,max_step),
+       #  'RKF1210 10^-12': VariableRKF(CoefficientSets.rkf_1210, 1e-12, 1e-12, min_step,min_step,max_step),
+       #  'RKF1210 10^-11': VariableRKF(CoefficientSets.rkf_1210, 1e-11, 1e-11, min_step,min_step,max_step),
+       #  'RKF1210 10^-10': VariableRKF(CoefficientSets.rkf_1210, 1e-10, 1e-10, min_step,min_step,max_step),
+     #   'RKF7(8) 10^-14': VariableRKF(CoefficientSets.rkf_78, 1e-14, 1e-14, min_step,min_step,max_step),
+        'RKF7(8) 10^-13': VariableRKF(CoefficientSets.rkf_78, 1e-13, 1e-13, min_step,min_step,max_step),
+        'RKF7(8) 10^-12': VariableRKF(CoefficientSets.rkf_78, 1e-12, 1e-12, min_step,min_step,max_step),
+        'RKF7(8) 10^-11': VariableRKF(CoefficientSets.rkf_78, 1e-11, 1e-11, min_step,min_step,max_step),
+        'RKF7(8) 10^-10': VariableRKF(CoefficientSets.rkf_78, 1e-10, 1e-10, min_step,min_step,max_step),
+      #  'DP87 10^-14': VariableRKF(CoefficientSets.rkdp_87, 1e-14, 1e-14, min_step,min_step,max_step),
+        'DP87 10^-13': VariableRKF(CoefficientSets.rkdp_87, 1e-13, 1e-13, min_step,min_step,max_step),
         'DP87 10^-12':VariableRKF(CoefficientSets.rkdp_87, 1e-12, 1e-12, min_step,min_step,max_step),
+        'DP87 10^-11': VariableRKF(CoefficientSets.rkdp_87, 1e-11, 1e-11, min_step,min_step,max_step),
         'DP87 10^-10': VariableRKF(CoefficientSets.rkdp_87, 1e-10, 1e-10, min_step,min_step,max_step),
-        'ABM 10^-14': ABM(1e-14, 1e-14, min_step,min_step, max_step,),
+      #  'ABM 10^-14': ABM(1e-14, 1e-14, min_step,min_step, max_step,),
+        'ABM 10^-13': ABM(1e-13, 1e-13, min_step,min_step, max_step,),
         'ABM 10^-12': ABM( 1e-12, 1e-12,min_step,min_step,max_step,),
         'ABM 10^-11': ABM( 1e-11, 1e-11,min_step,min_step,max_step,),
         'ABM 10^-10': ABM( 1e-10, 1e-10, min_step,min_step,max_step,),
