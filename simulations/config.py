@@ -70,7 +70,7 @@ class DynamicsConfig:
     srp_coefficient: float = 0
 
     # Integrator settings
-    integrator: Integrator = FixedRKF(86400, CoefficientSets.rkf_78)
+    integrator: Integrator = ABM(1e-11, 1e-11, 3600, 3600, 3*86400)
 
     def __post_init__(self):
         """Input validation"""
