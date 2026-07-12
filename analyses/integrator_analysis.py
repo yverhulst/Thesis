@@ -225,11 +225,11 @@ if __name__ == '__main__':
 
     benchmark_integrator_settings = {
         TEST_CASES[0] : FixedRKF(10000, CoefficientSets.rkf_56),
-        TEST_CASES[1] : FixedRKF(80000, CoefficientSets.rkf_56),
+        TEST_CASES[1] : FixedRKF(40000, CoefficientSets.rkf_56),
         TEST_CASES[2] : FixedRKF(20000, CoefficientSets.rkf_56),
     }
     min_step =  3600 # 1 hr
-    max_step = 5 * 86400 # 5 days
+    max_step = 3 * 86400 # 3 days
     integrator_options = {
        # 'RKF1210 10^-14': VariableRKF(CoefficientSets.rkf_1210, 1e-14, 1e-14, min_step,min_step,max_step),
        #  'RKF1210 10^-13': VariableRKF(CoefficientSets.rkf_1210, 1e-13, 1e-13, min_step,min_step,max_step),
