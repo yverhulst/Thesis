@@ -90,6 +90,7 @@ class GaiaOrbits:
         table = self._to_tudat_format(table)
         table = self._add_orbital_elements(table)
         table = self._add_convenience_columns(table)
+        table = table.dropna()
 
         self._table = table
 
@@ -132,6 +133,8 @@ class GaiaOrbits:
         table = self._to_tudat_format(table)
         table = self._add_orbital_elements(table)
         table = self._add_convenience_columns(table)
+        table = table.dropna()
+
         self._table = table
 
     @staticmethod
@@ -256,7 +259,7 @@ class GaiaOrbits:
 
         # Uncertainty in semi major axis
         cov_stacked = np.vstack(table['orbital_elements_var_covar_matrix'])
-        table['sigma_a'] = np.sqrt(cov_stacked[0:-1:6, 0])
+        table['sigma_a'] = np.sqrt(cov_stacked[::6, 0])
 
         return table
 
