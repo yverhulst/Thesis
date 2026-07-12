@@ -261,6 +261,25 @@ class GaiaOrbits:
         cov_stacked = np.vstack(table['orbital_elements_var_covar_matrix'])
         table['sigma_a'] = np.sqrt(cov_stacked[::6, 0])
 
+        # Orbit classification (none if none match)
+        au = ASTRONOMICAL_UNIT
+        conditions = [
+            table.Q < 0.983 * au,                                            # Atira
+            (table.a < au) & (table.Q > 0.983 * au),                         # Aten
+            (table.a > au) & (table.q < 1.017 * au),                         # Apollo
+            (table.q > 1.017 * au) & (table.q < 1.3 * au),                   # Amor
+            (table.q > 1.3 * au) & (table.q < 1.666 * au) & (table.a < 3.2 * au), # MCA
+            (table.a < 2 * au) & (table.q > 1.666 * au),                     # IMB
+            (table.a > 2 * au) & (table.a < 3.2 * au) & (table.q > 1.666 * au),   # MB
+            (table.a > 3.2 * au) & (table.a < 4.6 * au),                     # OMB
+            (table.a > 4.6 * au) & (table.a < 5.5 * au) & (table.e < 0.3),   # Trojan
+            (table.a > 5.5 * au) & (table.a < 30.1 * au),                    # Centaur
+            table.a > 30.1 * au,                                             # TNO
+        ]
+        labels = ['Atira', 'Aten', 'Apollo', 'Amor', 'MCA',
+                  'IMB', 'MB', 'OMB', 'Trojan', 'Centaur', 'TNO']
+        table['orbit_class'] = np.select(conditions, labels, default='none')
+
         return table
 
 
