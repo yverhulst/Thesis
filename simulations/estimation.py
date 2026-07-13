@@ -33,6 +33,7 @@ class Estimation:
             mpc_number: MPC number of asteroid to run estimation on
             custom_gaia_query: GaiaQuery object
             custom_reference_ephemeris: Custom reference ephemeris in barycentric J2000 form
+            custom_asteroid_diameter: Custom asteroid diameter
         """
         self.config = estimation_configuration
         self.mpc_number = mpc_number
@@ -50,33 +51,38 @@ class Estimation:
         """Return a copy of observations"""
         return self.gaia_query.observation_table
 
-    def _load_observations(self):
-        """Make the GaiaQuery object and retrieve data"""
-        query_object = GaiaQuery()
-        query_object.retrieve_data_locally([self.mpc_number],
-                                           ARCHIVE_DIRECTORY)
 
-        return query_object
+    def _load_asteroid_data(self):
+        """Load external asteroid data not given in init"""
+        # Observations
+        if self.gaia_query is None:
+            print('Loading observations...')
+            self.gaia_query = GaiaQuery()
+            self.gaia_query.retrieve_data_locally([self.mpc_number],
+                                               ARCHIVE_DIRECTORY)
+        # Reference ephemeris from Horizons
+        if self.reference_ephemeris is None:
+            print('Retrieving reference ephemeris data from JPL Horizons...')
+            step_size = 12 * 60
+            buffer = 2 * 30 * 86400
+            start_time = self.config.observation_start - buffer
+            end_time = self.config.observation_end + buffer
+            query = HorizonsQuery(
+                query_id=f'{self.mpc_number};',
+                location='@SSB',
+                epoch_start=start_time,
+                epoch_end=end_time,
+                epoch_step=f'{step_size}m',
+                extended_query=True
+            )
+            self.reference_ephemeris = query.create_ephemeris_tabulated(
+                'SSB', 'J2000'
+            )
+        # Asteroid diameter
+        if self.asteroid_diameter is None:
+            print('Retrieving asteroid diameter from JPL SBDB...')
+            self.asteroid_diameter = retrieve_asteroid_diameter(self.mpc_number)
 
-
-    def _load_reference_ephemeris(self,):
-        """Loads reference ephemeris for asteroid from Horizons"""
-        step_size = 12 * 60
-        buffer = 2 * 30 * 86400
-        start_time = self.config.observation_start - buffer
-        end_time = self.config.observation_end + buffer
-        query = HorizonsQuery(
-            query_id=f'{self.mpc_number};',
-            location='@SSB',
-            epoch_start=start_time,
-            epoch_end=end_time,
-            epoch_step=f'{step_size}m',
-            extended_query=True
-        )
-        ephemeris_settings = query.create_ephemeris_tabulated(
-            'SSB', 'J2000'
-        )
-        return ephemeris_settings
 
     def _observation_models_setup(self,
                                   observation_collection):
@@ -168,11 +174,6 @@ class Estimation:
             light_bending_bodies = ['Sun', 'Mercury', 'Venus', 'Earth', 'Moon', 'Mars','Jupiter','Saturn','Uranus',
                                     'Neptune','Pluto']
 
-        # Retrieve asteroid diameter if it is not given
-        if self.asteroid_diameter is None:
-            print('Retrieving asteroid diameter from JPL SBDB...')
-            self.asteroid_diameter = retrieve_asteroid_diameter(self.mpc_number)
-
         self.gaia_query.correct_observations(
             bodies = bodies,
             diameter = self.asteroid_diameter,
@@ -242,20 +243,8 @@ class Estimation:
 
     def run_estimation(self, ) -> EstimationResults:
         """Perform estimation and return results"""
-        # Load observations
-        if self.gaia_query is None:
-            print('Loading observations from Gaia archive...')
-            self.gaia_query = self._load_observations()
-
-        self.gaia_query.filter( # Filter observations within observation arc
-            self.config.observation_start,
-            self.config.observation_end,
-        )
-
-        # Load reference ephemeris
-        if self.reference_ephemeris is None:
-            print('Loading reference ephemeris from JPL...')
-            self.reference_ephemeris = self._load_reference_ephemeris()
+        # Load external asteroid data
+        self._load_asteroid_data()
 
         builder = DynamicsBuilder(self.config, self.mpc_number)
 
