@@ -5,9 +5,11 @@ from tudatpy.math.interpolators import (create_one_dimensional_vector_interpolat
 BoundaryInterpolationType, LagrangeInterpolatorBoundaryHandling)
 from tudatpy.interface import spice
 from tudatpy.util import result2array
+from tudatpy.astro.element_conversion import j2000_to_eclipj2000
 
 #Constants
 RAD2MAS = 206264.8 * 1000
+MU = 1.32712440042e20  # Gravitational parameter of the sun
 
 def radec_to_alac(position_angle_scan: float,
                   declination: float,) -> np.ndarray:
@@ -87,8 +89,34 @@ def normalize_residuals(residuals_array,
     residuals_normalized[:,1:] /= sigma_array
     return residuals_normalized
 
+def ssb_state_to_kepler_heliocentric(
+        cartesian_state: np.ndarray,
+        epoch: float,
+        ecliptic_frame: bool = True) -> np.ndarray:
+    """Convert a SSB cartesian state vector to Heliocentric Kepler elements (in the ecliptic frame)"""
+    # Translate state to sun
+    spice.clear_kernels()
+    spice.load_kernel('data/ephemerides/de440.bsp')
+    sun_state = spice.get_body_cartesian_state_at_epoch(
+        'Sun',
+        'SSB',
+        'J2000',
+        'NONE',
+        epoch
+    )
+    state_helio = cartesian_state - sun_state
+
+    # Convert J2000 to Ecliptic frame
+    if ecliptic_frame:
+        to_ecliptic = lambda sv: np.concatenate((j2000_to_eclipj2000() @ sv[:3], j2000_to_eclipj2000() @ sv[3:]))
+        state_helio = to_ecliptic(state_helio)
+
+    # Convert to Kepler elements
+    return c2k(state_helio, MU)
+
 def covariance_cart_to_kepler(covariance_matrix:np.ndarray,
-                              cartesian_state:np.ndarray):
+                              cartesian_state:np.ndarray,
+                              epoch: float) -> np.ndarray:
     """
     Convert a covariance matrix from standard Cartesian coordinates to Kepler elements
 
@@ -100,8 +128,6 @@ def covariance_cart_to_kepler(covariance_matrix:np.ndarray,
         np.ndarray: Kepler elements covariance matrix
 
     """
-    mu = 1.32712440042e20 # Gravitational parameter of the sun
-
     # Get Jacobian matrix from finite-differences
     jacobian = []
     for i in range(6):
@@ -109,7 +135,8 @@ def covariance_cart_to_kepler(covariance_matrix:np.ndarray,
         h = 1e-8 * abs(cartesian_state_pert[i]) # Follow h = sqrt(eps) * |x|
         cartesian_state_pert[i] += h # f(x+h)
 
-        element_derivative = (c2k(cartesian_state_pert,mu) - c2k(cartesian_state,mu)) / h
+        element_derivative = (ssb_state_to_kepler_heliocentric(cartesian_state_pert,epoch,True) -
+                              ssb_state_to_kepler_heliocentric(cartesian_state, epoch, True)) / h
 
         jacobian.append(element_derivative)
 
