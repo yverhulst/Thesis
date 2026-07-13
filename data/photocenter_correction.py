@@ -5,9 +5,10 @@ import numpy as np
 import pandas as pd
 from tudatpy.data.sbdb import SBDBquery
 from numpy.linalg import norm
+from tudatpy.dynamics.environment import SystemOfBodies
 from data.utils import _offset_vector_to_corrections, _unit
 
-def _retrieve_asteroid_diameter(mpc_number):
+def retrieve_asteroid_diameter(mpc_number):
     """
     Retrieve asteroid diameter from JPL SBDB
 
@@ -95,7 +96,8 @@ def _offset_direction(asteroid_wrt_gaia_unit: np.ndarray,
 
 def photocenter_offset_spherical(mpc_number: int,
                                  table: pd.DataFrame,
-                                 bodies):
+                                 bodies: SystemOfBodies,
+                                 diameter: float,):
     """
     Estimate the photocenter offset assuming a spherical shape with isotropic scattering properties.
 
@@ -103,6 +105,7 @@ def photocenter_offset_spherical(mpc_number: int,
         mpc_number (int): MPC number of asteroid to calculate corrections for
         table (pd.DataFrame): observation table dataframe containing observations for mpc_number
         bodies (SystemOfBodies): bodies object which contains Gaia, asteroid and solar ephemeris
+        diameter (float): Diameter in meters
 
     Returns:
         np.ndarray: RA/DEC corrections to be added to observations
@@ -132,7 +135,6 @@ def photocenter_offset_spherical(mpc_number: int,
 
         # Calculate offset vector
         solar_phase_angle = _solar_phase_angle(asteroid_wrt_gaia_unit, asteroid_wrt_sun_unit)
-        diameter = _retrieve_asteroid_diameter(mpc_number)
         offset_vec = (_offset_magnitude(solar_phase_angle, diameter,asteroid_gaia_distance)
                       * _offset_direction(asteroid_wrt_gaia_unit, asteroid_wrt_sun_unit))
 

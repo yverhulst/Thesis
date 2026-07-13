@@ -13,6 +13,7 @@ from postprocessing.helpers import rms, reduced_chi2, residuals_radec_to_alac, R
 from simulations.helpers import DynamicsBuilder
 from tudatpy.dynamics.environment_setup.ephemeris import tabulated,  EphemerisSettings
 from pathlib import Path
+from data.photocenter_correction import retrieve_asteroid_diameter
 
 ARCHIVE_DIRECTORY = Path.cwd() /'data'/'SsoObservation'/'gaia_astrometry_archive.parquet'
 
@@ -22,7 +23,8 @@ class Estimation:
                  estimation_configuration: EstimationConfig,
                  mpc_number: int,
                  custom_gaia_query: GaiaQuery = None,
-                 custom_reference_ephemeris: dict | EphemerisSettings = None):
+                 custom_reference_ephemeris: dict | EphemerisSettings = None,
+                 custom_asteroid_diameter: float = None,):
         """
         Wrapper for estimation logic
 
@@ -35,6 +37,7 @@ class Estimation:
         self.config = estimation_configuration
         self.mpc_number = mpc_number
         self.gaia_query = custom_gaia_query
+        self.asteroid_diameter = custom_asteroid_diameter
         if isinstance(custom_reference_ephemeris, dict):
             self.reference_ephemeris = tabulated(custom_reference_ephemeris, 'SSB', 'J2000')
         else:
@@ -49,7 +52,6 @@ class Estimation:
 
     def _load_observations(self):
         """Make the GaiaQuery object and retrieve data"""
-        print("Loading observations...")
         query_object = GaiaQuery()
         query_object.retrieve_data_locally([self.mpc_number],
                                            ARCHIVE_DIRECTORY)
@@ -59,7 +61,6 @@ class Estimation:
 
     def _load_reference_ephemeris(self,):
         """Loads reference ephemeris for asteroid from Horizons"""
-        print('Loading reference ephemeris from JPL Horizons...')
         step_size = 12 * 60
         buffer = 2 * 30 * 86400
         start_time = self.config.observation_start - buffer
@@ -167,9 +168,14 @@ class Estimation:
             light_bending_bodies = ['Sun', 'Mercury', 'Venus', 'Earth', 'Moon', 'Mars','Jupiter','Saturn','Uranus',
                                     'Neptune','Pluto']
 
+        # Retrieve asteroid diameter if it is not given
+        if self.asteroid_diameter is None:
+            print('Retrieving asteroid diameter from JPL SBDB...')
+            self.asteroid_diameter = retrieve_asteroid_diameter(self.mpc_number)
+
         self.gaia_query.correct_observations(
-            mpc_numbers=[self.mpc_number],
             bodies = bodies,
+            diameter = self.asteroid_diameter,
             light_deflection = light_bending_bodies,
             correct_photocenter = self.config.correct_photocenter
         )
@@ -238,6 +244,7 @@ class Estimation:
         """Perform estimation and return results"""
         # Load observations
         if self.gaia_query is None:
+            print('Loading observations from Gaia archive...')
             self.gaia_query = self._load_observations()
 
         self.gaia_query.filter( # Filter observations within observation arc
@@ -247,6 +254,7 @@ class Estimation:
 
         # Load reference ephemeris
         if self.reference_ephemeris is None:
+            print('Loading reference ephemeris from JPL...')
             self.reference_ephemeris = self._load_reference_ephemeris()
 
         builder = DynamicsBuilder(self.config, self.mpc_number)

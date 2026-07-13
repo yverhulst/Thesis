@@ -95,7 +95,7 @@ class GaiaQuery:
         Returns:
             GaiaQuery: Copy containing only data for mpc_numbers given
         """
-        if isinstance(mpc_numbers, int):
+        if not isinstance(mpc_numbers, (list, tuple)):
             mpc_numbers = [mpc_numbers]
 
         if any(m not in self.mpc_numbers for m in mpc_numbers):
@@ -210,8 +210,8 @@ class GaiaQuery:
         return observation_collection
 
     def correct_observations(self,
-                             mpc_numbers: list[int],
                              bodies: SystemOfBodies,
+                             diameter: float = None,
                              light_deflection: tuple | list = ('Sun',),
                              correct_photocenter: bool = True):
         """
@@ -229,14 +229,10 @@ class GaiaQuery:
         if self._corrected: # Check if this function has already been used for current object
             raise RuntimeError('Observations: corrections already applied.')
 
-        if not isinstance(mpc_numbers, (list,tuple)):
-            mpc_numbers = [mpc_numbers]
-
-        # Apply correction to specified asteroid bodies
-        for mpc_number in mpc_numbers:
+        # Apply correction to all bodies
+        for mpc_number in self.mpc_numbers:
             # Check if correction is possible for this asteroid
-            if mpc_number not in self.mpc_numbers:
-                raise ValueError(f'Correction not possible for {mpc_number}, no observations loaded')
+
             if not bodies.does_body_exist(str(mpc_number)) or bodies.get(str(mpc_number)).ephemeris is None:
                 raise ValueError(f'Correction not possible for {mpc_number}. Body needs to be in SystemOfBodies'
                                      f'with loaded ephemeris')
@@ -244,7 +240,10 @@ class GaiaQuery:
             mask = self.observation_table['number_mp'] == mpc_number
             # Apply photocenter corrections to the table
             if correct_photocenter:
-                photocenter_corrections = photocenter_offset_spherical(mpc_number, self.observation_table, bodies)
+                if diameter is None:
+                    raise ValueError('Asteroid diameter not specified')
+
+                photocenter_corrections = photocenter_offset_spherical(mpc_number, self.observation_table, bodies, diameter)
                 self._table.loc[mask, ['ra', 'dec']] += photocenter_corrections
 
             # Apply light-bending corrections
