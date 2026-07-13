@@ -89,7 +89,7 @@ def normalize_residuals(residuals_array,
     residuals_normalized[:,1:] /= sigma_array
     return residuals_normalized
 
-def ssb_state_to_kepler_heliocentric(
+def state_cart_to_kepler(
         cartesian_state: np.ndarray,
         epoch: float,
         ecliptic_frame: bool = True) -> np.ndarray:
@@ -135,8 +135,8 @@ def covariance_cart_to_kepler(covariance_matrix:np.ndarray,
         h = 1e-8 * abs(cartesian_state_pert[i]) # Follow h = sqrt(eps) * |x|
         cartesian_state_pert[i] += h # f(x+h)
 
-        element_derivative = (ssb_state_to_kepler_heliocentric(cartesian_state_pert,epoch,True) -
-                              ssb_state_to_kepler_heliocentric(cartesian_state, epoch, True)) / h
+        element_derivative = (state_cart_to_kepler(cartesian_state_pert, epoch, True) -
+                              state_cart_to_kepler(cartesian_state, epoch, True)) / h
 
         jacobian.append(element_derivative)
 
