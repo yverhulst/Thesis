@@ -1,6 +1,9 @@
 """Find sensitivity of asteroid orbits to modeling of main belt perturbers"""
 from matplotlib import pyplot as plt
 from pathlib import Path
+from postprocessing.helpers import state_cart_to_kepler, covariance_cart_to_kepler
+from simulations import EstimationResults
+import time
 from simulations.estimation import Estimation
 from simulations.propagation import generate_reference_ephemeris_from_propagation
 from simulations.config import EstimationConfig
@@ -111,37 +114,105 @@ def get_test_cases(number: int = 100, show_scatter: bool = False):
 
     return test_cases
 
+def plot_sma_differences(output_dir: Path):
+    """Plot difference in SMA between two estimations against the formal error of SMA"""
+    mpc_numbers = [int(result.name.split('_')[0]) for result in output_dir.iterdir()] # All asteroids for which there are results
+    print(mpc_numbers)
+    orbit_data = GaiaOrbits()
+    orbit_data.retrieve_data_locally('data/SsoSource/gaia_source.parquet', mpc_numbers)
+    orbit_data = orbit_data.table
+
+    fig, ax = plt.subplots(1, 3)
+    # Loop through asteroids
+    for mpc_number in mpc_numbers:
+
+        orbit_elements = [] # Kepler elements
+        covariance = []  # Covariance (Kepler elements)
+        orbit_class = orbit_data[orbit_data['number_mp'] == mpc_number].iloc[0]['orbit_class']
+
+        for model_fidelity in range(4):
+
+            results = EstimationResults.load(output_dir / f'{mpc_number}_{model_fidelity}')
+
+            # Orbit elements
+            cartesian_state = results.estimated_parameters
+            epoch = results.metadata['estimation_epoch']
+            orbit_elements.append(state_cart_to_kepler(cartesian_state, epoch))
+
+            # Covariance
+            cartesian_cov = results.parameter_covariance
+            covariance_kepler = covariance_cart_to_kepler(cartesian_cov, cartesian_state, epoch)
+            covariance.append(covariance_kepler)
+
+
+        for i in range(3):
+
+            orbit_elements0 = orbit_elements[i]
+            orbit_elements1 = orbit_elements[i + 1]
+            covariance1 = covariance[i+1]
+
+            a_diff = abs(orbit_elements1[0] - orbit_elements0[0])
+            sigma_a = np.sqrt(covariance1[0,0])
+
+            ax[i].scatter(sigma_a, a_diff, label=orbit_class)
+
+
+    for i in range(3):
+        ax[i].set_xscale('log')
+        ax[i].set_yscale('log')
+
+        ax[i].set_xlabel(r'$\sigma_a$')
+        ax[i].set_ylabel(r'$\Delta a$')
+        ax[i].plot([0, 1e15], [0, 1e15], linestyle='--', color='r', label=r'$\sigma_a$=$\Delta_A$')
+        handles, labels = ax[i].get_legend_handles_labels()
+        unique_labels = dict(zip(labels, handles))
+
+        # Pass the unique handles and labels to the legend
+        ax[i].legend(unique_labels.values(), unique_labels.keys())
+      #  ax[i].legend()
+
+    plt.show()
 
 
 if __name__ == "__main__":
 
-    output_dir = Path.cwd() / 'output' / 'perturber_sensitivity'
+    # Run analysis
+    output_dir = Path.cwd() / 'output' / 'perturber_sensitivity_analysis'
 
-    test_cases = get_test_cases(10, show_scatter=True)
-    num_cores = multiprocessing.cpu_count()
+    # test_cases = get_test_cases(1, show_scatter=True)
+    # num_cores = multiprocessing.cpu_count()
+    #
+    # print('Fetching input data...')
+    # query_objects = get_individual_query_objects(test_cases)
+    # reference_eph = get_reference_ephemerides(test_cases)
+    # diameters = get_asteroid_diameters(test_cases)
+    #
+    # inputs = []
+    # for mpc in test_cases:
+    #     for model_fidelity in [0,1,2,3]: # Run estimation for every asteroid with three different models for small-bodies
+    #         inputs += [(
+    #             EstimationConfig(small_body_perturbations=model_fidelity,),
+    #             mpc,
+    #             query_objects[mpc],
+    #             reference_eph[mpc],
+    #             diameters[mpc],
+    #         )]
+    #
+    # print(f'Number of estimations: {len(inputs)}')
+    #
+    # print('Starting multiprocessing')
+    # start_time = time.time()
+    # with multiprocessing.Pool(processes=num_cores) as pool:
+    #
+    #     for output in pool.imap_unordered(do_estimation, inputs):
+    #
+    #         results, file_name = output
+    #
+    #         results.save(output_dir / file_name)
+    #
+    # end_time = time.time()
+    # print(f'Total elapsed time {end_time - start_time} seconds')
 
-    print('Fetching input data...')
-    query_objects = get_individual_query_objects(test_cases)
-    reference_eph = get_reference_ephemerides(test_cases)
-    diameters = get_asteroid_diameters(test_cases)
+    plot_sma_differences(output_dir)
 
-    inputs = []
-    for mpc in test_cases:
-        for model_fidelity in [0,1,2,3]: # Run estimation for every asteroid with three different models for small-bodies
-            inputs += [(
-                EstimationConfig(small_body_perturbations=model_fidelity,),
-                mpc,
-                query_objects[mpc],
-                reference_eph[mpc],
-                diameters[mpc],
-            )]
-
-    print('Starting multiprocessing')
-    with multiprocessing.Pool(processes=num_cores) as pool:
-
-        for output in pool.imap_unordered(do_estimation, inputs):
-
-            results, file_name = output
-
-            results.save(output_dir / file_name)
 
