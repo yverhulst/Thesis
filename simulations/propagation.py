@@ -126,6 +126,7 @@ def generate_reference_ephemeris_from_propagation(config: DynamicsConfig,
         dict: Ephemeris as state vector history (barycentric J2000)
     """
     # Get sun barycentric state at reference epoch
+    spice.clear_kernels()
     spice.load_kernel('data/ephemerides/de440.bsp')
     sun_state_vector = spice.get_body_cartesian_state_at_epoch(
         target_body_name='Sun',
