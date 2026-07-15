@@ -136,9 +136,8 @@ class EstimatorWithOutlierRejection:
         """
         # Compute threshold values
         chi2_max = max(chi2_array[self.accepted_observation_flags])
-        number_of_accepted_obs = self.accepted_observation_flags.sum()
         total_number_of_obs = len(self.accepted_observation_flags)
-        fudge_term = 400 * 1.2 ** (- number_of_accepted_obs)
+        fudge_term = 400 * 1.2 ** (- self.number_of_accepted_obs)
         thres1 = 0.25 * chi2_max + fudge_term
         thres2 = self.chi2_rej + fudge_term
 
@@ -186,11 +185,11 @@ class EstimatorWithOutlierRejection:
         """
         # Calculate cost-function value for current iteraton
         post_fit_residuals = pre_fit_residuals - jacobian_matrix @ parameter_delta # Linear approximation
-        cost_function_value_new = post_fit_residuals @ weight_matrix @ post_fit_residuals.T / self.number_of_accepted_obs
+        cost_function_value_new = post_fit_residuals @ weight_matrix @ post_fit_residuals.T / (2 * self.number_of_accepted_obs)
 
         # Calculate normalized value of parameter correction
         correction_norm = np.sqrt(
-            parameter_delta.T @ np.linalg.inv(parameter_covariance) @ parameter_delta / self.number_of_accepted_obs
+            parameter_delta.T @ np.linalg.inv(parameter_covariance) @ parameter_delta / (2 * self.number_of_accepted_obs)
         )
 
         # Evaluate criteria
