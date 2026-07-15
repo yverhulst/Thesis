@@ -165,9 +165,11 @@ def plot_sensitivity_analysis_results(output_dir: Path,
     ax2.set_ylabel(r'Reduced $\chi^2$')
 
     # Set subplot settings
+    labels = ['16 MBA vs none', '373 Asteroids vs 16 MBA', '373 Asteroids + Ring vs w/o Ring']
     for i in range(3):
         ax[i].set_xscale('log')
         ax[i].set_yscale('log')
+        ax[i].set_title(labels[i])
 
         ax[i].set_xlabel(r'$\sigma_a$ (m)')
         ax[i].set_ylabel(r'$\Delta a$ (m)')
