@@ -4,6 +4,7 @@ from pathlib import Path
 from postprocessing.helpers import state_cart_to_kepler, covariance_cart_to_kepler
 from simulations import EstimationResults
 import time
+import pandas as pd
 from simulations.estimation import Estimation
 from simulations.propagation import generate_reference_ephemeris_from_propagation
 from simulations.config import EstimationConfig
@@ -72,104 +73,107 @@ def get_asteroid_diameters(mpc_numbers: list):
 
 
 def get_test_cases(number: int = 100, show_scatter: bool = False):
-    """Randomly select test-case asteroids for the analyses"""
+    """Randomly select test-case asteroids for the analyses and plot selection of chosen asteroids"""
+    # Load in gaia-derived orbit data
     gaia_data = GaiaOrbits()
     gaia_data.retrieve_data_locally('data/SsoSource/gaia_source.parquet')
-    data = gaia_data.table
+    all_data = gaia_data.table
 
-    data = data.assign( # Measure for accuracy (how constrained an orbit is)
+    all_data = all_data.assign( # Measure for accuracy (how constrained an orbit is)
         orbit_accuracy=lambda x: x.sigma_a / x.a
     )
 
-    # # Select candidates below the median orbit accuracy within each class
-    # below_median = data.groupby('orbit_class')['orbit_accuracy'].transform(
-    #     lambda s: s < s.median()
-    # )
-    # candidates = data.loc[below_median & (data.orbit_class != 'none'), 'number_mp'].to_numpy()
-
-    # Randomly select a certain number from each group
-    test_cases = []
+    test_cases = [] # MPC numbers of selected test-case asteroids
     rng = np.random.default_rng(42)
-    orbit_classes = np.unique(data['orbit_class'])
 
-    for orbit_class in orbit_classes:
-        # Select candidates in orbit class that are below orbit accuracy threshold
-        candidates_data = data[(data['orbit_class'] == orbit_class)]
-        threshold = np.median(candidates_data['orbit_accuracy'])
-        candidates_data = candidates_data[candidates_data['orbit_accuracy'] < threshold]
-        n = min(number, len(candidates_data))
+    for orbit_class, data in all_data.groupby('orbit_class'):
+        # Select candidates per orbit class that are below orbit accuracy threshold (median of orbit class)
+        threshold = np.median(data['orbit_accuracy'])
+        candidate_mpc = data.loc[data['orbit_accuracy'] < threshold, 'number_mp'].to_numpy()
+        n = min(number, len(candidate_mpc))
 
-        test_cases += list(rng.choice(candidates_data['number_mp'].to_numpy(), size=n, replace=False))
+        test_cases += list(rng.choice(candidate_mpc, size=n, replace=False))
 
     if show_scatter:
         fig, ax = plt.subplots()
-        selected_data = data[data['number_mp'].isin(test_cases)]
-        ax.scatter(data['a'] / ASTRONOMICAL_UNIT, data['orbit_accuracy'], label='Gaia FPR data')
-        ax.scatter(selected_data['a'] / ASTRONOMICAL_UNIT, selected_data['orbit_accuracy'], label='Test cases')
+        test_case_data = all_data[all_data['number_mp'].isin(test_cases)]
+        ax.scatter(all_data['a'] / ASTRONOMICAL_UNIT, all_data['orbit_accuracy'], label='Gaia FPR data', s=30)
+        ax.scatter(test_case_data['a'] / ASTRONOMICAL_UNIT, test_case_data['orbit_accuracy'], label='Test cases', s=30)
         ax.set_yscale('log')
         ax.set_xlabel('a (au)')
         ax.set_ylabel(r'$\sigma_a$/$a$')
+        ax.grid()
         ax.legend()
         plt.show()
 
-    return test_cases
+    return test_cases, all_data
 
-def plot_sma_differences(output_dir: Path):
-    """Plot difference in SMA between two estimations against the formal error of SMA"""
+def plot_sensitivity_analysis_results(output_dir: Path,
+                                      orbit_data_table: pd.DataFrame,):
+    """Plot results of sensitivity analysis"""
+    # Fetch asteroids for which there are results
     mpc_numbers = [int(result.name.split('_')[0]) for result in output_dir.iterdir()] # All asteroids for which there are results
-    print(mpc_numbers)
-    orbit_data = GaiaOrbits()
-    orbit_data.retrieve_data_locally('data/SsoSource/gaia_source.parquet', mpc_numbers)
-    orbit_data = orbit_data.table
+    mpc_numbers = list(set(mpc_numbers)) # Remove duplicates
 
     fig, ax = plt.subplots(1, 3)
+    fig2, ax2 = plt.subplots()
+
     # Loop through asteroids
     for mpc_number in mpc_numbers:
 
         orbit_elements = [] # Kepler elements
         covariance = []  # Covariance (Kepler elements)
-        orbit_class = orbit_data[orbit_data['number_mp'] == mpc_number].iloc[0]['orbit_class']
+        chi2 = [] # Reduced Chi^2
+        orbit_class = orbit_data_table[orbit_data_table['number_mp'] == mpc_number].iloc[0]['orbit_class']
 
+        # Each asteroid estimation run with 3 different models
         for model_fidelity in range(4):
 
             results = EstimationResults.load(output_dir / f'{mpc_number}_{model_fidelity}')
 
             # Orbit elements
-            cartesian_state = results.estimated_parameters
+            cartesian_state = results.estimated_parameters # J2000 Barycentric
             epoch = results.metadata['estimation_epoch']
-            orbit_elements.append(state_cart_to_kepler(cartesian_state, epoch))
+            orbit_elements.append(state_cart_to_kepler(cartesian_state, epoch)) # Ecliptic Heliocentric
 
             # Covariance
-            cartesian_cov = results.parameter_covariance
-            covariance_kepler = covariance_cart_to_kepler(cartesian_cov, cartesian_state, epoch)
+            cartesian_cov = results.parameter_covariance # J2000 Barycentric
+            covariance_kepler = covariance_cart_to_kepler(cartesian_cov, cartesian_state, epoch) # Ecliptic helicoentric
             covariance.append(covariance_kepler)
 
+            # Reduced chi2
+            chi2.append(results.metadata['reduced_chi2'])
 
+        # Plot for this asteroid
         for i in range(3):
 
-            orbit_elements0 = orbit_elements[i]
-            orbit_elements1 = orbit_elements[i + 1]
-            covariance1 = covariance[i+1]
+            orbit_elements_low = orbit_elements[i] # Lower model fidelity
+            orbit_elements_high = orbit_elements[i + 1] # Higher model fidelity
+            covariance_high = covariance[i+1]
 
-            a_diff = abs(orbit_elements1[0] - orbit_elements0[0])
-            sigma_a = np.sqrt(covariance1[0,0])
+            a_diff = abs(orbit_elements_high[0] - orbit_elements_low[0])
+            sigma_a = np.sqrt(covariance_high[0,0])
 
             ax[i].scatter(sigma_a, a_diff, label=orbit_class)
 
+        ax2.plot([0,1,2,3], chi2, label=orbit_class, linestyle='--')
+        ax2.scatter([0,1,2,3], chi2, label=orbit_class)
 
+    ax2.legend()
+    ax2.grid()
+    ax2.set_xlabel('Model fidelity')
+    ax2.set_ylabel(r'Reduced $\chi^2$')
+
+    # Set subplot settings
     for i in range(3):
         ax[i].set_xscale('log')
         ax[i].set_yscale('log')
 
-        ax[i].set_xlabel(r'$\sigma_a$')
-        ax[i].set_ylabel(r'$\Delta a$')
-        ax[i].plot([0, 1e15], [0, 1e15], linestyle='--', color='r', label=r'$\sigma_a$=$\Delta_A$')
-        handles, labels = ax[i].get_legend_handles_labels()
-        unique_labels = dict(zip(labels, handles))
-
-        # Pass the unique handles and labels to the legend
-        ax[i].legend(unique_labels.values(), unique_labels.keys())
-      #  ax[i].legend()
+        ax[i].set_xlabel(r'$\sigma_a$ (m)')
+        ax[i].set_ylabel(r'$\Delta a$ (m)')
+        ax[i].plot([0, 1e9], [0, 1e9], linestyle='--', color='r', label=r'$\sigma_a$=$\Delta_A$')
+        ax[i].grid()
+        ax[i].legend()
 
     plt.show()
 
@@ -179,7 +183,7 @@ if __name__ == "__main__":
     # Run analysis
     output_dir = Path.cwd() / 'output' / 'perturber_sensitivity_analysis'
 
-    # test_cases = get_test_cases(1, show_scatter=True)
+    test_cases, orbit_data_table = get_test_cases(100, show_scatter=True)
     # num_cores = multiprocessing.cpu_count()
     #
     # print('Fetching input data...')
@@ -213,6 +217,6 @@ if __name__ == "__main__":
     # end_time = time.time()
     # print(f'Total elapsed time {end_time - start_time} seconds')
 
-    plot_sma_differences(output_dir)
+    plot_sensitivity_analysis_results(output_dir, orbit_data_table)
 
 
