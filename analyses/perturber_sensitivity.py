@@ -125,6 +125,8 @@ def plot_sensitivity_analysis_results(output_dir: Path,
         covariance = []  # Covariance (Kepler elements)
         chi2 = [] # Reduced Chi^2
         orbit_class = orbit_data_table[orbit_data_table['number_mp'] == mpc_number].iloc[0]['orbit_class']
+        if orbit_class == 'none':
+            continue
 
         # Each asteroid estimation run with 3 different models
         for model_fidelity in range(4):
@@ -157,7 +159,7 @@ def plot_sensitivity_analysis_results(output_dir: Path,
             ax[i].scatter(sigma_a, a_diff, label=orbit_class)
 
         ax2.plot([0,1,2,3], chi2, label=orbit_class, linestyle='--')
-        ax2.scatter([0,1,2,3], chi2, label=orbit_class)
+        ax2.scatter([0,1,2,3], chi2)
 
     ax2.legend()
     ax2.grid()
@@ -173,7 +175,7 @@ def plot_sensitivity_analysis_results(output_dir: Path,
 
         ax[i].set_xlabel(r'$\sigma_a$ (m)')
         ax[i].set_ylabel(r'$\Delta a$ (m)')
-        ax[i].plot([0, 1e9], [0, 1e9], linestyle='--', color='r', label=r'$\sigma_a$=$\Delta_A$')
+        ax[i].plot([0, 1e7], [0, 1e7], linestyle='--', color='r', label=r'$\sigma_a$=$\Delta_A$')
         ax[i].grid()
         ax[i].legend()
 
