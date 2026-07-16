@@ -101,7 +101,10 @@ def run_integrator_comparison(
     initial_epoch = DateTime(2025, 1, 1, 0, 0, 0).epoch()
     final_epoch = initial_epoch + propagation_time
 
-    for id in asteroid_ids:
+    fig1, ax1 = plt.subplots(1, 3)
+    fig2, ax2 = plt.subplots(1, 3)
+
+    for i, id in enumerate(asteroid_ids):
 
         # Get initial state from JPL Horizons
         print('Querying Horizons...')
@@ -111,85 +114,65 @@ def run_integrator_comparison(
             epoch_list=[initial_epoch]
         )
         initial_state = query.cartesian('J2000')[0, 1:]  # Cut off time value
-        function_evaluations = {}
-        states_saved = {}
 
         benchmark_config = DynamicsConfig(integrator=benchmark_integrator_settings[id])
         benchmark_prop = Propagation(benchmark_config, id)
         state_history_benchmark = benchmark_prop.propagate(initial_epoch, initial_state, final_epoch)
 
         for name, option in integrator_options.items():
+
+            # Do propagation
             print('Propagating...')
             config = DynamicsConfig(integrator=option)
             propagation = Propagation(config, id)
             state_history = propagation.propagate(initial_epoch, initial_state, final_epoch)
-            states_saved[name] = state_history
-            function_evaluations[name] = propagation.propagation_results.total_number_of_function_evaluations
+            function_evaluations = propagation.propagation_results.total_number_of_function_evaluations
 
-        # Plots
-        fig, ax1 = plt.subplots()
-        fig, ax2 = plt.subplots()
-        for name in integrator_options.keys():
+            # Compare and plot
+            epochs1, r_diff1 = compare_solutions(state_history_benchmark, state_history) # Evaluate at integrator's timesteps
+            epochs2, r_diff2 = compare_solutions(state_history, state_history_benchmark) # Evaluate at benchmarks timestep
 
-            epochs, r_diff = compare_solutions(state_history_benchmark, states_saved[name])
-
-            ax1.plot(epochs, r_diff, label=name)
             if name[:2] == 'RK':
                 marker='o'
             elif name[:2] == 'DP':
                 marker='^'
             else:
                 marker= 's'
-            ax2.scatter(function_evaluations[name], max(r_diff), label=name, marker=marker)
+            ax1[i].scatter(function_evaluations, max(r_diff1), label=name, marker=marker)
+            ax2[i].scatter(function_evaluations, max(r_diff2), label=name, marker=marker)
 
-        ax2.axhline(1, linestyle='dashed', color='red', label='Threshold')
+        for ax in [ax1, ax2]:
+            ax[i].axhline(1, linestyle='dashed',color='red', label='threshold')
+            ax[i].grid()
+            ax[i].legend()
+            ax[i].set_title(f'Integrator comparison {id}')
+            ax[i].set_xlabel('Number of function evaluations')
+            ax[i].set_ylabel('Max integrator error (m)')
+            ax[i].set_yscale('log')
+            ax[i].set_xscale('log')
 
-        ax1.grid()
-        ax1.set_yscale('log')
-        ax1.set_xlabel('Epoch (y)')
-        ax1.set_ylabel('Integrator error (m)')
-        ax1.legend()
-        ax2.legend()
-        ax2.grid()
-        ax2.set_title(f'Integrator comparison {id}')
-        ax2.set_xlabel('Number of function evaluations')
-        ax2.set_ylabel('Max integrator error (m)')
-        ax2.set_yscale('log')
-        ax2.set_xscale('log')
+    fig1.suptitle('Evaluation at integrators timesteps')
+    fig2.suptitle('Evaluation at benchmark timesteps')
 
     plt.show()
 
-def check_interpolation_errors(state_history,
-                               time_buffer = 30 * 86400):
-    """Test interpolation errors by comparing lower and higher order lagrange interpolator on randomly sampled points."""
-    rng = np.random.default_rng(42)
-    epochs = list(state_history.keys())
-    initial_epoch = min(epochs) + time_buffer
-    final_epoch = max(epochs) - time_buffer
-    epochs = [e for e in epochs if initial_epoch <= e <= final_epoch]
-
-    # Select epochs randomly throughout interval to interpolate
-    epochs_interpolation = np.sort(rng.uniform(min(epochs), max(epochs), len(epochs)))
-    state_history_low = interpolate_state_history(state_history, epochs_interpolation, order=8)
-    state_history_high = interpolate_state_history(state_history, epochs_interpolation, order=12)
-
-    epochs_output = epochs_interpolation / (365.25 * 86400) + 2000
-    r1 = result2array(state_history_low)[:, 1:4]
-    r2 = result2array(state_history_high)[:, 1:4]
-    r_diff = np.linalg.norm(r1 - r2, axis=1)
-
-    return epochs_output, r_diff
-
-
-def run_integration_interpolation_test(
-        asteroid_id,
-        integrator_settings,
+def plot_step_size_over_time(
+        asteroid_ids: list,
+        integrator_settings: dict,
+        min_step_size: float = None,
+        max_step_size: float = None,
         propagation_time: float = (5 * 86400 * 365.25),
+
 ):
+    """Plot step sizes of integrator over time"""
     initial_epoch = DateTime(2025, 1, 1, 0, 0, 0).epoch()
     final_epoch = initial_epoch + propagation_time
+    time_step_array = lambda sh: np.diff(list(sh.keys()))
 
-    for id in asteroid_id:
+    fig, ax = plt.subplots(1,3)
+
+    for i, id in enumerate(asteroid_ids):
+
         # Get initial state from JPL Horizons
         print('Querying Horizons...')
         query = HorizonsQuery(
@@ -199,20 +182,30 @@ def run_integration_interpolation_test(
         )
         initial_state = query.cartesian('J2000')[0, 1:]  # Cut off time value
 
-        config = DynamicsConfig(integrator=integrator_settings)
-        prop = Propagation(config, id)
-        state_history = prop.propagate(initial_epoch, initial_state, final_epoch)
+        for name, option in integrator_settings.items():
 
-        epochs, r_diff = check_interpolation_errors(state_history)
+            print('Propagating...')
+            config = DynamicsConfig(integrator=option)
+            propagation = Propagation(config, id)
+            state_history = propagation.propagate(initial_epoch, initial_state, final_epoch)
+            time_steps = time_step_array(state_history) / 3600 # in hrs
+            epochs = list(state_history.keys())[:-1]
 
-        plt.figure()
-        plt.plot(epochs, r_diff)
-        plt.yscale('log')
-        plt.grid()
-        plt.xlabel('Epoch (y)')
-        plt.ylabel('Interpolation Error (m)')
+            ax[i].plot(epochs, time_steps, label=name)
+
+        ax[i].grid()
+        ax[i].legend()
+        ax[i].set_title(f'Asteroid {id}')
+        ax[i].set_xlabel('Epoch (s)')
+        ax[i].set_ylabel('Stepsize (hr)')
+
+        if min_step_size:
+            ax[i].axhline(min_step_size, linestyle='dashed', color='red', label='Min stepsize')
+        if max_step_size:
+            ax[i].axhline(max_step_size, linestyle='dashed', color='red', label='Max stepsize')
 
     plt.show()
+
 
 if __name__ == '__main__':
     # step_sizes = {
@@ -253,7 +246,11 @@ if __name__ == '__main__':
         'ABM 10^-10': ABM( 1e-10, 1e-10, min_step,min_step,max_step,),
     }
 
-    run_integrator_comparison(TEST_CASES,benchmark_integrator_settings,integrator_options)
 
+    run_integrator_comparison(TEST_CASES,benchmark_integrator_settings,integrator_options)
+  #   plot_step_size_over_time(TEST_CASES,
+  #                            integrator_options,
+  #                            min_step_size=min_step/3600,
+  #                            max_step_size=max_step/3600,)
     # run_integration_interpolation_test(TEST_CASES,
     #                                    ABM(1e-10,1e-10,3600,3600,5*86400),)
