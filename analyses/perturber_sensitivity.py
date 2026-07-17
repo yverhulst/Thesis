@@ -33,31 +33,27 @@ def do_estimation(inputs):
     return results, file_name
 
 
-def get_individual_query_objects(mpc_numbers: list):
-    """Load the gaia archive and return querys per mpc number"""
-    gaia_query = GaiaQuery()
-    gaia_query.retrieve_data_locally(
+def get_astrometry_objects(mpc_numbers: list):
+    """Get astrometry objects for given mpc number of asteroids"""
+    gaia_astro = GaiaQuery()
+    gaia_astro.retrieve_data_locally(
         mpc_numbers=mpc_numbers,
         archive_file_path='data/SsoObservation/gaia_astrometry_archive.parquet'
     )
+    # Each asteroid gets own astrometry object
+    astro_objects = {mpc: gaia_astro.copy_for_mpc(mpc) for mpc in mpc_numbers}
 
-    query_objects = {mpc: gaia_query.copy_for_mpc(mpc) for mpc in mpc_numbers}
+    return astro_objects
 
-    return query_objects
+def get_reference_ephemerides_from_gaia_orbits(mpc_numbers: list, gaia_asteroids):
+    """Get reference ephemerides for asteroids from Gaia-derived orbit data"""
 
-def get_reference_ephemerides(mpc_numbers: list):
-    """Load reference ephemerides for each mpc number by propagation"""
-    gaia_orbits = GaiaOrbits()
-    gaia_orbits.retrieve_data_locally(
-        archive_file_path='data/SsoSource/gaia_source.parquet',
-        mpc_numbers=mpc_numbers
-    )
     config = DynamicsConfig() # Default config used
 
     ref_ephemeris = {} # Keys are mpc numbers of asteroids, values are ephemeris as dicts
 
     for mpc in mpc_numbers:
-        ref_epoch, ref_state = gaia_orbits.get_state_for_mpc(mpc)
+        ref_epoch, ref_state = gaia_asteroids.get_state_for_mpc(mpc)
         ref_ephemeris[mpc] = generate_reference_ephemeris_from_propagation(
             config,
             mpc,
@@ -67,17 +63,15 @@ def get_reference_ephemerides(mpc_numbers: list):
 
     return ref_ephemeris
 
-def get_asteroid_diameters(mpc_numbers: list):
+def get_asteroid_diameters_from_jpl(mpc_numbers: list):
     """Load asteroid diameters from JPL SBDB"""
     return {mpc: retrieve_asteroid_diameter(mpc) for mpc in mpc_numbers}
 
 
-def get_test_cases(number: int = 100, show_scatter: bool = False):
+def get_test_cases(number, gaia_asteroids, show_scatter=False):
     """Randomly select test-case asteroids for the analyses and plot selection of chosen asteroids"""
     # Load in gaia-derived orbit data
-    gaia_data = GaiaOrbits()
-    gaia_data.retrieve_data_locally('data/SsoSource/gaia_source.parquet')
-    all_data = gaia_data.table
+    all_data = gaia_asteroids.table
 
     all_data = all_data.assign( # Measure for accuracy (how constrained an orbit is)
         orbit_accuracy=lambda x: x.sigma_a / x.a
@@ -106,7 +100,7 @@ def get_test_cases(number: int = 100, show_scatter: bool = False):
         ax.legend()
         plt.show()
 
-    return test_cases, all_data
+    return test_cases
 
 def plot_sensitivity_analysis_results(output_dir: Path,
                                       orbit_data_table: pd.DataFrame,):
@@ -184,43 +178,54 @@ def plot_sensitivity_analysis_results(output_dir: Path,
 
 if __name__ == "__main__":
 
-    # Run analysis
+    # Load Gaia reference orbit data
+    print('Loading orbit data from Gaia archive...')
+    archive_path = Path.cwd() / 'data' / 'SsoSource' / 'gaia_source.parquet'
+    gaia_asteroids = GaiaOrbits()
+    gaia_asteroids.retrieve_data_locally(archive_path)
+
+    print('Selecting test cases...')
+    test_cases = get_test_cases(number = 10, gaia_asteroids=gaia_asteroids, show_scatter=True)
+
+    print('Fetching estimation input data...')
+    astro_objects = get_astrometry_objects(test_cases)
+    reference_eph = get_reference_ephemerides_from_gaia_orbits(test_cases, gaia_asteroids)
+    diameters = get_asteroid_diameters_from_jpl(test_cases)
+
+    inputs = []
+    for mpc in test_cases:
+        for model_fidelity in [0,1,2,3]: # Run estimation for every asteroid with three different models for small-bodies
+            inputs += [(
+                EstimationConfig(small_body_perturbations=model_fidelity,),
+                mpc,
+                astro_objects[mpc],
+                reference_eph[mpc],
+                diameters[mpc],
+            )]
+
+    print(f'Number of estimations to run: {len(inputs)}')
+
+    # Set up output directory
     output_dir = Path.cwd() / 'output' / 'perturber_sensitivity_analysis'
+    dir_not_empty = len([f for f in output_dir.iterdir()]) > 0
+    if dir_not_empty:
+        raise RuntimeError('Output directory contains files')
 
-    test_cases, orbit_data_table = get_test_cases(100, show_scatter=True)
-    # num_cores = multiprocessing.cpu_count()
-    #
-    # print('Fetching input data...')
-    # query_objects = get_individual_query_objects(test_cases)
-    # reference_eph = get_reference_ephemerides(test_cases)
-    # diameters = get_asteroid_diameters(test_cases)
-    #
-    # inputs = []
-    # for mpc in test_cases:
-    #     for model_fidelity in [0,1,2,3]: # Run estimation for every asteroid with three different models for small-bodies
-    #         inputs += [(
-    #             EstimationConfig(small_body_perturbations=model_fidelity,),
-    #             mpc,
-    #             query_objects[mpc],
-    #             reference_eph[mpc],
-    #             diameters[mpc],
-    #         )]
-    #
-    # print(f'Number of estimations: {len(inputs)}')
-    #
-    # print('Starting multiprocessing')
-    # start_time = time.time()
-    # with multiprocessing.Pool(processes=num_cores) as pool:
-    #
-    #     for output in pool.imap_unordered(do_estimation, inputs):
-    #
-    #         results, file_name = output
-    #
-    #         results.save(output_dir / file_name)
-    #
-    # end_time = time.time()
-    # print(f'Total elapsed time {end_time - start_time} seconds')
+    num_cores = multiprocessing.cpu_count()
 
-    plot_sensitivity_analysis_results(output_dir, orbit_data_table)
+    print('Starting multiprocessing')
+    start_time = time.time()
+    with multiprocessing.Pool(processes=num_cores) as pool:
+
+        for output in pool.imap_unordered(do_estimation, inputs):
+
+            results, file_name = output
+
+            results.save(output_dir / file_name)
+
+    end_time = time.time()
+    print(f'Total elapsed time {end_time - start_time} seconds')
+
+
 
 
