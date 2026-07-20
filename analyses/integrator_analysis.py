@@ -101,7 +101,7 @@ def compute_integrator_comparison(
         asteroid_ids: list,
         benchmark_integrator_settings: dict,
         integrator_options: dict,
-        save_as: Path = None,
+        save_path: Path = None,
         propagation_time: float = (5 * 86400 * 365.25),
 ) -> dict:
     """Compare integrator options against a benchmark for each testcase.
@@ -145,11 +145,11 @@ def compute_integrator_comparison(
                     'max_error_benchmark_steps': max(r_diff_benchmark),
                 }
     # Save to file
-    if save_as:
-        with open(save_as, 'wb') as f:
-            pickle.dump(dict(results), f)
+    if save_path:
+        with open(save_path / 'integrator_errors.pkl', 'wb') as f:
+            pickle.dump(results, f)
 
-    return dict(results)
+    return results
 
 
 def plot_integrator_comparison(integrator_analysis_results: dict,
@@ -250,7 +250,7 @@ if __name__ == '__main__':
         TEST_CASES[1] : FixedRKF(40000, CoefficientSets.rkf_56),
         TEST_CASES[2] : FixedRKF(20000, CoefficientSets.rkf_56),
     }
-    min_step =  1800 # 0.5 hr
+    min_step =  60 # 0.5 hr
     max_step = 10 * 86400 # 3 days
     tolerances = [1e-14, 1e-13, 1e-12, 1e-11, 1e-10, 1e-9]
     integrator_options = {
@@ -260,9 +260,9 @@ if __name__ == '__main__':
         'DP8(7)': [VariableRKF(CoefficientSets.rkdp_87, t, t, min_step, min_step, max_step) for t in tolerances],
         'ABM': [ ABM(t, t, min_step, min_step, max_step) for t in tolerances],
     }
-    save_path = Path.cwd() / 'output' / 'integrator_analysis' / 'integrator_errors.pkl'
+    save_path = Path.cwd() / 'output' / 'integrator_analysis'
     save_path.mkdir(parents=True, exist_ok=True)
-    results = compute_integrator_comparison(TEST_CASES, benchmark_integrator_settings, integrator_options, save_as=save_path)
+    results = compute_integrator_comparison(TEST_CASES, benchmark_integrator_settings, integrator_options, save_path=save_path)
     plot_integrator_comparison(results, at_benchmark_steps=False, )
     plot_integrator_comparison(results, at_benchmark_steps=True, )
     plt.show()
