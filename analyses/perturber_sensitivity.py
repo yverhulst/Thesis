@@ -14,6 +14,7 @@ import multiprocessing
 import numpy as np
 from tudatpy.constants import ASTRONOMICAL_UNIT
 from simulations.config import DynamicsConfig
+from collections import defaultdict
 
 
 def do_estimation(inputs):
@@ -33,14 +34,15 @@ def do_estimation(inputs):
     return results, file_name
 
 
-def get_astrometry_objects(mpc_numbers: list):
+def get_astrometry_objects(mpc_numbers: list,
+                           archive_file_path: Path = Path.cwd()/'data'/'SsoObservation'/'gaia_astrometry_archive.parquet'):
     """Get astrometry objects for given mpc number of asteroids"""
     gaia_astro = GaiaQuery()
     gaia_astro.retrieve_data_locally(
         mpc_numbers=mpc_numbers,
-        archive_file_path='data/SsoObservation/gaia_astrometry_archive.parquet'
+        archive_file_path=archive_file_path
     )
-    # Each asteroid gets own astrometry object
+    # Each asteroid gets own astrometry object to be passed to estimation object
     astro_objects = {mpc: gaia_astro.copy_for_mpc(mpc) for mpc in mpc_numbers}
 
     return astro_objects
@@ -68,7 +70,9 @@ def get_asteroid_diameters_from_jpl(mpc_numbers: list):
     return {mpc: retrieve_asteroid_diameter(mpc) for mpc in mpc_numbers}
 
 
-def get_test_cases(number, gaia_asteroids, show_scatter=False):
+def get_test_cases(number: int,
+                   gaia_asteroids: GaiaOrbits,
+                   show_scatter=False) -> list[int]:
     """Randomly select test-case asteroids for the analyses and plot selection of chosen asteroids"""
     # Load in gaia-derived orbit data
     all_data = gaia_asteroids.table
@@ -81,6 +85,8 @@ def get_test_cases(number, gaia_asteroids, show_scatter=False):
     rng = np.random.default_rng(42)
 
     for orbit_class, data in all_data.groupby('orbit_class'):
+        if orbit_class == 'none' or orbit_class == 'unknown':
+            continue
         # Select candidates per orbit class that are below orbit accuracy threshold (median of orbit class)
         threshold = np.median(data['orbit_accuracy'])
         candidate_mpc = data.loc[data['orbit_accuracy'] < threshold, 'number_mp'].to_numpy()
@@ -102,78 +108,110 @@ def get_test_cases(number, gaia_asteroids, show_scatter=False):
 
     return test_cases
 
-def plot_sensitivity_analysis_results(output_dir: Path,
-                                      orbit_data_table: pd.DataFrame,):
-    """Plot results of sensitivity analysis"""
-    # Fetch asteroids for which there are results
-    mpc_numbers = [int(result.name.split('_')[0]) for result in output_dir.iterdir()] # All asteroids for which there are results
-    mpc_numbers = list(set(mpc_numbers)) # Remove duplicates
 
-    fig, ax = plt.subplots(1, 3)
-    fig2, ax2 = plt.subplots()
 
-    # Loop through asteroids
+def _collect_results(output_dir: Path, gaia_asteroids: GaiaOrbits) -> dict:
+    """Collect results from sensitivity analysis for plotting"""
+    # Find asteroids for which there is data
+    mpc_numbers = list({int(r.name.split('_')[0]) for r in output_dir.iterdir()})
+    orbit_table = gaia_asteroids.table
+
+    results = defaultdict(dict) # Keys are orbit classes, values are dicts with keys mpc numbers and values results
+
     for mpc_number in mpc_numbers:
+        orbit_class = orbit_table.loc[
+            orbit_table['number_mp'] == mpc_number, 'orbit_class'
+        ].iloc[0]
+        # if orbit_class == 'none':
+        #     continue
 
-        orbit_elements = [] # Kepler elements
-        covariance = []  # Covariance (Kepler elements)
-        chi2 = [] # Reduced Chi^2
-        orbit_class = orbit_data_table[orbit_data_table['number_mp'] == mpc_number].iloc[0]['orbit_class']
-        if orbit_class == 'none':
-            continue
-
-        # Each asteroid estimation run with 3 different models
+        orbit_elements, covariance_kepler, chi2 = [], [], []
+        # Each asteroid estimated with 4 model fidelities for small-body pertubers
         for model_fidelity in range(4):
+            res = EstimationResults.load(output_dir / f'{mpc_number}_{model_fidelity}')
+            state = res.estimated_parameters
+            epoch = res.metadata['estimation_epoch']
+            orbit_elements.append(state_cart_to_kepler(state, epoch))
+            covariance_kepler.append(covariance_cart_to_kepler(res.parameter_covariance, state, epoch))
+            chi2.append(res.metadata['reduced_chi2'])
 
-            results = EstimationResults.load(output_dir / f'{mpc_number}_{model_fidelity}')
-
-            # Orbit elements
-            cartesian_state = results.estimated_parameters # J2000 Barycentric
-            epoch = results.metadata['estimation_epoch']
-            orbit_elements.append(state_cart_to_kepler(cartesian_state, epoch)) # Ecliptic Heliocentric
-
-            # Covariance
-            cartesian_cov = results.parameter_covariance # J2000 Barycentric
-            covariance_kepler = covariance_cart_to_kepler(cartesian_cov, cartesian_state, epoch) # Ecliptic helicoentric
-            covariance.append(covariance_kepler)
-
-            # Reduced chi2
-            chi2.append(results.metadata['reduced_chi2'])
-
-        # Plot for this asteroid
+        a_diff, sigma_a, mahalanobis = [], [], []
         for i in range(3):
+            delta_oe = orbit_elements[i + 1] - orbit_elements[i] # Change from less to more accurate model
+            a_diff.append(abs(delta_oe[0]))
+            sigma_a.append(np.sqrt(covariance_kepler[i + 1][0, 0]))
+            mahalanobis.append(np.sqrt(delta_oe.T @ np.linalg.inv(covariance_kepler[i + 1]) @ delta_oe))
 
-            orbit_elements_low = orbit_elements[i] # Lower model fidelity
-            orbit_elements_high = orbit_elements[i + 1] # Higher model fidelity
-            covariance_high = covariance[i+1]
+        results[orbit_class][mpc_number] = {
+            'a': orbit_elements[-1][0],
+            'a_diff': a_diff,
+            'sigma_a': sigma_a,
+            'chi2': chi2,
+            'mahalanobis': mahalanobis,
+        }
 
-            a_diff = abs(orbit_elements_high[0] - orbit_elements_low[0])
-            sigma_a = np.sqrt(covariance_high[0,0])
+    return results
 
-            ax[i].scatter(sigma_a, a_diff, label=orbit_class)
 
-        ax2.plot([0,1,2,3], chi2, label=orbit_class, linestyle='--')
-        ax2.scatter([0,1,2,3], chi2)
-
-    ax2.legend()
-    ax2.grid()
-    ax2.set_xlabel('Model fidelity')
-    ax2.set_ylabel(r'Reduced $\chi^2$')
-
-    # Set subplot settings
+def plot_sma_differences(results: dict):
+    """Plot semi-major axis difference vs sigma_a per model comparison, coloured by orbit class"""
     labels = ['16 MBA vs none', '373 Asteroids vs 16 MBA', '373 Asteroids + Ring vs w/o Ring']
+    fig, ax = plt.subplots(1, 3)
+
     for i in range(3):
+        for orbit_class, asteroids in results.items():
+            sigma_a = [a['sigma_a'][i] for a in asteroids.values()]
+            a_diff = [a['a_diff'][i] for a in asteroids.values()]
+            ax[i].scatter(sigma_a, a_diff,  label=orbit_class)
+        ax[i].plot([0, 1e7], [0, 1e7], linestyle='--', color='r', label=r'$\sigma_a$=$\Delta a$')
         ax[i].set_xscale('log')
         ax[i].set_yscale('log')
         ax[i].set_title(labels[i])
-
         ax[i].set_xlabel(r'$\sigma_a$ (m)')
         ax[i].set_ylabel(r'$\Delta a$ (m)')
-        ax[i].plot([0, 1e7], [0, 1e7], linestyle='--', color='r', label=r'$\sigma_a$=$\Delta_A$')
         ax[i].grid()
         ax[i].legend()
 
     plt.show()
+
+
+def plot_chi2(results: dict):
+    """Plot reduced chi2 vs model fidelity, one line per asteroid, coloured by orbit class"""
+    fig, ax = plt.subplots()
+
+    for orbit_class, asteroids in results.items():
+        for data in asteroids.values():
+            ax.plot(range(4), data['chi2'], linestyle='--', )
+            ax.scatter(range(4), data['chi2'],)
+
+    handles = [plt.Line2D([], [], linestyle='--', label=c) for c in results]
+    ax.legend(handles=handles)
+    ax.grid()
+    ax.set_xlabel('Model fidelity')
+    ax.set_ylabel(r'Reduced $\chi^2$')
+    plt.show()
+
+
+def plot_mahalanobis_offsets(results: dict):
+    """Plot Mahalanobis offset vs a per model comparison, coloured by orbit class"""
+    labels = ['16 MBA vs none', '373 Asteroids vs 16 MBA', '373 Asteroids + Ring vs w/o Ring']
+    fig, ax = plt.subplots(1, 3)
+
+    for i in range(3):
+        for orbit_class, asteroids in results.items():
+            a = [data['a'] / ASTRONOMICAL_UNIT for data in asteroids.values()]
+            offset = [data['mahalanobis'][i] for data in asteroids.values()]
+            ax[i].scatter(a, offset, label=orbit_class)
+        ax[i].axhline(y=3, linestyle='--', color='red', label='MHD = 3')
+        ax[i].set_yscale('log')
+        ax[i].set_title(labels[i])
+        ax[i].set_xlabel('a (au)')
+        ax[i].set_ylabel('Mahalanobis offset')
+        ax[i].grid()
+        ax[i].legend()
+
+    plt.show()
+
 
 
 if __name__ == "__main__":
@@ -225,6 +263,14 @@ if __name__ == "__main__":
 
     end_time = time.time()
     print(f'Total elapsed time {end_time - start_time} seconds')
+
+    results = _collect_results(
+        Path.cwd() / 'output' / 'perturber_sensitivity_analysis',
+        gaia_asteroids
+    )
+
+    plot_sma_differences(results)
+    plot_mahalanobis_offsets(results)
 
 
 
