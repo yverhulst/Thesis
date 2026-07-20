@@ -68,9 +68,9 @@ def plot_benchmark_comparison(asteroid_ids: list,
     initial_epoch = DateTime(2025, 1, 1, 0, 0, 0).epoch()
     final_epoch = initial_epoch + propagation_time
 
-    fig, ax = plt.subplots(1, 3)
+    fig, axes = plt.subplots(1, len(asteroid_ids))
 
-    for id in asteroid_ids:
+    for id, ax in zip(asteroid_ids, axes):
         step_sizes = step_sizes_dict[id]
         initial_state = get_initial_state(id, initial_epoch)
         sh_per_stepsize = [] # State history per step-size value
@@ -84,20 +84,17 @@ def plot_benchmark_comparison(asteroid_ids: list,
             sh_per_stepsize.append(state_history)
 
         # Compute difference between benchmark propagations
-        for i in range(len(sh_per_stepsize) - 1):
-            epochs, r_diff = compare_solutions(sh_per_stepsize[i], sh_per_stepsize[i+1])
-            ax[i].plot(epochs_to_years(epochs), r_diff, label=rf'$h$ = {step_sizes[i+1]} s')
+        for j in range(len(sh_per_stepsize) - 1):
+            epochs, r_diff = compare_solutions(sh_per_stepsize[j], sh_per_stepsize[j+1])
+            ax.plot(epochs_to_years(epochs), r_diff, label=rf'$h$ = {step_sizes[j+1]} s')
 
-    # Format plot
-    for i in range(3):
-        ax[i].grid()
-        ax[i].legend()
-        ax[i].set_title(f'Asteroid ID {id}')
-        ax[i].set_xlabel('Epoch (y)')
-        ax[i].set_ylabel('Integrator error (m)')
-        ax[i].set_yscale('log')
-
-    return results
+        # Format plot
+        ax.grid()
+        ax.legend()
+        ax.set_title(f'Asteroid ID {id}')
+        ax.set_xlabel('Epoch (y)')
+        ax.set_ylabel('Integrator error (m)')
+        ax.set_yscale('log')
 
 
 def compute_integrator_comparison(
@@ -236,8 +233,6 @@ def plot_step_size_over_time(
         ax.set_xlabel('Epoch (y)')
         ax.set_ylabel('Stepsize (hr)')
 
-    plt.show()
-
 
 if __name__ == '__main__':
     # step_sizes = {
@@ -246,8 +241,8 @@ if __name__ == '__main__':
     #     TEST_CASES[2] : [5000 * 2 ** i for i in range(6)],
     # }
     #
-    # benchmark_results = compute_benchmark_comparison(TEST_CASES, step_sizes)
-    # plot_benchmark_comparison(benchmark_results)
+    # benchmark_results = plot_benchmark_comparison(TEST_CASES, step_sizes)
+    #
     # plt.show()
 
     benchmark_integrator_settings = {
@@ -265,17 +260,16 @@ if __name__ == '__main__':
         'DP8(7)': [VariableRKF(CoefficientSets.rkdp_87, t, t, min_step, min_step, max_step) for t in tolerances],
         'ABM': [ ABM(t, t, min_step, min_step, max_step) for t in tolerances],
     }
-
-    results = compute_integrator_comparison(TEST_CASES, benchmark_integrator_settings, integrator_options)
+    save_path = Path.cwd() / 'output' / 'integrator_analysis' / 'integrator_errors.pkl'
+    save_path.mkdir(parents=True, exist_ok=True)
+    results = compute_integrator_comparison(TEST_CASES, benchmark_integrator_settings, integrator_options, save_as=save_path)
     plot_integrator_comparison(results, at_benchmark_steps=False, )
     plot_integrator_comparison(results, at_benchmark_steps=True, )
     plt.show()
 
 
-
-  #   plot_step_size_over_time(TEST_CASES,
-  #                            integrator_options,
-  #                            min_step_size=min_step/3600,
-  #                            max_step_size=max_step/3600,)
-    # run_integration_interpolation_test(TEST_CASES,
-    #                                    ABM(1e-10,1e-10,3600,3600,5*86400),)
+    # plot_step_size_over_time(
+    #     TEST_CASES,
+    #     integrator_settings={'ABM': ABM(1e-11, 1e-11, 3600,3600,3*86400)}
+    # )
+    # plt.show()
