@@ -149,8 +149,7 @@ def interpolate_state_history(state_history:np.ndarray | dict,
                               epochs_output: list | np.ndarray,
                               order:int = 8):
     """
-    Interpolate state history using Lagrange interpolation. No extrapolation possible. Boundary interpolation uses
-    Cubic spline interpolation
+    Interpolate state history using Lagrange interpolation.
 
     Parameters
     ----------
@@ -170,7 +169,7 @@ def interpolate_state_history(state_history:np.ndarray | dict,
     interpolation_settings = lagrange_interpolation(
         order,
         boundary_interpolation=BoundaryInterpolationType.throw_exception_at_boundary,
-        lagrange_boundary_handling=LagrangeInterpolatorBoundaryHandling.lagrange_cubic_spline_boundary_interpolation
+        lagrange_boundary_handling=LagrangeInterpolatorBoundaryHandling.lagrange_no_boundary_interpolation
     )
     interpolator = create_one_dimensional_vector_interpolator(state_history, interpolation_settings)
     states_interpolated = {t: interpolator.interpolate(t) for t in epochs_output}
