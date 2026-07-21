@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 from tudatpy.astro.time_representation import DateTime
 from tudatpy.dynamics.propagation_setup.integrator import CoefficientSets, OrderToIntegrate
+import numpy as np
 
 @dataclass(frozen=True)
 class Integrator:
@@ -70,7 +71,12 @@ class DynamicsConfig:
     srp_coefficient: float = 0
 
     # Integrator settings
-    integrator: Integrator = ABM(1e-11, 1e-11, 3600, 3600, 3*86400)
+    integrator: Integrator = VariableRKF(coefficient_set=CoefficientSets.rkdp_87,
+                                         rtol=1e-14,
+                                         atol=1e-14,
+                                         initial_step=86400, # 1 day
+                                         min_step=0,
+                                         max_step=np.inf)
 
     def __post_init__(self):
         """Input validation"""
