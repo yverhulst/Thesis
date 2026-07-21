@@ -245,6 +245,10 @@ class Estimation:
         """Perform estimation and return results"""
         # Load external asteroid data
         self._load_asteroid_data()
+        self.gaia_query.filter(
+            epoch_start = self.config.observation_start,
+            epoch_end = self.config.observation_end,
+        )
 
         builder = DynamicsBuilder(self.config, self.mpc_number)
 
@@ -261,12 +265,11 @@ class Estimation:
         initial_state_guess = bodies.get(str(self.mpc_number)).ephemeris.cartesian_state(estimation_epoch)
 
         # Set up termination condition
-        buffer = 2 * 30 * 86400 # 2 months
         termination_forward = propagation_setup.propagator.time_termination(
-            self.config.observation_end + buffer
+            self.config.observation_end + self.config.buffer_time
         )
         termination_backward = propagation_setup.propagator.time_termination(
-            self.config.observation_start - buffer
+            self.config.observation_start - self.config.buffer_time
         )
         termination_condition = propagation_setup.propagator.non_sequential_termination(
             termination_forward, termination_backward)

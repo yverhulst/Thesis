@@ -96,6 +96,7 @@ class EstimationConfig(DynamicsConfig):
     # Define observational arc
     observation_start: float = DateTime(2014, 7, 26, 0, 0, 0).epoch()
     observation_end: float = DateTime(2020, 1, 20, 0, 0, 0).epoch()
+    buffer_time: float = 6*30*86400 # Propagation time before and after observational arc to prevent interp error
 
     # Correct photocenter
     correct_photocenter: bool = True
