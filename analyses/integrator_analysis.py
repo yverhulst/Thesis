@@ -2,7 +2,7 @@
 Select integrator
 """
 import pickle
-
+from data import GaiaOrbits
 from simulations import Estimation, EstimationConfig, FixedRKF, DynamicsConfig, Propagation, VariableRKF, ABM
 from tudatpy.dynamics.propagation_setup.integrator import CoefficientSets
 from postprocessing.helpers import interpolate_state_history, interpolate_state_history_arrays
@@ -40,14 +40,16 @@ def epochs_to_years(epochs) -> np.ndarray:
 
 def compare_solutions(benchmark_state_history : dict,
                       other_state_history : dict,
-                      time_buffer = 30 * 86400) -> tuple[np.ndarray, np.ndarray]:
-    """Compare two solutions with each other. Benchmark is interpolated. Timebuffer to prevent extrapolation"""
-    epochs = list(other_state_history.keys())
-    start_epoch = min(epochs) + time_buffer
-    end_epoch = max(epochs) - time_buffer
-    epochs_output = [e for e in epochs if start_epoch <= e <= end_epoch]
+                      interpolation_order: int = 10) -> tuple[np.ndarray, np.ndarray]:
+    """Compare two solutions with each other. Benchmark is interpolated. Boundaries where no interp is possible are
+    removed"""
+    epochs_other = list(other_state_history.keys())
+    epochs_benchmark = list(benchmark_state_history.keys())
+    cutoff = int(interpolation_order / 2) # points beyond cutoff time cannot be used for interpolation
+    first_interp_node, last_interp_node = epochs_benchmark[cutoff], epochs_benchmark[-cutoff]
+    epochs_output = [e for e in epochs_other if first_interp_node < e < last_interp_node]
 
-    benchmark_state_history = interpolate_state_history(benchmark_state_history, epochs_output)
+    benchmark_state_history = interpolate_state_history(benchmark_state_history, epochs_output, interpolation_order)
     other_state_history = {epoch: state for epoch, state in other_state_history.items() if epoch in epochs_output}
 
     r1 = result2array(benchmark_state_history)[:, 1:4] # Positions
@@ -85,7 +87,7 @@ def plot_benchmark_comparison(asteroid_ids: list,
 
         # Compute difference between benchmark propagations
         for j in range(len(sh_per_stepsize) - 1):
-            epochs, r_diff = compare_solutions(sh_per_stepsize[j], sh_per_stepsize[j+1])
+            epochs, r_diff = compare_solutions(sh_per_stepsize[j+1], sh_per_stepsize[j]) # Interpolation in larger stepsize solution
             ax.plot(epochs_to_years(epochs), r_diff, label=rf'$h$ = {step_sizes[j+1]} s')
 
         # Format plot
@@ -136,7 +138,7 @@ def compute_integrator_comparison(
                 propagation = Propagation(config, id)
                 state_history = propagation.propagate(initial_epoch, initial_state, final_epoch)
 
-                _, r_diff_own = compare_solutions(state_history_benchmark, state_history) # Evaluate at integrator's timesteps
+                _, r_diff_own = compare_solutions(state_history_benchmark, state_history) # Evaluate at integrator's own timesteps
                 _, r_diff_benchmark = compare_solutions(state_history, state_history_benchmark) # Evaluate at benchmark's timesteps
 
                 results[id][integrator_name][tolerance] = {
@@ -153,6 +155,7 @@ def compute_integrator_comparison(
 
 
 def plot_integrator_comparison(integrator_analysis_results: dict,
+                               max_step_size: float | str = None,
                                at_benchmark_steps: bool = False,
                                threshold: float = 1):
     """Plot maximum integration errors vs. number of function evaluations
@@ -186,7 +189,9 @@ def plot_integrator_comparison(integrator_analysis_results: dict,
         ax.set_xscale('log')
         ax.margins(0.12) # Keep tolerance annotations inside the axes
 
-    title = 'Evaluation at benchmark timesteps' if at_benchmark_steps else 'Evaluation at integrators timesteps'
+    title = 'Evaluation at benchmark timesteps.' if at_benchmark_steps else 'Evaluation at integrators timesteps.'
+    if max_step_size:
+        title += rf' (max. $\Delta t$ = {max_step_size})'
     fig.suptitle(title)
 
 
@@ -223,9 +228,9 @@ def plot_step_size_over_time(
             ax.plot(epochs_to_years(epochs), time_steps, label=integrator_name)
 
         if min_step_size:
-            ax.axhline(min_step_size, linestyle='dashed', color='red', label='Min stepsize')
+            ax.axhline(min_step_size/3600, linestyle='dashed', color='red', label='Min stepsize')
         if max_step_size:
-            ax.axhline(max_step_size, linestyle='dashed', color='red', label='Max stepsize')
+            ax.axhline(max_step_size/3600, linestyle='dashed', color='red', label='Max stepsize')
 
         ax.grid()
         ax.legend()
@@ -234,7 +239,27 @@ def plot_step_size_over_time(
         ax.set_ylabel('Stepsize (hr)')
 
 
+def accuracy_threshold_selection(archive_path: Path):
+    """Determine accuracy of asteroid orbits from Gaia data to define a threshold"""
+    gaia_asteroids = GaiaOrbits()
+    gaia_asteroids.retrieve_data_locally(archive_path)
+
+    cartesian_covariance = np.vstack(gaia_asteroids.table['h_state_vector_var_covar_matrix'])
+    sigma_x = np.sqrt(cartesian_covariance[::6, 0])
+    sigma_y = np.sqrt(cartesian_covariance[1::6, 1])
+    sigma_z = np.sqrt(cartesian_covariance[2::6, 2])
+    sigma_pos = np.sqrt(sigma_x**2 + sigma_y**2 + sigma_z**2) # Approximate, overestimation
+
+    print(f'Lowest 10 position uncertainty {np.sort(sigma_pos)[:10]} m')
+    print(f'10th percentile: {np.percentile(sigma_pos, 10)} m')
+    print(f'Mean position uncertainty {np.mean(sigma_pos)} m')
+    print(f'Median position uncertainty {np.median(sigma_pos)} m')
+
+
 if __name__ == '__main__':
+
+   # accuracy_threshold_selection(Path.cwd() / 'data' / 'SsoSource' / 'gaia_source.parquet')
+
     # step_sizes = {
     #     TEST_CASES[0] : [5000 * 2 ** i for i in range(6)],
     #     TEST_CASES[1] : [10000 * 2 ** i for i in range(6)],
@@ -250,9 +275,9 @@ if __name__ == '__main__':
         TEST_CASES[1] : FixedRKF(40000, CoefficientSets.rkf_56),
         TEST_CASES[2] : FixedRKF(20000, CoefficientSets.rkf_56),
     }
-    min_step =  60 # 0.5 hr
-    max_step = 10 * 86400 # 3 days
-    tolerances = [1e-14, 1e-13, 1e-12, 1e-11, 1e-10, 1e-9]
+    min_step =  3600 # Necessary for ABM
+    max_step = 365*86400
+    tolerances = [1e-14, 1e-13, 1e-12, 1e-11, 1e-10]
     integrator_options = {
         'RKF12(10)': [VariableRKF(CoefficientSets.rkf_1210, t, t, min_step, min_step,max_step) for t in tolerances],
         'RKF7(8)': [VariableRKF(CoefficientSets.rkf_78, t, t, min_step, min_step, max_step) for t in tolerances],
@@ -260,16 +285,19 @@ if __name__ == '__main__':
         'DP8(7)': [VariableRKF(CoefficientSets.rkdp_87, t, t, min_step, min_step, max_step) for t in tolerances],
         'ABM': [ ABM(t, t, min_step, min_step, max_step) for t in tolerances],
     }
-    save_path = Path.cwd() / 'output' / 'integrator_analysis'
-    save_path.mkdir(parents=True, exist_ok=True)
-    results = compute_integrator_comparison(TEST_CASES, benchmark_integrator_settings, integrator_options, save_path=save_path)
-    plot_integrator_comparison(results, at_benchmark_steps=False, )
-    plot_integrator_comparison(results, at_benchmark_steps=True, )
+    # save_path = Path.cwd() / 'output' / 'integrator_analysis'
+    # save_path.mkdir(parents=True, exist_ok=True)
+    results = compute_integrator_comparison(TEST_CASES, benchmark_integrator_settings, integrator_options)
+   # with open(save_path / 'integrator_errors.pkl', 'rb') as f:
+    #    results = pickle.load(f)
+
+    plot_integrator_comparison(results, at_benchmark_steps=False)
+    plot_integrator_comparison(results, at_benchmark_steps=True )
     plt.show()
 
-
-    # plot_step_size_over_time(
-    #     TEST_CASES,
-    #     integrator_settings={'ABM': ABM(1e-11, 1e-11, 3600,3600,3*86400)}
-    # )
+    # integrators_for_timesteps = {
+    #     'DP8(7)': VariableRKF(CoefficientSets.rkdp_87, 1e-14, 1e-14, 3600, 1e-15, 14*86400),
+    #     'ABM': ABM(1e-11, 1e-11, 3600, 3600, 14*86400),
+    # }
+    # plot_step_size_over_time(TEST_CASES,integrators_for_timesteps, 3600, 14*86400)
     # plt.show()
