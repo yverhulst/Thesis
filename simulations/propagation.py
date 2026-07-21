@@ -28,7 +28,8 @@ class Propagation:
     def propagate(self,
                   initial_time: float,
                   initial_state: np.ndarray,
-                  termination_time: float, ) -> dict:
+                  termination_time: float,
+                  terminate_exactly_on_time: bool = False) -> dict:
         """
         Propagate state forwards or backwards in time depending on times given.
 
@@ -50,7 +51,7 @@ class Propagation:
             bodies,
             initial_state,
             initial_time,
-            propagation_setup.propagator.time_termination(termination_time),
+            propagation_setup.propagator.time_termination(termination_time, terminate_exactly_on_time),
         )
 
         # Perform simulation
@@ -65,7 +66,8 @@ class Propagation:
                                    initial_time: float,
                                    initial_state: np.ndarray,
                                    termination_time_forward: float,
-                                   termination_time_backward: float) -> dict:
+                                   termination_time_backward: float,
+                                   terminate_exactly_on_time: bool = False) -> dict:
         """
         Propagate forwards and then backwards
 
@@ -87,8 +89,10 @@ class Propagation:
         bodies = builder.build_system_of_bodies()
 
         # Build propagation settings
-        termination_condition_forwards = propagation_setup.propagator.time_termination(termination_time_forward)
-        termination_condition_backwards = propagation_setup.propagator.time_termination(termination_time_backward)
+        termination_condition_forwards = propagation_setup.propagator.time_termination(termination_time_forward,
+                                                                                       terminate_exactly_on_time)
+        termination_condition_backwards = propagation_setup.propagator.time_termination(termination_time_backward,
+                                                                                        terminate_exactly_on_time)
         termination_condition = propagation_setup.propagator.non_sequential_termination(
             termination_condition_forwards,
             termination_condition_backwards,
