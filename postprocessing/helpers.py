@@ -147,7 +147,7 @@ def covariance_cart_to_kepler(covariance_matrix:np.ndarray,
 
 def interpolate_state_history(state_history:np.ndarray | dict,
                               epochs_output: list | np.ndarray,
-                              order:int = 8):
+                              order:int = 10):
     """
     Interpolate state history using Lagrange interpolation.
 
