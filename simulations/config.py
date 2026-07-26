@@ -76,7 +76,7 @@ class DynamicsConfig:
                                          atol=1e-14,
                                          initial_step=86400, # 1 day
                                          min_step=0,
-                                         max_step=np.inf)
+                                         max_step=450*3600) # 450 Hrs
 
     def __post_init__(self):
         """Input validation"""
