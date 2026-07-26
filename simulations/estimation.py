@@ -1,19 +1,17 @@
-from tudatpy.interface import spice
 from tudatpy.dynamics import propagation_setup, parameters_setup
 from tudatpy import estimation
 from tudatpy.estimation import observable_models_setup, estimation_analysis
 from tudatpy.data.horizons import HorizonsQuery
 import numpy as np
-from data.gaia_astrometry import GaiaQuery
+from tudatpy.data.gaia import GaiaAstrometry
 from simulations.outlier_rejection import EstimatorWithOutlierRejection
 from simulations.config import EstimationConfig
 from simulations.results import EstimationResults
-from dataclasses import dataclass, asdict
+from dataclasses import asdict
 from postprocessing.helpers import rms, reduced_chi2, residuals_radec_to_alac, RAD2MAS
-from simulations.helpers import DynamicsBuilder
+from simulations.helpers import DynamicsBuilder, retrieve_asteroid_diameter
 from tudatpy.dynamics.environment_setup.ephemeris import tabulated,  EphemerisSettings
 from pathlib import Path
-from data.photocenter_correction import retrieve_asteroid_diameter
 
 ARCHIVE_DIRECTORY = Path.cwd() /'data'/'SsoObservation'/'gaia_astrometry_archive.parquet'
 
@@ -22,22 +20,22 @@ class Estimation:
     def __init__(self,
                  estimation_configuration: EstimationConfig,
                  mpc_number: int,
-                 custom_gaia_query: GaiaQuery = None,
+                 custom_gaia_astrometry: GaiaAstrometry = None,
                  custom_reference_ephemeris: dict | EphemerisSettings = None,
-                 custom_asteroid_diameter: float = None,):
+                 custom_asteroid_diameter: float = None, ):
         """
         Wrapper for estimation logic
 
         Args:
             estimation_configuration: Configuration object
             mpc_number: MPC number of asteroid to run estimation on
-            custom_gaia_query: GaiaQuery object
+            custom_gaia_astrometry: GaiaAstrometry object
             custom_reference_ephemeris: Custom reference ephemeris in barycentric J2000 form
             custom_asteroid_diameter: Custom asteroid diameter
         """
         self.config = estimation_configuration
         self.mpc_number = mpc_number
-        self.gaia_query = custom_gaia_query
+        self.gaia_astrometry = custom_gaia_astrometry
         self.asteroid_diameter = custom_asteroid_diameter
         if isinstance(custom_reference_ephemeris, dict):
             self.reference_ephemeris = tabulated(custom_reference_ephemeris, 'SSB', 'J2000')
@@ -49,17 +47,18 @@ class Estimation:
     @property
     def observation_table(self):
         """Return a copy of observations"""
-        return self.gaia_query.observation_table
+        return self.gaia_astrometry.table
 
 
     def _load_asteroid_data(self):
         """Load external asteroid data not given in init"""
         # Observations
-        if self.gaia_query is None:
+        if self.gaia_astrometry is None:
             print('Loading observations...')
-            self.gaia_query = GaiaQuery()
-            self.gaia_query.retrieve_data_locally([self.mpc_number],
-                                               ARCHIVE_DIRECTORY)
+            self.gaia_astrometry = GaiaAstrometry.load_from_local_archive(
+                ARCHIVE_DIRECTORY, self.mpc_number
+            )
+
         # Reference ephemeris from Horizons
         if self.reference_ephemeris is None:
             print('Retrieving reference ephemeris data from JPL Horizons...')
@@ -174,10 +173,10 @@ class Estimation:
             light_bending_bodies = ['Sun', 'Mercury', 'Venus', 'Earth', 'Moon', 'Mars','Jupiter','Saturn','Uranus',
                                     'Neptune','Pluto']
 
-        self.gaia_query.correct_observations(
+        self.gaia_astrometry.correct_observations(
             bodies = bodies,
-            diameter = self.asteroid_diameter,
-            light_deflection = light_bending_bodies,
+            diameters = {self.mpc_number : self.asteroid_diameter},
+            light_deflection_bodies = light_bending_bodies,
             correct_photocenter = self.config.correct_photocenter
         )
 
@@ -245,7 +244,7 @@ class Estimation:
         """Perform estimation and return results"""
         # Load external asteroid data
         self._load_asteroid_data()
-        self.gaia_query.filter(
+        self.gaia_astrometry.filter(
             epoch_start = self.config.observation_start,
             epoch_end = self.config.observation_end,
         )
@@ -254,7 +253,7 @@ class Estimation:
 
         # Setup bodies object
         bodies = builder.build_system_of_bodies(
-            self.gaia_query.get_gaia_ephemeris(self.config.gaia_geocentric),
+            self.gaia_astrometry.get_gaia_ephemeris(self.config.gaia_geocentric),
             self.reference_ephemeris,
         )
 
@@ -285,7 +284,7 @@ class Estimation:
         self._correct_observations(bodies)
 
         # Setup observation model
-        observation_collection = self.gaia_query.to_tudat(bodies)
+        observation_collection = self.gaia_astrometry.to_observation_collection(bodies)
         observation_model_settings = self._observation_models_setup(observation_collection)
 
         # Perform estimation
@@ -299,7 +298,7 @@ class Estimation:
         estimator = EstimatorWithOutlierRejection(
             tudat_estimator = tudat_estimator,
             observation_collection=observation_collection,
-            measurement_covariance_matrix=self.gaia_query._measurement_covariance[self.mpc_number],
+            measurement_covariance_matrix=self.gaia_astrometry.get_observation_covariance_matrix(self.mpc_number),
             chi2_rej=self.config.chi2_rejection,
             chi2_rec=self.config.chi2_recovery,
             iterations=self.config.maximum_iterations,

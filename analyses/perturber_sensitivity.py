@@ -4,12 +4,11 @@ from pathlib import Path
 from postprocessing.helpers import state_cart_to_kepler, covariance_cart_to_kepler
 from simulations import EstimationResults
 import time
-import pandas as pd
 from simulations.estimation import Estimation
 from simulations.propagation import generate_reference_ephemeris_from_propagation
 from simulations.config import EstimationConfig
-from data import GaiaQuery, GaiaOrbits
-from data.photocenter_correction import retrieve_asteroid_diameter
+from tudatpy.data.gaia import GaiaAsteroids, GaiaAstrometry
+from old.photocenter_correction import retrieve_asteroid_diameter
 import multiprocessing
 import numpy as np
 from tudatpy.constants import ASTRONOMICAL_UNIT
@@ -37,10 +36,8 @@ def do_estimation(inputs):
 def get_astrometry_objects(mpc_numbers: list,
                            archive_file_path: Path = Path.cwd()/'data'/'SsoObservation'/'gaia_astrometry_archive.parquet'):
     """Get astrometry objects for given mpc number of asteroids"""
-    gaia_astro = GaiaQuery()
-    gaia_astro.retrieve_data_locally(
-        mpc_numbers=mpc_numbers,
-        archive_file_path=archive_file_path
+    gaia_astro = GaiaAstrometry.load_from_local_archive(
+        archive_file_path, mpc_numbers
     )
     # Each asteroid gets own astrometry object to be passed to estimation object
     astro_objects = {mpc: gaia_astro.copy_for_mpc(mpc) for mpc in mpc_numbers}
@@ -71,15 +68,25 @@ def get_asteroid_diameters_from_jpl(mpc_numbers: list):
 
 
 def get_test_cases(number: int,
-                   gaia_asteroids: GaiaOrbits,
+                   gaia_asteroids: GaiaAsteroids,
                    show_scatter=False) -> list[int]:
     """Randomly select test-case asteroids for the analyses and plot selection of chosen asteroids"""
     # Load in gaia-derived orbit data
     all_data = gaia_asteroids.table
 
+    # Compute orbit accuracy metric
+    all_data = all_data.assign(
+        a=lambda x: np.vstack(x['orbit_elements'])[:,0]
+    )
+    all_data = all_data.assign(
+        sigma_a = lambda x: np.sqrt(
+            np.vstack(x['orbital_elements_var_covar_matrix'])[::6, 0]
+        )
+    )
     all_data = all_data.assign( # Measure for accuracy (how constrained an orbit is)
         orbit_accuracy=lambda x: x.sigma_a / x.a
     )
+    all_data = all_data.dropna()
 
     test_cases = [] # MPC numbers of selected test-case asteroids
     rng = np.random.default_rng(42)
@@ -110,7 +117,7 @@ def get_test_cases(number: int,
 
 
 
-def _collect_results(output_dir: Path, gaia_asteroids: GaiaOrbits) -> dict:
+def _collect_results(output_dir: Path, gaia_asteroids: GaiaAsteroids) -> dict:
     """Collect results from sensitivity analysis for plotting"""
     # Find asteroids for which there is data
     mpc_numbers = list({int(r.name.split('_')[0]) for r in output_dir.iterdir()})
@@ -219,8 +226,7 @@ if __name__ == "__main__":
     # Load Gaia reference orbit data
     print('Loading orbit data from Gaia archive...')
     archive_path = Path.cwd() / 'data' / 'SsoSource' / 'gaia_source.parquet'
-    gaia_asteroids = GaiaOrbits()
-    gaia_asteroids.retrieve_data_locally(archive_path)
+    gaia_asteroids = GaiaAsteroids.load_from_local_archive(archive_path)
 
     print('Selecting test cases...')
     test_cases = get_test_cases(number = 10, gaia_asteroids=gaia_asteroids, show_scatter=True)

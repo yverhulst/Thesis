@@ -14,6 +14,7 @@ from pathlib import Path
 from tudatpy.astro.element_conversion import j2000_to_eclipj2000
 from tudatpy.interface import spice
 from simulations.config import DynamicsConfig, Integrator, FixedRKF, VariableRKF, ABM, EstimationConfig
+from tudatpy.data.sbdb import SBDBquery
 
 # SPICE kernels, in order:
 KERNELS_TO_LOAD = (
@@ -320,3 +321,32 @@ class DynamicsBuilder:
         return propagator_settings
 
 
+def retrieve_asteroid_diameter(mpc_number):
+    """
+    Retrieve asteroid diameter from JPL SBDB
+
+    Args:
+        mpc_number (int): MPC number of asteroid:
+
+    Returns:
+        float: Diameter in meters
+    """
+    # Query SBDB
+    sbdb = SBDBquery(mpc_number)
+
+    # Option 1: diameter is in SBDB
+    try:
+        diameter = sbdb.diameter  # Meters
+
+    except ValueError:
+        # Option 2: approximate from H magnitude
+        try:
+            magnitude_absolute = sbdb.query['phys_par']['H']
+            diameter = 1329000 / np.sqrt(0.125) * 10 ** (-0.2 * magnitude_absolute)  # Meters
+        # Assume zero diameter if no data available
+        except ValueError:
+            diameter = 0
+            print(f'No diameter for object {mpc_number}')
+
+    assert diameter >= 0
+    return diameter

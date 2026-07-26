@@ -2,7 +2,7 @@
 Select integrator
 """
 import pickle
-from data import GaiaOrbits
+from tudatpy.data.gaia import GaiaAsteroids
 from simulations import Estimation, EstimationConfig, FixedRKF, DynamicsConfig, Propagation, VariableRKF, ABM
 from tudatpy.dynamics.propagation_setup.integrator import CoefficientSets
 from postprocessing.helpers import interpolate_state_history, interpolate_state_history_arrays
@@ -241,8 +241,9 @@ def plot_step_size_over_time(
 
 def accuracy_threshold_selection(archive_path: Path):
     """Determine accuracy of asteroid orbits from Gaia data to define a threshold"""
-    gaia_asteroids = GaiaOrbits()
-    gaia_asteroids.retrieve_data_locally(archive_path)
+    gaia_asteroids = GaiaAsteroids.load_from_local_archive(
+        archive_path,
+    )
 
     cartesian_covariance = np.vstack(gaia_asteroids.table['h_state_vector_var_covar_matrix'])
     sigma_x = np.sqrt(cartesian_covariance[::6, 0])
@@ -270,34 +271,34 @@ if __name__ == '__main__':
     #
     # plt.show()
 
-    benchmark_integrator_settings = {
-        TEST_CASES[0] : FixedRKF(10000, CoefficientSets.rkf_56),
-        TEST_CASES[1] : FixedRKF(40000, CoefficientSets.rkf_56),
-        TEST_CASES[2] : FixedRKF(20000, CoefficientSets.rkf_56),
-    }
-    min_step =  3600 # Necessary for ABM
-    max_step = 365*86400
-    tolerances = [1e-14, 1e-13, 1e-12, 1e-11, 1e-10]
-    integrator_options = {
-        'RKF12(10)': [VariableRKF(CoefficientSets.rkf_1210, t, t, min_step, min_step,max_step) for t in tolerances],
-        'RKF7(8)': [VariableRKF(CoefficientSets.rkf_78, t, t, min_step, min_step, max_step) for t in tolerances],
-        'RKF5(6)': [VariableRKF(CoefficientSets.rkf_56, t, t, min_step, min_step, max_step) for t in tolerances],
-        'DP8(7)': [VariableRKF(CoefficientSets.rkdp_87, t, t, min_step, min_step, max_step) for t in tolerances],
-        'ABM': [ ABM(t, t, min_step, min_step, max_step) for t in tolerances],
-    }
-    # save_path = Path.cwd() / 'output' / 'integrator_analysis'
-    # save_path.mkdir(parents=True, exist_ok=True)
-    results = compute_integrator_comparison(TEST_CASES, benchmark_integrator_settings, integrator_options)
-   # with open(save_path / 'integrator_errors.pkl', 'rb') as f:
-    #    results = pickle.load(f)
+   #  benchmark_integrator_settings = {
+   #      TEST_CASES[0] : FixedRKF(10000, CoefficientSets.rkf_56),
+   #      TEST_CASES[1] : FixedRKF(40000, CoefficientSets.rkf_56),
+   #      TEST_CASES[2] : FixedRKF(20000, CoefficientSets.rkf_56),
+   #  }
+   #  min_step =  3600 # Necessary for ABM
+   #  max_step = 365*86400
+   #  tolerances = [1e-14, 1e-13, 1e-12, 1e-11, 1e-10]
+   #  integrator_options = {
+   #      'RKF12(10)': [VariableRKF(CoefficientSets.rkf_1210, t, t, min_step, min_step,max_step) for t in tolerances],
+   #      'RKF7(8)': [VariableRKF(CoefficientSets.rkf_78, t, t, min_step, min_step, max_step) for t in tolerances],
+   #      'RKF5(6)': [VariableRKF(CoefficientSets.rkf_56, t, t, min_step, min_step, max_step) for t in tolerances],
+   #      'DP8(7)': [VariableRKF(CoefficientSets.rkdp_87, t, t, min_step, min_step, max_step) for t in tolerances],
+   #      'ABM': [ ABM(t, t, min_step, min_step, max_step) for t in tolerances],
+   #  }
+   #  # save_path = Path.cwd() / 'output' / 'integrator_analysis'
+   #  # save_path.mkdir(parents=True, exist_ok=True)
+   #  results = compute_integrator_comparison(TEST_CASES, benchmark_integrator_settings, integrator_options)
+   # # with open(save_path / 'integrator_errors.pkl', 'rb') as f:
+   #  #    results = pickle.load(f)
+   #
+   #  plot_integrator_comparison(results, at_benchmark_steps=False)
+   #  plot_integrator_comparison(results, at_benchmark_steps=True )
+   #  plt.show()
 
-    plot_integrator_comparison(results, at_benchmark_steps=False)
-    plot_integrator_comparison(results, at_benchmark_steps=True )
+    integrators_for_timesteps = {
+        'DP8(7)': VariableRKF(CoefficientSets.rkdp_87, 1e-14, 1e-14, 3600, 1e-15, 365*86400),
+        'ABM': ABM(1e-11, 1e-11, 3600, 3600, 14*86400),
+    }
+    plot_step_size_over_time(TEST_CASES,integrators_for_timesteps,)
     plt.show()
-
-    # integrators_for_timesteps = {
-    #     'DP8(7)': VariableRKF(CoefficientSets.rkdp_87, 1e-14, 1e-14, 3600, 1e-15, 14*86400),
-    #     'ABM': ABM(1e-11, 1e-11, 3600, 3600, 14*86400),
-    # }
-    # plot_step_size_over_time(TEST_CASES,integrators_for_timesteps, 3600, 14*86400)
-    # plt.show()
