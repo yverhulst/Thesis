@@ -178,7 +178,7 @@ def interpolate_state_history(state_history:np.ndarray | dict,
 
 def interpolate_state_history_arrays(state_history: np.ndarray,
                                      epochs_output: list | np.ndarray,
-                                     order:int = 8):
+                                     order:int = 10):
     """
     Interpolate state history where state histories are arrays using Lagrange interpolation
 

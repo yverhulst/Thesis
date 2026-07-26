@@ -5,7 +5,7 @@ import numpy as np
 from simulations.estimation import Estimation
 from simulations.config import EstimationConfig
 from validation.utils import get_jpl_sbdb_covariance, cartesian_to_cometary_elements, covariance_cartesian_to_cometary,MU_SUN
-from postprocessing.helpers import interpolate_state_history, translate_state_history
+from postprocessing.helpers import interpolate_state_history_arrays, translate_state_history
 from tudatpy.astro.time_representation import modified_julian_day_to_julian_day
 
 def test_weight_matrix_properties():
@@ -158,7 +158,7 @@ def test_convergence_checker_c1():
     estimator = object.__new__(EstimatorWithOutlierRejection)
     estimator.accepted_observation_flags = np.array([True, True])
     estimator.tolerance = 1e-8
-    cost_function_val = 0.539055e-18 # Identical to input value, so change in cost function is zero
+    cost_function_val = 0.539055e-18/2 # Identical to input value, so change in cost function is zero
     weight_matrix = np.array([[1,0],[0,0.1]])
     parameter_covariance = np.identity(2) * 1e-10 # Inverse high so that C2 is false
 
@@ -237,7 +237,7 @@ def estimation_results(request):
     epoch_jpl, _, _ = get_jpl_sbdb_covariance(mpc_number)
 
     # Get state at JPL epoch and convert to cometary elements
-    state = interpolate_state_history(estimation_results.state_history, [epoch_jpl])
+    state = interpolate_state_history_arrays(estimation_results.state_history, [epoch_jpl])
     state_heliocentric = translate_state_history(state, 'Sun')[0,1:]
     elements_estimation = cartesian_to_cometary_elements(state_heliocentric, epoch_jpl)
 
