@@ -76,7 +76,7 @@ def get_test_cases(number: int,
 
     # Compute orbit accuracy metric
     all_data = all_data.assign(
-        a=lambda x: np.vstack(x['orbit_elements'])[:,0]
+        a=lambda x: np.vstack(x['orbital_elements'])[:,0]
     )
     all_data = all_data.assign(
         sigma_a = lambda x: np.sqrt(
