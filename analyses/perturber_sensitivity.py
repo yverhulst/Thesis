@@ -229,7 +229,7 @@ if __name__ == "__main__":
     gaia_asteroids = GaiaAsteroids.load_from_local_archive(archive_path)
 
     print('Selecting test cases...')
-    test_cases = get_test_cases(number = 10, gaia_asteroids=gaia_asteroids, show_scatter=True)
+    test_cases = get_test_cases(number = 100, gaia_asteroids=gaia_asteroids, show_scatter=False)
 
     print('Fetching estimation input data...')
     astro_objects = get_astrometry_objects(test_cases)
@@ -250,7 +250,8 @@ if __name__ == "__main__":
     print(f'Number of estimations to run: {len(inputs)}')
 
     # Set up output directory
-    output_dir = Path.cwd() / 'output' / 'perturber_sensitivity_analysis'
+    output_dir = Path.cwd() / 'output' / 'perturber_sensitivity_analysis100'
+    output_dir.mkdir(parents=True, exist_ok=True)
     dir_not_empty = len([f for f in output_dir.iterdir()]) > 0
     if dir_not_empty:
         raise RuntimeError('Output directory contains files')
@@ -270,13 +271,13 @@ if __name__ == "__main__":
     end_time = time.time()
     print(f'Total elapsed time {end_time - start_time} seconds')
 
-    results = _collect_results(
-        Path.cwd() / 'output' / 'perturber_sensitivity_analysis',
-        gaia_asteroids
-    )
-
-    plot_sma_differences(results)
-    plot_mahalanobis_offsets(results)
+    # results = _collect_results(
+    #     Path.cwd() / 'output' / 'perturber_sensitivity_analysis',
+    #     gaia_asteroids
+    # )
+    #
+    # plot_sma_differences(results)
+    # plot_mahalanobis_offsets(results)
 
 
 
