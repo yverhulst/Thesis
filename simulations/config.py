@@ -2,7 +2,6 @@
 from dataclasses import dataclass
 from tudatpy.astro.time_representation import DateTime
 from tudatpy.dynamics.propagation_setup.integrator import CoefficientSets, OrderToIntegrate
-import numpy as np
 
 @dataclass(frozen=True)
 class Integrator:
@@ -62,7 +61,7 @@ class DynamicsConfig:
     small_body_perturbations: int = 1
 
     # 0: Vectors from Spice, 1: interpolated from Spice
-    small_body_ephemeris_type: int = 1
+    small_body_ephemeris_type: int = 0
 
     # Include sun J2 term (only possible without EIH formulation)
     sun_j2: bool = False
@@ -79,7 +78,7 @@ class DynamicsConfig:
                                          atol=1e-14,
                                          initial_step=86400, # 1 day
                                          min_step=0,
-                                         max_step=450*3600) # 450 Hrs
+                                         max_step=500*3600) # 500 Hrs
 
     def __post_init__(self):
         """Input validation"""
