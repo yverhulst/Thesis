@@ -163,9 +163,8 @@ class EstimatorWithOutlierRejection:
 
 
     def _convergence_checker(self,
-                             pre_fit_residuals:np.ndarray,
+                             residuals:np.ndarray,
                              weight_matrix:np.ndarray,
-                             jacobian_matrix:np.ndarray,
                              parameter_delta:np.ndarray,
                              parameter_covariance:np.ndarray,
                              cost_function_value: float):
@@ -185,8 +184,7 @@ class EstimatorWithOutlierRejection:
 
         """
         # Calculate cost-function value for current iteraton
-        post_fit_residuals = pre_fit_residuals - jacobian_matrix @ parameter_delta # Linear approximation
-        cost_function_value_new = post_fit_residuals @ weight_matrix @ post_fit_residuals.T / (2 * self.number_of_accepted_obs)
+        cost_function_value_new = residuals @ weight_matrix @ residuals.T / (2 * self.number_of_accepted_obs)
 
         # Calculate normalized value of parameter correction
         correction_norm = np.sqrt(
@@ -235,12 +233,11 @@ class EstimatorWithOutlierRejection:
 
             # Determine convergence
             self.converged, cost_function_value = self._convergence_checker(
-                residuals,
-                weight_matrix_update,
-                design_matrix,
-                parameter_change,
-                parameter_covariance,
-                cost_function_value
+                residuals = residuals,
+                weight_matrix= weight_matrix_update,
+                parameter_delta = parameter_change,
+                parameter_covariance= parameter_covariance,
+                cost_function_value = cost_function_value
             )
 
             if self.converged or iter == (self.max_iterations - 1):
