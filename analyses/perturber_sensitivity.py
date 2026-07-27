@@ -267,6 +267,8 @@ if __name__ == "__main__":
 
     print('Starting multiprocessing')
     start_time = time.time()
+
+    multiprocessing.set_start_method('spawn')
     with multiprocessing.Pool(processes=num_cores) as pool:
 
         for output in pool.imap_unordered(do_estimation, inputs):
