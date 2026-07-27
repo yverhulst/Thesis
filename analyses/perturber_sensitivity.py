@@ -64,7 +64,13 @@ def get_reference_ephemerides_from_gaia_orbits(mpc_numbers: list, gaia_asteroids
 
 def get_asteroid_diameters_from_jpl(mpc_numbers: list):
     """Load asteroid diameters from JPL SBDB"""
-    return {mpc: retrieve_asteroid_diameter(mpc) for mpc in mpc_numbers}
+    # Retrieve with sleep in between to avoid overloading server
+    def retrieve_with_sleep(mpc, sleep_time):
+        time.sleep(sleep_time)
+        return retrieve_asteroid_diameter(mpc)
+
+    return {mpc: retrieve_with_sleep(mpc, 1) for mpc in mpc_numbers}
+
 
 
 def get_test_cases(number: int,
