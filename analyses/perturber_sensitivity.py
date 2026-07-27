@@ -246,7 +246,8 @@ if __name__ == "__main__":
     for mpc in test_cases:
         for model_fidelity in [0,1,2,3]: # Run estimation for every asteroid with three different models for small-bodies
             inputs += [(
-                EstimationConfig(small_body_perturbations=model_fidelity,),
+                EstimationConfig(small_body_perturbations=model_fidelity,
+                                 small_body_ephemeris_type=1),
                 mpc,
                 astro_objects[mpc],
                 reference_eph[mpc],
