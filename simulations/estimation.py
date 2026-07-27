@@ -225,6 +225,7 @@ class Estimation:
             'estimation_converged': estimator.converged,
             'iterations_performed': estimator.iterations_performed,
             'estimation_epoch': estimation_epoch,
+            'asteroid_diameter': self.asteroid_diameter,
         }
 
         results = EstimationResults(
