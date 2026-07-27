@@ -15,6 +15,8 @@ from tudatpy.astro.element_conversion import j2000_to_eclipj2000
 from tudatpy.interface import spice
 from simulations.config import DynamicsConfig, Integrator, FixedRKF, VariableRKF, ABM, EstimationConfig
 from tudatpy.data.sbdb import SBDBquery
+from tudatpy.astro.time_representation import DateTime
+from tudatpy.math.interpolators import lagrange_interpolation, LagrangeInterpolatorBoundaryHandling, BoundaryInterpolationType
 
 # SPICE kernels, in order:
 KERNELS_TO_LOAD = (
@@ -162,9 +164,32 @@ class DynamicsBuilder:
 
                 body_settings.add_empty_settings(designation)
 
-                # Add ephemeris from Spice kernels (SB441 dataset)
-                body_settings.get(designation).ephemeris_settings = environment_setup.ephemeris.direct_spice(
-                    self.global_frame_origin, self.global_frame_orientation, str(spkid))
+                # Add ephemeris directly from spice
+                if self.config.small_body_ephemeris_type == 0:
+                    body_settings.get(designation).ephemeris_settings = environment_setup.ephemeris.direct_spice(
+                        self.global_frame_origin, self.global_frame_orientation, str(spkid))
+
+                # Use interpolated ephemerides
+                else:
+                    # Valid for large timespan around Gaia observation span
+                    initial_time = DateTime(2013, 1, 1, 0, 0, 0).epoch()
+                    final_time = DateTime(2023, 1, 1, 0, 0, 0).epoch()
+                    step_size = 86400 # 1 day
+                    interpolator_settings = lagrange_interpolation(
+                        number_of_points=10,
+                        boundary_interpolation=BoundaryInterpolationType.throw_exception_at_boundary,
+                        lagrange_boundary_handling=LagrangeInterpolatorBoundaryHandling.lagrange_no_boundary_interpolation
+                    )
+
+                    body_settings.get(designation).ephemeris_settings = environment_setup.ephemeris.interpolated_spice(
+                        initial_time,
+                        final_time,
+                        step_size,
+                        self.global_frame_origin,
+                        self.global_frame_orientation,
+                        interpolator_settings,
+                        str(spkid)
+                    )
 
                 # Add mass from SB441 dataset
                 body_settings.get(designation).gravity_field_settings = environment_setup.gravity_field.central(

@@ -61,6 +61,9 @@ class DynamicsConfig:
     # Use small body perturbations.  0: None, 1: 16 massive main belt, 2: all, 3: ring
     small_body_perturbations: int = 1
 
+    # 0: Vectors from Spice, 1: interpolated from Spice
+    small_body_ephemeris_type: int = 1
+
     # Include sun J2 term (only possible without EIH formulation)
     sun_j2: bool = False
 
@@ -83,6 +86,7 @@ class DynamicsConfig:
         input_validation = (
             self.relativistic_eom in [0,1,2],
             self.small_body_perturbations in [0,1,2,3],
+            self.small_body_ephemeris_type in [0,1],
             not (self.sun_j2 and self.relativistic_eom == 2),
             isinstance(self.integrator, Integrator)
         )
