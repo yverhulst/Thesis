@@ -1,6 +1,7 @@
 from tudatpy.estimation import estimation_analysis
 import numpy as np
 from tudatpy.estimation.observations import create_new_observation_collection
+from tudatpy.estimation.observations import ObservationCollection
 
 class EstimatorWithOutlierRejection:
     """
@@ -8,10 +9,10 @@ class EstimatorWithOutlierRejection:
     """
     def __init__(self,
                  tudat_estimator: estimation_analysis.Estimator,
-                 observation_collection,
+                 observation_collection : ObservationCollection,
                  measurement_covariance_matrix: np.ndarray,
-                 chi2_rec: float = 7,
-                 chi2_rej: float = 8,
+                 chi2_rec: float = 24,
+                 chi2_rej: float = 25,
                  iterations: int = 30,
                  starting_tolerance: float = 1e-8):
         """
@@ -19,8 +20,8 @@ class EstimatorWithOutlierRejection:
 
         Args:
             tudat_estimator (Estimator): Regular Tudat estimator object
-            observation_collection: Observation collection input to the estimator
-            measurement_covariance_matrix: Measurement covariance matrix directly from the GaiaQuery object
+            observation_collection (ObservationCollection): Observation collection input to the estimator
+            measurement_covariance_matrix (np.ndarray): Measurement covariance matrix in same order as observations
             chi2_rec (float): Chi^2 recovery threshold
             chi2_rej (float): Chi^2 rejection threshold
             iterations (int): Maximum number of iterations to perform
