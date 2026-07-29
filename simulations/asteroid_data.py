@@ -71,6 +71,11 @@ class AsteroidData:
                 ARCHIVE_DIRECTORY, self.mpc_number
             )
 
+        # Check if observations consistent with mpc number
+        astrometry_asteroids = self.astrometry.mpc_numbers
+        if len(astrometry_asteroids) > 1 or astrometry_asteroids[0] != self.mpc_number:
+            raise ValueError('Astrometry data mismatch with asteroid MPC number')
+
     def copy(self):
         """Copy this asteroid data"""
         return copy.deepcopy(self)

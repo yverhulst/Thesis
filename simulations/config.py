@@ -3,12 +3,12 @@ from dataclasses import dataclass
 from tudatpy.astro.time_representation import DateTime
 from tudatpy.dynamics.propagation_setup.integrator import CoefficientSets, OrderToIntegrate
 
-@dataclass(frozen=True)
+@dataclass
 class Integrator:
     """Integrator setup"""
     pass
 
-@dataclass(frozen=True)
+@dataclass
 class FixedRKF(Integrator):
     """Fixed Runge-Kutta integrator"""
     # Step size for fixed RKF integrator
@@ -20,7 +20,7 @@ class FixedRKF(Integrator):
     # Order to use
     order_to_use: OrderToIntegrate = OrderToIntegrate.lower
 
-@dataclass(frozen=True)
+@dataclass
 class VariableRKF(Integrator):
     """Variable stepsize Runge-Kutta integrator"""
     coefficient_set: CoefficientSets
@@ -35,7 +35,7 @@ class VariableRKF(Integrator):
 
     max_step: float
 
-@dataclass(frozen=True)
+@dataclass
 class ABM(Integrator):
     """Adams-Bashforth-Moulton variable integrator"""
 
@@ -51,7 +51,7 @@ class ABM(Integrator):
 
 
 
-@dataclass(frozen=True)
+@dataclass
 class DynamicsConfig:
     """Configurations for dynamics (propagation/estimation)"""
     # Use relativistic dynamics. 0: No perturbation; 1: Schwarzschild term from sun; 2:Full EIH for major planets
@@ -93,7 +93,7 @@ class DynamicsConfig:
             raise ValueError('Input error DynamicsConfig')
 
 
-@dataclass(frozen=True)
+@dataclass
 class EstimationConfig(DynamicsConfig):
     """Configurations for estimation class"""
     # Define observational arc
