@@ -8,7 +8,7 @@ from tudatpy.data.horizons import HorizonsQuery
 from tudatpy.dynamics.environment_setup import rotation_model
 from tudatpy.dynamics.environment_setup.ephemeris import tabulated, EphemerisSettings
 from tudatpy.astro.element_conversion import j2000_to_eclipj2000
-from simulations.helpers import retrieve_asteroid_diameter
+from data.jpl import retrieve_asteroid_diameter
 
 ARCHIVE_DIRECTORY = Path.cwd() / 'data' / 'SsoObservation' / 'gaia_astrometry_archive.parquet'
 

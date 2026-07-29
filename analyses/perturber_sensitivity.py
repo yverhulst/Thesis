@@ -9,7 +9,7 @@ from simulations.propagation import generate_reference_ephemeris_from_propagatio
 from simulations.config import EstimationConfig
 from simulations.asteroid_data import AsteroidData
 from tudatpy.data.gaia import GaiaAsteroids, GaiaAstrometry
-from simulations.helpers import retrieve_asteroid_diameter
+from data.jpl import retrieve_asteroid_diameter
 import multiprocessing
 import numpy as np
 from tudatpy.constants import ASTRONOMICAL_UNIT
