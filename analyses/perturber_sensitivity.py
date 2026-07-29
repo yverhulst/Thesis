@@ -7,6 +7,7 @@ import time
 from simulations.estimation import Estimation
 from simulations.propagation import generate_reference_ephemeris_from_propagation
 from simulations.config import EstimationConfig
+from simulations.asteroid_data import AsteroidData
 from tudatpy.data.gaia import GaiaAsteroids, GaiaAstrometry
 from simulations.helpers import retrieve_asteroid_diameter
 import multiprocessing
@@ -18,17 +19,11 @@ from collections import defaultdict
 
 def do_estimation(inputs):
     """Main function to run estimation"""
-    config, mpc_number, observations, reference_ephemeris, diameter = inputs
+    config, asteroid = inputs
 
-    estimation = Estimation(
-        config,
-        mpc_number,
-        observations,
-        reference_ephemeris,
-        diameter,
-    )
+    estimation = Estimation(config, asteroid)
     results = estimation.run_estimation()
-    file_name = f'{mpc_number}_{config.small_body_perturbations}'
+    file_name = f'{asteroid.mpc_number}_{config.small_body_perturbations}'
 
     return results, file_name
 
@@ -43,6 +38,24 @@ def get_astrometry_objects(mpc_numbers: list,
     astro_objects = {mpc: gaia_astro.copy_for_mpc(mpc) for mpc in mpc_numbers}
 
     return astro_objects
+
+
+def get_asteroid_data(mpc_numbers: list,
+                      gaia_asteroids: GaiaAsteroids) -> dict:
+    """Pre-load all external asteroid data, so it is loaded once instead of per estimation"""
+    astro_objects = get_astrometry_objects(mpc_numbers)
+    reference_ephemerides = get_reference_ephemerides_from_gaia_orbits(mpc_numbers, gaia_asteroids)
+    diameters = get_asteroid_diameters_from_jpl(mpc_numbers)
+
+    return {
+        mpc: AsteroidData(
+            mpc_number=mpc,
+            astrometry=astro_objects[mpc],
+            reference_ephemeris=reference_ephemerides[mpc],
+            diameter=diameters[mpc],
+        )
+        for mpc in mpc_numbers
+    }
 
 def get_reference_ephemerides_from_gaia_orbits(mpc_numbers: list, gaia_asteroids):
     """Get reference ephemerides for asteroids from Gaia-derived orbit data"""
@@ -233,60 +246,55 @@ if __name__ == "__main__":
     print('Loading orbit data from Gaia archive...')
     archive_path = Path.cwd() / 'data' / 'SsoSource' / 'gaia_source.parquet'
     gaia_asteroids = GaiaAsteroids.load_from_local_archive(archive_path)
-
-    print('Selecting test cases...')
-    test_cases = get_test_cases(number = 100, gaia_asteroids=gaia_asteroids, show_scatter=False)
-
-    print('Fetching estimation input data...')
-    astro_objects = get_astrometry_objects(test_cases)
-    reference_eph = get_reference_ephemerides_from_gaia_orbits(test_cases, gaia_asteroids)
-    diameters = get_asteroid_diameters_from_jpl(test_cases)
-
-    inputs = []
-    for mpc in test_cases:
-        for model_fidelity in [0,1,2,3]: # Run estimation for every asteroid with three different models for small-bodies
-            inputs += [(
-                EstimationConfig(small_body_perturbations=model_fidelity,
-                                 small_body_ephemeris_type=1),
-                mpc,
-                astro_objects[mpc],
-                reference_eph[mpc],
-                diameters[mpc],
-            )]
-
-    print(f'Number of estimations to run: {len(inputs)}')
-
-    # Set up output directory
-    output_dir = Path.cwd() / 'output' / 'perturber_sensitivity_analysis100'
-    output_dir.mkdir(parents=True, exist_ok=True)
-    dir_not_empty = len([f for f in output_dir.iterdir()]) > 0
-    if dir_not_empty:
-        raise RuntimeError('Output directory contains files')
-
-    num_cores = multiprocessing.cpu_count()
-
-    print('Starting multiprocessing')
-    start_time = time.time()
-
-    multiprocessing.set_start_method('spawn')
-    with multiprocessing.Pool(processes=num_cores) as pool:
-
-        for output in pool.imap_unordered(do_estimation, inputs):
-
-            results, file_name = output
-
-            results.save(output_dir / file_name)
-
-    end_time = time.time()
-    print(f'Total elapsed time {end_time - start_time} seconds')
-
-    # results = _collect_results(
-    #     Path.cwd() / 'output' / 'perturber_sensitivity_analysis',
-    #     gaia_asteroids
-    # )
     #
-    # plot_sma_differences(results)
-    # plot_mahalanobis_offsets(results)
+    # print('Selecting test cases...')
+    # test_cases = get_test_cases(number = 100, gaia_asteroids=gaia_asteroids, show_scatter=False)
+    #
+    # print('Fetching estimation input data...')
+    # asteroid_data = get_asteroid_data(test_cases, gaia_asteroids)
+    #
+    # inputs = []
+    # for mpc in test_cases:
+    #     for model_fidelity in [0,1,2,3]: # Run estimation for every asteroid with three different models for small-bodies
+    #         inputs += [(
+    #             EstimationConfig(small_body_perturbations=model_fidelity,
+    #                              small_body_ephemeris_type=1),
+    #             asteroid_data[mpc],
+    #         )]
+    #
+    # print(f'Number of estimations to run: {len(inputs)}')
+    #
+    # # Set up output directory
+    # output_dir = Path.cwd() / 'output' / 'perturber_sensitivity_analysis100'
+    # output_dir.mkdir(parents=True, exist_ok=True)
+    # dir_not_empty = len([f for f in output_dir.iterdir()]) > 0
+    # if dir_not_empty:
+    #     raise RuntimeError('Output directory contains files')
+    #
+    # num_cores = multiprocessing.cpu_count() - 2
+    #
+    # print('Starting multiprocessing')
+    # start_time = time.time()
+    #
+    # multiprocessing.set_start_method('spawn')
+    # with multiprocessing.Pool(processes=num_cores) as pool:
+    #
+    #     for output in pool.imap_unordered(do_estimation, inputs):
+    #
+    #         results, file_name = output
+    #
+    #         results.save(output_dir / file_name)
+    #
+    # end_time = time.time()
+    # print(f'Total elapsed time {end_time - start_time} seconds')
+
+    results = _collect_results(
+        Path.cwd() / 'output' / 'perturber_sensitivity_analysis100',
+        gaia_asteroids
+    )
+
+    plot_sma_differences(results)
+    plot_mahalanobis_offsets(results)
 
 
 
