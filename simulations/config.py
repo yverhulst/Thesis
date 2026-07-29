@@ -101,7 +101,7 @@ class EstimationConfig(DynamicsConfig):
     observation_end: float = DateTime(2020, 1, 20, 0, 0, 0).epoch()
     buffer_time: float = 6*30*86400 # Propagation time before and after observational arc to prevent interp error
 
-    # Correct photocenter
+    # Correct photocenter. Model used is determined by the shape data of the asteroid
     correct_photocenter: bool = True
 
     # Relativistic bending of light. 0: None, 1: Sun only, 2: All major bodies

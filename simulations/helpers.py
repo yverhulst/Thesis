@@ -78,13 +78,15 @@ class DynamicsBuilder:
 
     def build_system_of_bodies(self,
                                gaia_ephemeris_settings = None,
-                               body_reference_ephemeris_settings = None,):
+                               body_reference_ephemeris_settings = None,
+                               body_rotation_model_settings = None,):
         """
         Build SystemOfBodies object
 
         Args:
             gaia_ephemeris_settings: If given, add Gaia and its ephemeris to bodies
             body_reference_ephemeris_settings: If given, add reference ephemeris to propagated/estimated body
+            body_rotation_model_settings: If given, add rotation model to propagated/estimated body
 
         Returns:
             SystemOfBodies: SystemOfBodies object
@@ -221,6 +223,9 @@ class DynamicsBuilder:
 
         if body_reference_ephemeris_settings is not None:
             body_settings.get(str(self.mpc_number)).ephemeris_settings = body_reference_ephemeris_settings
+
+        if body_rotation_model_settings is not None:
+            body_settings.get(str(self.mpc_number)).rotation_model_settings = body_rotation_model_settings
 
         # Add Gaia spacecraft
         body_settings.add_empty_settings('Gaia')
