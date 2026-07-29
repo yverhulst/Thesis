@@ -1,6 +1,7 @@
 """Container for the external asteroid data required to set up an estimation"""
 from dataclasses import dataclass
 import numpy as np
+import copy
 from pathlib import Path
 from tudatpy.data.gaia import GaiaAstrometry
 from tudatpy.data.horizons import HorizonsQuery
@@ -10,9 +11,6 @@ from tudatpy.astro.element_conversion import j2000_to_eclipj2000
 from simulations.helpers import retrieve_asteroid_diameter
 
 ARCHIVE_DIRECTORY = Path.cwd() / 'data' / 'SsoObservation' / 'gaia_astrometry_archive.parquet'
-EPHEMERIS_BUFFER = 2 * 30 * 86400  # Margin around observational arc for the reference ephemeris (s)
-EPHEMERIS_STEP_SIZE = 12 * 60  # Minutes
-
 
 def _rotation_x(angle: float) -> np.ndarray:
     """Frame rotation about the x-axis"""
@@ -29,17 +27,12 @@ def _rotation_z(angle: float) -> np.ndarray:
 @dataclass
 class AsteroidData:
     """
-    External data of a single asteroid, to be passed to the estimation.
-
-    The astrometry is required and is loaded from the local Gaia archive on creation if it is not given. The reference
-    ephemeris and diameter are retrieved from JPL by the load methods if they are not given. The shape and spin data
-    are never retrieved automatically: giving them selects the ellipsoidal photocenter correction over the spherical
-    one, so they must be given as a set. Fields are kept in plain form (arrays, dicts) so instances remain picklable
-    for multiprocessing; conversion to tudat settings objects happens on request.
+    Pickable container for asteroid data that is passed to the estimation wrapper. Reference ephemeris and diameter
+    can be loaded and stored from the JPL load methods
     """
     mpc_number: int
 
-    # Gaia astrometry of this asteroid
+    # Gaia astrometry of this asteroid (UNCORRECTED and UNFILTERED, handled by Estimation)
     astrometry: GaiaAstrometry = None
 
     # Reference ephemeris state history dict, in barycentric J2000 form
@@ -63,32 +56,47 @@ class AsteroidData:
     initial_rotation_epoch: float = None
 
     def __post_init__(self):
-        """Load the observations, which are required to run an estimation"""
-        if self.astrometry is None: # Load astrometry for provided asteroid MPC number if it was not passed in
+        """Post-init procedure"""
+        # Check if all data for ellipsoidal parameters is present
+        ellipsoid_params = [self.semi_axes, self.pole_longitude,
+                            self.pole_latitude,self.rotation_period,self.initial_rotation_angle,
+                            self.initial_rotation_epoch]
+        if any(param is None for param in ellipsoid_params) \
+                and not all(param is None for param in ellipsoid_params):
+            raise AttributeError('Missing asteroid ellipsoidal parameters')
+
+        # Load astrometry for provided asteroid MPC number if it was not passed in
+        if self.astrometry is None:
             self.astrometry = GaiaAstrometry.load_from_local_archive(
                 ARCHIVE_DIRECTORY, self.mpc_number
             )
 
+    def copy(self):
+        """Copy this asteroid data"""
+        return copy.deepcopy(self)
+
     def load_reference_ephemeris_from_jpl(self,
-                                          observation_start: float,
-                                          observation_end: float):
+                                          start_epoch: float,
+                                          end_epoch: float,
+                                          time_step: float = (12*3600),):
         """
-        Retrieve the reference ephemeris from JPL Horizons
+        Retrieve the reference ephemeris from JPL Horizons and store on AsteroidData
 
         Args:
-            observation_start (float): Start of the observational arc
-            observation_end (float): End of the observational arc
+            start_epoch (float): Start epoch for ephemeris
+            end_epoch (float): End epoch for ephemeris
+            time_step (float): Time step for ephemeris in seconds
         """
         print('Retrieving reference ephemeris data from JPL Horizons...')
         query = HorizonsQuery(
             query_id=f'{self.mpc_number};',
             location='@SSB',
-            epoch_start=observation_start - EPHEMERIS_BUFFER,
-            epoch_end=observation_end + EPHEMERIS_BUFFER,
-            epoch_step=f'{EPHEMERIS_STEP_SIZE}m',
+            epoch_start=start_epoch,
+            epoch_end=end_epoch,
+            epoch_step=f'{time_step//60}m', # in mins
             extended_query=True
         )
-        # Store as state history so the ephemeris stays picklable
+        # Store as state history dict
         self.reference_ephemeris = {
             state[0]: state[1:7] for state in query.cartesian(frame_orientation='J2000')
         }
@@ -98,12 +106,15 @@ class AsteroidData:
         print('Retrieving asteroid diameter from JPL SBDB...')
         self.diameter = retrieve_asteroid_diameter(self.mpc_number)
 
-    def ephemeris_settings(self) -> EphemerisSettings:
-        """Reference ephemeris as tudat ephemeris settings"""
+    def ephemeris_settings(self) -> EphemerisSettings | None:
+        """Get ephemeris settings from the reference ephemeris for this asteroid"""
+        if self.reference_ephemeris is None:
+            return None
+
         return tabulated(self.reference_ephemeris, 'SSB', 'J2000')
 
     def rotation_model_settings(self):
-        """Rotation model settings towards the principal axis frame of the ellipsoid, None if no spin is given"""
+        """Generate a rotation model for this asteroid from given ellipsoidal and rotational parameters"""
         if self.rotation_period is None:
             return None
 

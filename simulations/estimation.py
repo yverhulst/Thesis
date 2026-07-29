@@ -19,9 +19,8 @@ class Estimation:
         Wrapper for estimation logic
 
         Args:
-            estimation_configuration: Configuration object
-            asteroid: Asteroid to run the estimation on, either as MPC number or as AsteroidData object holding
-                pre-loaded data
+            estimation_configuration (EstimationConfig): Configuration object
+            asteroid (AsteroidData | int): Data to use for asteroid estimation run
         """
         self.config = estimation_configuration
         self.asteroid = AsteroidData(asteroid) if isinstance(asteroid, int) else asteroid
@@ -37,20 +36,6 @@ class Estimation:
     def observation_table(self):
         """Return a copy of observations"""
         return self.asteroid.astrometry.table
-
-    @property
-    def photocenter_correction_model(self):
-        """
-        Photocenter correction model that is applied, determined by the shape data of the asteroid. The ellipsoidal
-        model takes precedence if both an ellipsoid and a diameter are given. None if no correction is applied.
-        """
-        if not self.config.correct_photocenter:
-            return None
-        if self.asteroid.semi_axes is not None:
-            return 'ellipsoidal'
-        if self.asteroid.diameter is not None:
-            return 'spherical'
-        return None
 
 
     def _observation_models_setup(self,
@@ -143,10 +128,23 @@ class Estimation:
             light_bending_bodies = ['Sun', 'Mercury', 'Venus', 'Earth', 'Moon', 'Mars','Jupiter','Saturn','Uranus',
                                     'Neptune','Pluto']
 
+        # Select photocenter correction model based on data provided
+        if self.config.correct_photocenter:
+            if self.asteroid.semi_axes is not None:
+                model_to_use = 'ellipsoidal'
+            else:
+                model_to_use = 'spherical'
+        else:
+            model_to_use = None
+
+        # Load the asteroid diameter from JPl if its not provided in the asteroidData set
+        if model_to_use == 'spherical' and self.asteroid.diameter is None:
+            self.asteroid.load_diameter_from_jpl()
+
         self.asteroid.astrometry.correct_observations(
             bodies = bodies,
             light_deflection_bodies = light_bending_bodies,
-            photocenter_correction_model = self.photocenter_correction_model,
+            photocenter_correction_model = model_to_use,
             diameters = {self.mpc_number : self.asteroid.diameter},
             ellipsoid_semi_axes = {self.mpc_number : self.asteroid.semi_axes},
         )
@@ -198,7 +196,6 @@ class Estimation:
             'estimation_epoch': estimation_epoch,
             'asteroid_diameter': self.asteroid.diameter,
             'asteroid_semi_axes': self.asteroid.semi_axes,
-            'photocenter_correction_model': self.photocenter_correction_model,
         }
 
         results = EstimationResults(
@@ -216,14 +213,13 @@ class Estimation:
 
     def run_estimation(self, ) -> EstimationResults:
         """Perform estimation and return results"""
-        # Load external asteroid data that was not given
+        # Load reference ephemeris if it was not provided -> for initial state estimate and corrections
         if self.asteroid.reference_ephemeris is None:
+            ephemeris_buffer = 1 * 30 * 86400
             self.asteroid.load_reference_ephemeris_from_jpl(
-                self.config.observation_start, self.config.observation_end
+                start_epoch=self.config.observation_start-ephemeris_buffer,
+                end_epoch=self.config.observation_end+ephemeris_buffer,
             )
-        # Diameter is only needed for the spherical model, which is used when no ellipsoid is given
-        if self.config.correct_photocenter and self.asteroid.semi_axes is None and self.asteroid.diameter is None:
-            self.asteroid.load_diameter_from_jpl()
 
         self.asteroid.astrometry.filter(
             epoch_start = self.config.observation_start,
