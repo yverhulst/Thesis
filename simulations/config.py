@@ -73,7 +73,7 @@ class DynamicsConfig:
     srp_coefficient: float = 0
 
     # Integrator settings
-    integrator: Integrator = field(default_factory=VariableRKF(coefficient_set=CoefficientSets.rkdp_87,
+    integrator: Integrator = field(default_factory=lambda: VariableRKF(coefficient_set=CoefficientSets.rkdp_87,
                                          rtol=1e-14,
                                          atol=1e-14,
                                          initial_step=86400, # 1 day
