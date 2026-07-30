@@ -9,7 +9,7 @@ from simulations.propagation import generate_reference_ephemeris_from_propagatio
 from simulations.config import EstimationConfig
 from simulations.asteroid_data import AsteroidData
 from tudatpy.data.gaia import GaiaAsteroids, GaiaAstrometry
-from data.jpl import retrieve_asteroid_diameter
+from data.jpl import load_asteroid_diameter
 import multiprocessing
 import numpy as np
 from tudatpy.constants import ASTRONOMICAL_UNIT
@@ -80,7 +80,7 @@ def get_asteroid_diameters_from_jpl(mpc_numbers: list):
     # Retrieve with sleep in between to avoid overloading server
     def retrieve_with_sleep(mpc, sleep_time):
         time.sleep(sleep_time)
-        return retrieve_asteroid_diameter(mpc)
+        return load_asteroid_diameter(mpc)
 
     return {mpc: retrieve_with_sleep(mpc, 1) for mpc in mpc_numbers}
 
@@ -198,8 +198,6 @@ def plot_sma_differences(results: dict):
         ax[i].grid()
         ax[i].legend()
 
-    plt.show()
-
 
 def plot_chi2(results: dict):
     """Plot reduced chi2 vs model fidelity, one line per asteroid, coloured by orbit class"""
@@ -215,7 +213,6 @@ def plot_chi2(results: dict):
     ax.grid()
     ax.set_xlabel('Model fidelity')
     ax.set_ylabel(r'Reduced $\chi^2$')
-    plt.show()
 
 
 def plot_mahalanobis_offsets(results: dict):
@@ -235,8 +232,6 @@ def plot_mahalanobis_offsets(results: dict):
         ax[i].set_ylabel('Mahalanobis offset')
         ax[i].grid()
         ax[i].legend()
-
-    plt.show()
 
 
 
@@ -295,6 +290,7 @@ if __name__ == "__main__":
 
     plot_sma_differences(results)
     plot_mahalanobis_offsets(results)
+    plt.show()
 
 
 
