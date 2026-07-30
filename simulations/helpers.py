@@ -13,7 +13,7 @@ import pandas as pd
 from pathlib import Path
 from tudatpy.astro.element_conversion import j2000_to_eclipj2000
 from tudatpy.interface import spice
-from simulations.config import DynamicsConfig, Integrator, FixedRKF, VariableRKF, ABM, EstimationConfig
+from simulations.config import DynamicsConfig, Integrator, FixedRKF, VariableRKF, ABM
 from tudatpy.data.sbdb import SBDBquery
 from tudatpy.astro.time_representation import DateTime
 from tudatpy.math.interpolators import lagrange_interpolation, LagrangeInterpolatorBoundaryHandling, BoundaryInterpolationType
@@ -240,12 +240,15 @@ class DynamicsBuilder:
                                   bodies,
                                   initial_state,
                                   initial_time,
-                                  termination_condition):
+                                  termination_condition,
+                                  variational_equations: bool = False):
         """
         Build the propagator settings
 
         Args:
             bodies:
+            variational_equations (bool): Whether variational equations are propagated alongside the state,
+                which changes the shape of the state to which step size control is applied.
 
         Returns:
 
@@ -311,7 +314,7 @@ class DynamicsBuilder:
             )
         elif isinstance(integrator_config, VariableRKF): # Variable RKF
             # Apply tolerances on norm of position and velocity
-            block_indices = (6,7) if isinstance(self.config, EstimationConfig) else (6,1) # 6x6 for variational equations + state column
+            block_indices = (6,7) if variational_equations else (6,1) # 6x6 for variational equations + state column
             step_size_control = step_size_control_blockwise_scalar_tolerance(
                 block_indices=standard_cartesian_state_element_blocks(*block_indices),
                 relative_error_tolerance=integrator_config.rtol,

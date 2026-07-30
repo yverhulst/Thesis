@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from Code.simulations.estimation import Estimation
-from Code.simulations.config import EstimationConfig
+from Code.simulations.config import EstimationConfig, DynamicsConfig
 from Code.postprocessing.plotters import plot_residuals_over_time, plot_residual_scatter, plot_position_diff
 from Code.validation.utils import read_jpl_table
 from Code.postprocessing.helpers import interpolate_state_history
@@ -83,7 +83,7 @@ def make_plots_validation():
 
 def make_plots_sensitivity_analysis():
     output_dir = Path('output/main_belt_modeling/19192')
-    config = EstimationConfig(small_body_perturbations=3)
+    config = EstimationConfig(dynamics=DynamicsConfig(small_body_perturbations=3))
     estimation = Estimation(config, 19192)
     res = estimation.run_estimation()
     epochs = res.state_history[:,0]

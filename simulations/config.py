@@ -50,6 +50,17 @@ class ABM(Integrator):
     max_step: float
 
 
+def default_integrator() -> Integrator:
+    integrator_settings = VariableRKF(
+        coefficient_set=CoefficientSets.rkdp_87,
+        rtol=1e-14,
+        atol=1e-14,
+        initial_step=86400, # 1 day
+        min_step=0,
+        max_step=500*3600
+    )
+    return integrator_settings
+
 
 @dataclass
 class DynamicsConfig:
@@ -73,12 +84,7 @@ class DynamicsConfig:
     srp_coefficient: float = 0
 
     # Integrator settings
-    integrator: Integrator = field(default_factory=lambda: VariableRKF(coefficient_set=CoefficientSets.rkdp_87,
-                                         rtol=1e-14,
-                                         atol=1e-14,
-                                         initial_step=86400, # 1 day
-                                         min_step=0,
-                                         max_step=500*3600)) # 500 Hrs
+    integrator: Integrator = field(default_factory=default_integrator)
 
     def __post_init__(self):
         """Input validation"""
@@ -94,8 +100,11 @@ class DynamicsConfig:
 
 
 @dataclass
-class EstimationConfig(DynamicsConfig):
+class EstimationConfig:
     """Configurations for estimation class"""
+    # Dynamical model used for the estimation
+    dynamics: DynamicsConfig = field(default_factory=DynamicsConfig)
+
     # Define observational arc
     observation_start: float = DateTime(2014, 7, 26, 0, 0, 0).epoch()
     observation_end: float = DateTime(2020, 1, 20, 0, 0, 0).epoch()
@@ -131,7 +140,7 @@ class EstimationConfig(DynamicsConfig):
             self.light_time_correction_type in [0,1,2],
             self.light_time_correction_bodies in [0,1],
             self.observation_start < self.observation_end,
+            isinstance(self.dynamics, DynamicsConfig),
         )
-        super().__post_init__()
         if not all(input_validation):
             raise ValueError('Input error EstimationConfig')

@@ -215,7 +215,7 @@ class Estimation:
             epoch_end = self.config.observation_end,
         )
 
-        builder = DynamicsBuilder(self.config, self.mpc_number)
+        builder = DynamicsBuilder(self.config.dynamics, self.mpc_number)
 
         # Setup bodies object
         bodies = builder.build_system_of_bodies(
@@ -241,7 +241,7 @@ class Estimation:
             termination_forward, termination_backward)
 
         propagator_settings = builder.build_propagator_settings(
-            bodies, initial_state_guess, estimation_epoch, termination_condition
+            bodies, initial_state_guess, estimation_epoch, termination_condition, variational_equations=True
         )
 
         # Setup estimatable parameters
