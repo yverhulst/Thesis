@@ -128,7 +128,7 @@ class Estimation:
             light_bending_bodies = ['Sun', 'Mercury', 'Venus', 'Earth', 'Moon', 'Mars','Jupiter','Saturn','Uranus',
                                     'Neptune','Pluto']
 
-        # Select photocenter correction model based on data provided
+        # Select photocenter correction model based on asteroid data provided
         if self.config.correct_photocenter:
             if self.asteroid.semi_axes is not None:
                 model_to_use = 'ellipsoidal'
@@ -136,10 +136,6 @@ class Estimation:
                 model_to_use = 'spherical'
         else:
             model_to_use = None
-
-        # Load the asteroid diameter from JPl if its not provided in the asteroidData set
-        if model_to_use == 'spherical' and self.asteroid.diameter is None:
-            self.asteroid.load_diameter_from_jpl()
 
         self.asteroid.astrometry.correct_observations(
             bodies = bodies,
@@ -213,14 +209,7 @@ class Estimation:
 
     def run_estimation(self, ) -> EstimationResults:
         """Perform estimation and return results"""
-        # Load reference ephemeris if it was not provided -> for initial state estimate and corrections
-        if self.asteroid.reference_ephemeris is None:
-            ephemeris_buffer = 1 * 30 * 86400
-            self.asteroid.load_reference_ephemeris_from_jpl(
-                start_epoch=self.config.observation_start-ephemeris_buffer,
-                end_epoch=self.config.observation_end+ephemeris_buffer,
-            )
-
+        # Filter by epoch
         self.asteroid.astrometry.filter(
             epoch_start = self.config.observation_start,
             epoch_end = self.config.observation_end,
