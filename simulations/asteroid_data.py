@@ -4,13 +4,16 @@ import numpy as np
 import copy
 from pathlib import Path
 from tudatpy.data.gaia import GaiaAstrometry
-from tudatpy.data.horizons import HorizonsQuery
+from tudatpy.astro.time_representation import date_time_components_to_epoch
 from tudatpy.dynamics.environment_setup import rotation_model
 from tudatpy.dynamics.environment_setup.ephemeris import tabulated, EphemerisSettings
 from tudatpy.astro.element_conversion import j2000_to_eclipj2000
-from data.jpl import retrieve_asteroid_diameter
+from data.jpl import load_asteroid_diameter, load_asteroid_ephemeris
 
 ARCHIVE_DIRECTORY = Path.cwd() / 'data' / 'SsoObservation' / 'gaia_astrometry_archive.parquet'
+GAIA_FIRST_EPOCH = date_time_components_to_epoch(year=2014, month=7, day=26, hour=0, minute=0, seconds=0)
+GAIA_LAST_EPOCH = date_time_components_to_epoch(year=2020, month=1, day=20, hour=0, minute=0, seconds=0)
+EPHEMERIS_MARGIN = 30*86400
 
 def _rotation_x(angle: float) -> np.ndarray:
     """Frame rotation about the x-axis"""
@@ -56,14 +59,8 @@ class AsteroidData:
     initial_rotation_epoch: float = None
 
     def __post_init__(self):
-        """Post-init procedure"""
-        # Check if all data for ellipsoidal parameters is present
-        ellipsoid_params = [self.semi_axes, self.pole_longitude,
-                            self.pole_latitude,self.rotation_period,self.initial_rotation_angle,
-                            self.initial_rotation_epoch]
-        if any(param is None for param in ellipsoid_params) \
-                and not all(param is None for param in ellipsoid_params):
-            raise AttributeError('Missing asteroid ellipsoidal parameters')
+        """Check inputs and load in external data from given MPC number, if not given in init"""
+        self._validate_inputs()
 
         # Load astrometry for provided asteroid MPC number if it was not passed in
         if self.astrometry is None:
@@ -71,51 +68,42 @@ class AsteroidData:
                 ARCHIVE_DIRECTORY, self.mpc_number
             )
 
-        # Check if observations consistent with mpc number
-        astrometry_asteroids = self.astrometry.mpc_numbers
-        if len(astrometry_asteroids) > 1 or astrometry_asteroids[0] != self.mpc_number:
-            raise ValueError('Astrometry data mismatch with asteroid MPC number')
+        # Load diameter from JPL if no shape information is given
+        if self.diameter is None and self.semi_axes is None:
+            print('Loading asteroid diameter from JPL SBDB...')
+            self.diameter = load_asteroid_diameter(self.mpc_number, raise_on_missing_data=True)
+
+        # Load reference ephemeris from Horizons if not provided
+        if self.reference_ephemeris is None:
+            print('Loading asteroid ephemeris from JPL Horizons...')
+            self.reference_ephemeris = load_asteroid_ephemeris(self.mpc_number,
+                                                               start_epoch = GAIA_FIRST_EPOCH - EPHEMERIS_MARGIN,
+                                                               end_epoch = GAIA_LAST_EPOCH + EPHEMERIS_MARGIN,
+                                                               time_step=86400)
 
     def copy(self):
         """Copy this asteroid data"""
         return copy.deepcopy(self)
 
-    def load_reference_ephemeris_from_jpl(self,
-                                          start_epoch: float,
-                                          end_epoch: float,
-                                          time_step: float = (12*3600),):
-        """
-        Retrieve the reference ephemeris from JPL Horizons and store on AsteroidData
+    def _validate_inputs(self):
+        """Input validation"""
+        # Check if observations consistent with mpc number
+        if self.astrometry is not None:
+            astrometry_asteroids = self.astrometry.mpc_numbers
+            if len(astrometry_asteroids) > 1 or astrometry_asteroids[0] != self.mpc_number:
+                raise ValueError('Astrometry data mismatch with asteroid MPC number')
 
-        Args:
-            start_epoch (float): Start epoch for ephemeris
-            end_epoch (float): End epoch for ephemeris
-            time_step (float): Time step for ephemeris in seconds
-        """
-        print('Retrieving reference ephemeris data from JPL Horizons...')
-        query = HorizonsQuery(
-            query_id=f'{self.mpc_number};',
-            location='@SSB',
-            epoch_start=start_epoch,
-            epoch_end=end_epoch,
-            epoch_step=f'{time_step//60}m', # in mins
-            extended_query=True
-        )
-        # Store as state history dict
-        self.reference_ephemeris = {
-            state[0]: state[1:7] for state in query.cartesian(frame_orientation='J2000')
-        }
+        # Check if all data for ellipsoidal parameters is present
+        ellipsoid_params = [self.semi_axes, self.pole_longitude,
+                            self.pole_latitude, self.rotation_period, self.initial_rotation_angle,
+                            self.initial_rotation_epoch]
+        if any(param is None for param in ellipsoid_params) \
+                and not all(param is None for param in ellipsoid_params):
+            raise AttributeError('Missing asteroid ellipsoidal parameters')
 
-    def load_diameter_from_jpl(self):
-        """Retrieve the asteroid diameter from the JPL SBDB"""
-        print('Retrieving asteroid diameter from JPL SBDB...')
-        self.diameter = retrieve_asteroid_diameter(self.mpc_number)
 
-    def ephemeris_settings(self) -> EphemerisSettings | None:
-        """Get ephemeris settings from the reference ephemeris for this asteroid"""
-        if self.reference_ephemeris is None:
-            return None
-
+    def ephemeris_settings(self) -> EphemerisSettings:
+        """Get ephemeris as tabulated ephemeris settings"""
         return tabulated(self.reference_ephemeris, 'SSB', 'J2000')
 
     def rotation_model_settings(self):
