@@ -24,7 +24,11 @@ def get_rotation_params(mpc_number,
     -------
     dict
     """
-    # Asteroid data to find ID of asteroid
+    if min_quality:
+        if(min_quality <= 0) or (min_quality >= 5):
+            raise ValueError('Min quality flag out of range')
+
+    # Asteroid data to find IDs of asteroids
     asteroid_data = pd.read_csv(DAMIT_PATH / 'tables' / 'asteroids.csv',
                                 dtype = {'number': 'Int64'})
     asteroid_id = asteroid_data.loc[asteroid_data['number'] == mpc_number, 'id'].item()
