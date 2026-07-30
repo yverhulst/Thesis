@@ -15,16 +15,18 @@ GAIA_FIRST_EPOCH = date_time_components_to_epoch(year=2014, month=7, day=26, hou
 GAIA_LAST_EPOCH = date_time_components_to_epoch(year=2020, month=1, day=20, hour=0, minute=0, seconds=0)
 EPHEMERIS_MARGIN = 30*86400
 
-def _rotation_x(angle: float) -> np.ndarray:
-    """Frame rotation about the x-axis"""
+# Rotation matrices
+def _rotation_y(angle: float) -> np.ndarray:
+    """Anti-clockwise rotation of vector around Y-axis"""
     c, s = np.cos(angle), np.sin(angle)
-    return np.array(((1, 0, 0), (0, c, s), (0, -s, c)))
-
+    rot_y = np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])
+    return rot_y
 
 def _rotation_z(angle: float) -> np.ndarray:
-    """Frame rotation about the z-axis"""
+    """Anti-clockwise rotation of vector around Z-axis"""
     c, s = np.cos(angle), np.sin(angle)
-    return np.array(((c, s, 0), (-s, c, 0), (0, 0, 1)))
+    rot_z = np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
+    return rot_z
 
 
 @dataclass
@@ -111,16 +113,16 @@ class AsteroidData:
         if self.rotation_period is None:
             return None
 
-        # Orientation at the initial epoch, with the pole converted from the ecliptic to the J2000 frame
-        initial_orientation = (_rotation_z(self.initial_rotation_angle)
-                               @ _rotation_x(np.pi / 2 - self.pole_latitude)
-                               @ _rotation_z(np.pi / 2 + self.pole_longitude)
-                               @ j2000_to_eclipj2000())
+        # Initial orientation (follows defnition of DAMIT documenation)
+        initial_orientation = (_rotation_z(self.pole_longitude).T
+                               @ _rotation_y(np.pi/2 - self.pole_latitude).T
+                               @ _rotation_z(self.initial_rotation_angle).T
+                               @ j2000_to_eclipj2000()) # Because inertial frame is always J2000
 
-        return rotation_model.simple(
-            'J2000',
-            f'{self.mpc_number}_fixed',
-            initial_orientation,
-            self.initial_rotation_epoch,
-            2 * np.pi / self.rotation_period,
+        return rotation_model.simple( # Note: YORP neglected in this simple rotation model
+            base_frame='J2000',
+            target_frame=f'body_fixed_frame_{self.mpc_number}',
+            initial_orientation=initial_orientation,
+            initial_time=self.initial_rotation_epoch,
+            rotation_rate=2 * np.pi / self.rotation_period,
         )
