@@ -114,9 +114,9 @@ class AsteroidData:
             return None
 
         # Initial orientation (follows defnition of DAMIT documenation)
-        initial_orientation = (_rotation_z(self.pole_longitude).T
-                               @ _rotation_y(np.pi/2 - self.pole_latitude).T
-                               @ _rotation_z(self.initial_rotation_angle).T
+        initial_orientation = (_rotation_z(self.initial_rotation_angle).T
+                               @_rotation_y(np.pi / 2 - self.pole_latitude).T
+                               @_rotation_z(self.pole_longitude).T
                                @ j2000_to_eclipj2000()) # Because inertial frame is always J2000
 
         return rotation_model.simple( # Note: YORP neglected in this simple rotation model
