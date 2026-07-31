@@ -33,75 +33,52 @@ def _get_best_asteroid_model(mpc_number: int) -> pd.Series:
     return best_model
 
 
-def get_rotation_params(mpc_number,
-                        min_quality: float |None = None) -> dict:
-    """Get rotation model parameters
-
-    Parameters
-    ----------
-    mpc_number : int
-        MPC number of asteroid
-    min_quality : float
-        Minimum quality flag of the model
-
-    Returns
-    -------
-    dict
-    """
-    if min_quality:
-        if(min_quality <= 0) or (min_quality >= 5):
-            raise ValueError('Min quality flag out of range')
-
-    best_model = _get_best_asteroid_model(mpc_number)
-
-    if min_quality:
-        qf = best_model['quality_flag']
-        if np.isnan(qf) or qf < min_quality:
-            raise LookupError('No models with quality better than min_quality')
-
-    params = {
-        'pole_longitude': np.deg2rad(best_model['lambda']),
-        'pole_latitude': np.deg2rad(best_model['beta']),
-        'period': best_model['period'] * 3600,
-        'initial_rotation_epoch': julian_day_to_seconds_since_epoch(best_model['jd0']), # assume TDB?
-        'initial_rotation_angle': np.deg2rad(best_model['phi0'])
+def _rotation_params(model: pd.Series) -> dict:
+    """Rotation model parameters of a DAMIT model"""
+    return {
+        'pole_longitude': np.deg2rad(model['lambda']),
+        'pole_latitude': np.deg2rad(model['beta']),
+        'rotation_period': model['period'] * 3600,
+        'initial_rotation_epoch': julian_day_to_seconds_since_epoch(model['jd0']), # assume TDB?
+        'initial_rotation_angle': np.deg2rad(model['phi0'])
     }
 
-    return params
 
-def get_approximate_ellipsoid_params(mpc_number,
-                                     diameter: float = None) -> list[float]:
-    """Get ellipsoid paramters from best-fit on shape model"""
-    best_model = _get_best_asteroid_model(mpc_number)
-    model_id, asteroid_id = best_model['id'], best_model['asteroid_id']
+def _ellipsoid_params(model: pd.Series,
+                      diameter: float | None = None) -> dict:
+    """
+    Fit an approximate ellipsoid to a detailed polyhedral shape model. It is assumed that the ellipsoid principal
+    axes Z-axis aligns with that of the detailed shape model. An extra offset in the x-y plane must be computed to ensure
+    consistency between the phase supplied by DAMIT and the ellipsoid axes
+    """
+    shape_file = _DAMIT_PATH / 'files' / f"asteroid_{model['asteroid_id']}" / f"model_{model['id']}" / 'obj.txt'
 
-    # Get .obj file
-    shape_file = _DAMIT_PATH / 'files' / f'asteroid_{asteroid_id}' / f'model_{model_id}' / 'obj.txt'
-
-    # Load into trimesh
     mesh = trimesh.load_mesh(shape_file, file_type='obj')
     assert mesh.is_watertight, 'Mesh is not watertight, moment of inertia will be broken'
 
-    # Scale mesh volume to meters
-    is_calibrated = best_model['calibrated_size']
-    if np.isnan(is_calibrated) or not is_calibrated: # Mesh is unit volume
+    # Scale mesh lengths to meters
+    is_calibrated = model['calibrated_size']
+    if not np.isnan(is_calibrated) and is_calibrated:
+        scale_factor = 1e3 # Model lengths are in km
+
+    else: # Uncalibrated models have unit volume and are sized with the volume-equivalent diameter
         assert np.isclose(mesh.volume, 1), 'Volume is not unit'
-        diameter = best_model['equiv_diameter'] * 1e3 if not np.isnan(best_model['equiv_diameter']) else diameter
+        if not np.isnan(model['equiv_diameter']):
+            diameter = model['equiv_diameter'] * 1e3
+        if diameter is None:
+            raise LookupError(f"Model {model['id']} has no calibrated size and no equivalent diameter")
 
         # Volume of the mesh must be the same as sphere with equivalent diameter
         required_volume = 4/3 * np.pi * (diameter/2) ** 3
-        scale_factor = np.cbrt(required_volume / mesh.volume) # Scale factor of length so that volume is required volume in m3
-
-    else: # Model IS calibrated
-        scale_factor = 1000 # Convert lengths of km to m
+        scale_factor = np.cbrt(required_volume / mesh.volume)
 
     mesh.apply_scale(scale_factor)
     assert mesh.volume > 0, 'Volume is negative'
 
-    # Find principal axes and moments of inertia
-    moi = mesh.moment_inertia # Units m5
-    eig_val, eig_vec = np.linalg.eigh(moi) # moments of inertia, principal axes
-    ixx, iyy, izz = eig_val
+    # Principal axes of the equatorial block only, ascending so the first is the long axis
+    inertia = mesh.moment_inertia # Units m5
+    eig_val, eig_vec = np.linalg.eigh(inertia[:2, :2])
+    ixx, iyy, izz = eig_val[0], eig_val[1], inertia[2, 2]
 
     # Convert moments of inertia to ellipsoid axes
     mass = mesh.volume # m3, density is not relevant
@@ -109,10 +86,39 @@ def get_approximate_ellipsoid_params(mpc_number,
     b = np.sqrt((5.0 / (2.0 * mass)) * (ixx + izz - iyy))
     c = np.sqrt((5.0 / (2.0 * mass)) * (ixx + iyy - izz))
 
-    # Rotation matrix DAMIT frame -> ellipsoid principal axis frame
-    rotation_to_principal = eig_vec.T # Columns of eig_vec are x,y,z basis vectors of principal axis frame
-    print(rotation_to_principal)
+    # Rotation about z from model frame to principal axes, wrapped to [-pi/2, pi/2) by symmetry
+    offset = (np.arctan2(eig_vec[1, 0], eig_vec[0, 0]) + np.pi/2) % np.pi - np.pi/2
+
+    return {'semi_axes': [a, b, c], 'principal_axis_offset': offset}
 
 
+def get_damit_params(mpc_number: int,
+                     min_quality: float | None = None,
+                     diameter: float | None = None) -> dict:
+    """Get the rotation and ellipsoid parameters of an asteroid, as keywords for AsteroidData
 
-get_approximate_ellipsoid_params(mpc_number=1)
+    Parameters
+    ----------
+    mpc_number : int
+        MPC number of asteroid
+    min_quality : float
+        Minimum quality flag of the model
+    diameter : float
+        Volume-equivalent diameter (m), used to size models that DAMIT gives with unit volume
+
+    Returns
+    -------
+    dict
+    """
+    best_model = _get_best_asteroid_model(mpc_number)
+
+    # Reject the model if its quality flag is insufficient
+    if min_quality is not None:
+        if (min_quality <= 0) or (min_quality >= 5):
+            raise ValueError('Min quality flag out of range')
+
+        quality_flag = best_model['quality_flag']
+        if np.isnan(quality_flag) or quality_flag < min_quality:
+            raise LookupError('No models with quality better than min_quality')
+
+    return _rotation_params(best_model) | _ellipsoid_params(best_model, diameter)
