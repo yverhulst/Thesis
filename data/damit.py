@@ -6,6 +6,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 import pandas as pd
 from tudatpy.astro.time_representation import julian_day_to_seconds_since_epoch
+import trimesh
 
 # Constants
 _DAMIT_PATH = Path.cwd() / 'data' / 'asteroid_shapes'
@@ -68,7 +69,8 @@ def get_rotation_params(mpc_number,
 
     return params
 
-def get_approximate_ellipsoid_params(mpc_number,) -> list[float]:
+def get_approximate_ellipsoid_params(mpc_number,
+                                     diameter: float = None) -> list[float]:
     """Get ellipsoid paramters from best-fit on shape model"""
     best_model = _get_best_asteroid_model(mpc_number)
     model_id, asteroid_id = best_model['id'], best_model['asteroid_id']
@@ -76,5 +78,41 @@ def get_approximate_ellipsoid_params(mpc_number,) -> list[float]:
     # Get .obj file
     shape_file = _DAMIT_PATH / 'files' / f'asteroid_{asteroid_id}' / f'model_{model_id}' / 'obj.txt'
 
+    # Load into trimesh
+    mesh = trimesh.load_mesh(shape_file, file_type='obj')
+    assert mesh.is_watertight, 'Mesh is not watertight, moment of inertia will be broken'
 
-get_rotation_params(7)
+    # Scale mesh volume to meters
+    is_calibrated = best_model['calibrated_size']
+    if np.isnan(is_calibrated) or not is_calibrated: # Mesh is unit volume
+        assert np.isclose(mesh.volume, 1), 'Volume is not unit'
+        diameter = best_model['equiv_diameter'] * 1e3 if not np.isnan(best_model['equiv_diameter']) else diameter
+
+        # Volume of the mesh must be the same as sphere with equivalent diameter
+        required_volume = 4/3 * np.pi * (diameter/2) ** 3
+        scale_factor = np.cbrt(required_volume / mesh.volume) # Scale factor of length so that volume is required volume in m3
+
+    else: # Model IS calibrated
+        scale_factor = 1000 # Convert lengths of km to m
+
+    mesh.apply_scale(scale_factor)
+    assert mesh.volume > 0, 'Volume is negative'
+
+    # Find principal axes and moments of inertia
+    moi = mesh.moment_inertia # Units m5
+    eig_val, eig_vec = np.linalg.eigh(moi) # moments of inertia, principal axes
+    ixx, iyy, izz = eig_val
+
+    # Convert moments of inertia to ellipsoid axes
+    mass = mesh.volume # m3, density is not relevant
+    a = np.sqrt((5.0 / (2.0 * mass)) * (iyy + izz - ixx))
+    b = np.sqrt((5.0 / (2.0 * mass)) * (ixx + izz - iyy))
+    c = np.sqrt((5.0 / (2.0 * mass)) * (ixx + iyy - izz))
+
+    # Rotation matrix DAMIT frame -> ellipsoid principal axis frame
+    rotation_to_principal = eig_vec.T # Columns of eig_vec are x,y,z basis vectors of principal axis frame
+    print(rotation_to_principal)
+
+
+
+get_approximate_ellipsoid_params(mpc_number=1)
