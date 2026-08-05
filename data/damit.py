@@ -4,6 +4,7 @@ Functionality to interact with DAMIT database and files
 from pathlib import Path
 import numpy as np
 import matplotlib.pyplot as plt
+from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 import pandas as pd
 from tudatpy.astro.time_representation import julian_day_to_seconds_since_epoch
 import trimesh
@@ -44,13 +45,9 @@ def _rotation_params(model: pd.Series) -> dict:
     }
 
 
-def _ellipsoid_params(model: pd.Series,
-                      diameter: float | None = None) -> dict:
-    """
-    Fit an approximate ellipsoid to a detailed polyhedral shape model. It is assumed that the ellipsoid principal
-    axes Z-axis aligns with that of the detailed shape model. An extra offset in the x-y plane must be computed to ensure
-    consistency between the phase supplied by DAMIT and the ellipsoid axes
-    """
+def _load_mesh(model: pd.Series,
+               diameter: float | None = None) -> trimesh.Trimesh:
+    """Load the polyhedral shape model of a DAMIT model, with its lengths scaled to meters"""
     shape_file = _DAMIT_PATH / 'files' / f"asteroid_{model['asteroid_id']}" / f"model_{model['id']}" / 'obj.txt'
 
     mesh = trimesh.load_mesh(shape_file, file_type='obj')
@@ -74,6 +71,18 @@ def _ellipsoid_params(model: pd.Series,
 
     mesh.apply_scale(scale_factor)
     assert mesh.volume > 0, 'Volume is negative'
+
+    return mesh
+
+
+def _ellipsoid_params(model: pd.Series,
+                      diameter: float | None = None) -> dict:
+    """
+    Fit an approximate ellipsoid to a detailed polyhedral shape model. It is assumed that the ellipsoid principal
+    axes Z-axis aligns with that of the detailed shape model. An extra offset in the x-y plane must be computed to ensure
+    consistency between the phase supplied by DAMIT and the ellipsoid axes
+    """
+    mesh = _load_mesh(model, diameter)
 
     # Principal axes of the equatorial block only, ascending so the first is the long axis
     inertia = mesh.moment_inertia # Units m5
@@ -122,3 +131,78 @@ def get_damit_params(mpc_number: int,
             raise LookupError('No models with quality better than min_quality')
 
     return _rotation_params(best_model) | _ellipsoid_params(best_model, diameter)
+
+
+def plot_shape_model(mpc_number: int,
+                     diameter: float | None = None,
+                     ellipsoid: bool = True,
+                     ax: plt.Axes | None = None) -> plt.Axes:
+    """Plot the polyhedral shape model of an asteroid, together with its fitted ellipsoid
+
+    Both shapes are drawn in the body-fixed frame of the shape model, centred on the centre of mass
+    that the ellipsoid is fitted about. Lengths are plotted in km.
+
+    Parameters
+    ----------
+    mpc_number : int
+        MPC number of asteroid
+    diameter : float
+        Volume-equivalent diameter (m), used to size models that DAMIT gives with unit volume
+    ellipsoid : bool
+        Overlay the fitted ellipsoid on the polyhedral model
+    ax : plt.Axes
+        Existing 3D axes to plot on, created if not given
+
+    Returns
+    -------
+    plt.Axes
+    """
+    model = _get_best_asteroid_model(mpc_number)
+    mesh = _load_mesh(model, diameter)
+
+    if ax is None:
+        _, ax = plt.subplots(subplot_kw={'projection': '3d'})
+
+    # Faces of the polyhedron, relative to the centre of mass and in km
+    vertices = (mesh.vertices - mesh.center_mass) / 1e3
+    print(mesh.center_mass)
+    ax.add_collection3d(Poly3DCollection(
+        vertices[mesh.faces],
+        facecolor='grey',
+        edgecolor='black',
+        linewidth=0.1,
+        alpha=0.5,
+        label='Shape model'
+    ))
+
+    limit = np.abs(vertices).max()
+
+    if ellipsoid:
+        params = _ellipsoid_params(model, diameter)
+        a, b, c = np.array(params['semi_axes']) / 1e3
+        limit = max(limit, a, b, c) # Ellipsoid can stick out of the polyhedron
+
+        # Ellipsoid surface, in its own principal axes frame
+        u, v = np.meshgrid(np.linspace(0, 2*np.pi, 61), np.linspace(0, np.pi, 31))
+        x, y, z = a * np.cos(u) * np.sin(v), b * np.sin(u) * np.sin(v), c * np.cos(v)
+
+        # Rotate the surface about z, back into the frame of the shape model
+        angle = params['principal_axis_offset']
+        x, y = np.cos(angle) * x - np.sin(angle) * y, np.sin(angle) * x + np.cos(angle) * y
+
+        # Strides keep the curves smooth without drawing a line for every sample
+        ax.plot_wireframe(x, y, z, rstride=3, cstride=5, color='red', linewidth=0.6, label='Fitted ellipsoid')
+
+    # Equal aspect ratio, as the collection of faces does not scale the axes itself
+    ax.set(xlim=(-limit, limit), ylim=(-limit, limit), zlim=(-limit, limit))
+    ax.set_box_aspect((1, 1, 1))
+
+    ax.set_xlabel('x (km)')
+    ax.set_ylabel('y (km)')
+    ax.set_zlabel('z (km)')
+    ax.set_title(f"({mpc_number}) {ASTEROID_TABLE.loc[ASTEROID_TABLE['number'] == mpc_number, 'name'].item()}"
+                 f"\nDAMIT model {model['id']}")
+    ax.legend()
+
+    return ax
+
