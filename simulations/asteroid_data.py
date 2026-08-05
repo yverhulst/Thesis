@@ -60,9 +60,6 @@ class AsteroidData:
     initial_rotation_angle: float = None
     initial_rotation_epoch: float = None
 
-    # Rotation about the pole from the shape model frame to the ellipsoid principal axes (rad)
-    principal_axis_offset: float = None
-
     def __post_init__(self):
         """Check inputs and load in external data from given MPC number, if not given in init"""
         self._validate_inputs()
@@ -101,7 +98,7 @@ class AsteroidData:
         # Check if all data for ellipsoidal parameters is present
         ellipsoid_params = [self.semi_axes, self.pole_longitude,
                             self.pole_latitude, self.rotation_period, self.initial_rotation_angle,
-                            self.initial_rotation_epoch, self.principal_axis_offset]
+                            self.initial_rotation_epoch]
         if any(param is None for param in ellipsoid_params) \
                 and not all(param is None for param in ellipsoid_params):
             raise AttributeError('Missing asteroid ellipsoidal parameters')
@@ -116,10 +113,8 @@ class AsteroidData:
         if self.rotation_period is None:
             return None
 
-        # Initial orientation (follows defnition of DAMIT documenation), with the extra rotation
-        # about the pole that aligns the body-fixed frame with the ellipsoid principal axes
-        initial_orientation = (_rotation_z(self.principal_axis_offset).T
-                               @_rotation_z(self.initial_rotation_angle).T
+        # Initial orientation (follows defnition of DAMIT documenation)
+        initial_orientation = (_rotation_z(self.initial_rotation_angle).T
                                @_rotation_y(np.pi / 2 - self.pole_latitude).T
                                @_rotation_z(self.pole_longitude).T
                                @ j2000_to_eclipj2000()) # Because inertial frame is always J2000
