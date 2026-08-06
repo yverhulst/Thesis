@@ -97,11 +97,9 @@ class DamitModel:
                       / f"model_{self.model['id']}" / 'obj.txt')
 
         mesh = trimesh.load_mesh(shape_file, file_type='obj')
-        if not mesh.is_watertight:
-            mesh.fix_normals()
-            mesh.fill_holes() # Try to fix the mesh
-            if not mesh.is_watertight:
-                raise RuntimeError('Mesh not watertight')
+        mesh.fix_normals()
+        mesh.fill_holes()
+        assert mesh.is_watertight, 'Mesh is not watertight'
 
         # Scale mesh lengths to meters
         is_calibrated = self.model['calibrated_size']
