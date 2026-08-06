@@ -82,7 +82,7 @@ def collect_asteroid_data_objects(
             )
             data_containers[mpc] = asteroid_data
 
-        except RuntimeError as e:
+        except Exception as e:
             print(f'Could not load data for {mpc}, removing. Reason: {e}')
             mpc_numbers.remove(mpc)
 
