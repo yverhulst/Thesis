@@ -20,6 +20,37 @@ ASTEROID_MODEL_TABLE = pd.read_csv(
     _DAMIT_PATH / 'tables' / 'asteroid_models.csv',
 )
 
+MAP_MPC_TO_DAMIT_ID = dict(zip(ASTEROID_TABLE['number'], ASTEROID_TABLE['id']))
+MAP_DAMIT_TO_MPC = {val: key for key, val in MAP_MPC_TO_DAMIT_ID.items()}
+
+
+def find_best_models(min_quality_flag: float | None = 3,
+                     has_size_info: bool = True) -> pd.DataFrame:
+    """Get IDs of asteroid models which have a minimum quality flag above quality_flag"""
+    if not 0 <= min_quality_flag <= 5:
+        raise ValueError('min_quality_flag must be between 0 and 5')
+
+    # Filter models by quality flag
+    if min_quality_flag is not None:
+        models_filtered = ASTEROID_MODEL_TABLE[
+            ASTEROID_MODEL_TABLE['quality_flag'] >= min_quality_flag
+        ]
+    else:
+        models_filtered = ASTEROID_MODEL_TABLE
+
+    # Select models which have a diameter or are calibrated (ie don't rely on external data for size)
+    if has_size_info:
+        models_filtered = models_filtered[
+            (~pd.isna(models_filtered['equiv_diameter']) # Equivalent diameter is defined
+            | (models_filtered['calibrated_size'] == 1))] # Or model has calibrated size
+
+    # Filter models of the same asteroid to keep the best one
+    models_filtered = (models_filtered
+                       .sort_values(by='quality_flag', ascending=False)
+                       .drop_duplicates(subset='asteroid_id', keep='first'))
+
+    return models_filtered
+
 
 class DamitModel:
     """
