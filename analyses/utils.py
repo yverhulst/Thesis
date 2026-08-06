@@ -33,15 +33,6 @@ def collect_asteroid_data_objects(
     -------
     dict
     """
-    # Check if all asteroids have astrometry
-    available_mpcs = np.unique(gaia_asteroids.table['number_mp'])
-    for mpc in mpc_numbers.copy():
-
-        if mpc not in available_mpcs:
-            print(f'Asteroid {mpc} not in archive, removing from list')
-
-            mpc_numbers.remove(mpc)
-
     # Gaia astrometry load upfront
     gaia_astrometry_all = GaiaAstrometry.load_from_local_archive(
         archive_file_path, mpc_numbers
