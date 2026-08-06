@@ -128,21 +128,12 @@ class Estimation:
             light_bending_bodies = ['Sun', 'Mercury', 'Venus', 'Earth', 'Moon', 'Mars','Jupiter','Saturn','Uranus',
                                     'Neptune','Pluto']
 
-        # Select photocenter correction model based on asteroid data provided
-        if self.config.correct_photocenter:
-            if self.asteroid.semi_axes is not None:
-                model_to_use = 'ellipsoidal'
-            else:
-                model_to_use = 'spherical'
-        else:
-            model_to_use = None
-
         self.asteroid.astrometry.correct_observations(
             bodies = bodies,
             light_deflection_bodies = light_bending_bodies,
-            photocenter_correction_model = model_to_use,
-            diameters = {self.mpc_number : self.asteroid.diameter},
-            ellipsoid_semi_axes = {self.mpc_number : self.asteroid.semi_axes},
+            photocenter_correction_model = self.config.photocenter_model,
+            diameters = {self.mpc_number : self.asteroid.diameter} if self.asteroid.diameter else None,
+            ellipsoid_semi_axes = {self.mpc_number : self.asteroid.semi_axes} if self.asteroid.semi_axes else None,
         )
 
     def _get_results(self,
