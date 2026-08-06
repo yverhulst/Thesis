@@ -7,6 +7,9 @@ from simulations.propagation import generate_reference_ephemeris_from_propagatio
 from pathlib import Path
 from tudatpy.data.gaia import GaiaAstrometry, GaiaAsteroids
 from data.jpl import load_asteroid_diameter
+from simulations.results import EstimationResults
+from postprocessing.helpers import RAD2MAS
+import matplotlib.pyplot as plt
 import time
 import numpy as np
 
@@ -108,59 +111,114 @@ def get_ellipsoid_parameters_from_damit(model_ids: dict):
     return ellipsoid_parameters
 
 
-import pandas as pd
+def plot_residual_histograms(
+        output_dir: str | Path = Path.cwd() / 'output' / 'photocenter_analysis',
+        bins: int = 10000,
+):
+    """Plot AL residual histograms and plot mean/stdeviation
+    """
+    output_dir = Path(output_dir)
+    model_names = ('None', 'spherical', 'ellipsoidal')
+    residuals_by_model = {name: [] for name in model_names}
+
+    for result_dir in sorted(output_dir.iterdir()):
+
+        model = result_dir.name.rsplit('_', maxsplit=1)[-1]
+        result = EstimationResults.load(result_dir)
+        residuals_al_ac = np.asarray(result.residuals_al_ac)
+        # Store AL components
+        residuals_by_model[model].append(residuals_al_ac[:, 1] * RAD2MAS)
+
+    residuals_by_model = {
+        model: np.concatenate(residuals)
+        for model, residuals in residuals_by_model.items()
+    }
+
+    fig, axes = plt.subplots(
+        nrows=len(model_names),
+        ncols=1,
+        figsize=(8, 12),
+        squeeze=False,
+    )
+
+    for row, model in enumerate(model_names):
+        ax = axes[row, 0]
+        residuals = residuals_by_model[model]
+        ax.hist(residuals, bins=bins, color='tab:blue')
+        ax.text(
+            0.97,
+            0.97,
+            f'Mean: {np.mean(residuals):.3f} mas\n'
+            f'Std: {np.std(residuals):.3f} mas',
+            transform=ax.transAxes,
+            ha='right',
+            va='top',
+            bbox=dict(boxstyle='round', facecolor='white', alpha=0.8),
+        )
+
+        ax.set_title(f'{model} — AL')
+        ax.set_xlabel('Residual (mas)')
+        ax.set_ylabel('Count')
+        ax.set_xlim(left = -10, right = 10)
+        ax.grid(axis='y', alpha=0.3)
+
+    fig.suptitle('Photocenter residual distributions', fontsize=14)
+    fig.tight_layout()
+    return fig, axes
+
+
 if __name__ == "__main__":
 
-    # Load Gaia reference orbit data
-    print('Loading orbit data from Gaia archive...')
-    archive_path = Path.cwd() / 'data' / 'SsoSource' / 'gaia_source.parquet'
-    gaia_asteroids = GaiaAsteroids.load_from_local_archive(archive_path)
-
-    print('Selecting test cases...')
-    damit_models = get_damit_best_models(gaia_asteroids)
-    test_cases = list(damit_models.keys())
-    print(f'Test cases: {test_cases}')
-
-    print('Fetching estimation input data...')
-    asteroid_data = get_asteroid_data(test_cases, damit_models, gaia_asteroids)
-
-    inputs = []
-    for mpc in test_cases:
-
-        for photocenter_model in [None, 'spherical', 'ellipsoidal']:
-            inputs += [(
-                EstimationConfig(photocenter_model=photocenter_model),
-                asteroid_data[mpc],
-        )]
-
-
-    print(f'Number of estimations to run: {len(inputs)}')
-
-    # Set up output directory
-    output_dir = Path.cwd() / 'output' / 'photocenter_analysis'
-    output_dir.mkdir(parents=True, exist_ok=True)
-    dir_not_empty = len([f for f in output_dir.iterdir()]) > 0
-    if dir_not_empty:
-        raise RuntimeError('Output directory contains files')
-
-    num_cores = multiprocessing.cpu_count() - 2
-
-    print('Starting multiprocessing')
-    start_time = time.time()
-
-    multiprocessing.set_start_method('spawn')
-    with multiprocessing.Pool(processes=num_cores) as pool:
-
-        for output in pool.imap_unordered(do_estimation, inputs):
-
-            if output is None:
-                continue
-
-            results, file_name = output
-
-            results.save(output_dir / file_name)
-
-    end_time = time.time()
-    print(f'Total elapsed time {end_time - start_time} seconds')
-
-
+    plot_residual_histograms()
+    plt.show()
+    # # Load Gaia reference orbit data
+    # print('Loading orbit data from Gaia archive...')
+    # archive_path = Path.cwd() / 'data' / 'SsoSource' / 'gaia_source.parquet'
+    # gaia_asteroids = GaiaAsteroids.load_from_local_archive(archive_path)
+    #
+    # print('Selecting test cases...')
+    # damit_models = get_damit_best_models(gaia_asteroids)
+    # test_cases = list(damit_models.keys())
+    # print(f'Test cases: {test_cases}')
+    #
+    # print('Fetching estimation input data...')
+    # asteroid_data = get_asteroid_data(test_cases, damit_models, gaia_asteroids)
+    #
+    # inputs = []
+    # for mpc in test_cases:
+    #
+    #     for photocenter_model in [None, 'spherical', 'ellipsoidal']:
+    #         inputs += [(
+    #             EstimationConfig(photocenter_model=photocenter_model),
+    #             asteroid_data[mpc],
+    #     )]
+    #
+    #
+    # print(f'Number of estimations to run: {len(inputs)}')
+    #
+    # # Set up output directory
+    # output_dir = Path.cwd() / 'output' / 'photocenter_analysis'
+    # output_dir.mkdir(parents=True, exist_ok=True)
+    # dir_not_empty = len([f for f in output_dir.iterdir()]) > 0
+    # if dir_not_empty:
+    #     raise RuntimeError('Output directory contains files')
+    #
+    # num_cores = multiprocessing.cpu_count() - 2
+    #
+    # print('Starting multiprocessing')
+    # start_time = time.time()
+    #
+    # multiprocessing.set_start_method('spawn')
+    # with multiprocessing.Pool(processes=num_cores) as pool:
+    #
+    #     for output in pool.imap_unordered(do_estimation, inputs):
+    #
+    #         if output is None:
+    #             continue
+    #
+    #         results, file_name = output
+    #
+    #         results.save(output_dir / file_name)
+    #
+    # end_time = time.time()
+    # print(f'Total elapsed time {end_time - start_time} seconds')
