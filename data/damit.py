@@ -27,8 +27,9 @@ MAP_DAMIT_TO_MPC = {val: key for key, val in MAP_MPC_TO_DAMIT_ID.items()}
 def find_best_models(min_quality_flag: float | None = 3,
                      has_size_info: bool = True) -> pd.DataFrame:
     """Get IDs of asteroid models which have a minimum quality flag above quality_flag"""
-    if not 0 <= min_quality_flag <= 5:
-        raise ValueError('min_quality_flag must be between 0 and 5')
+    if min_quality_flag is not None:
+        if not 0 <= min_quality_flag <= 5:
+            raise ValueError('min_quality_flag must be between 0 and 5')
 
     # Filter models by quality flag
     if min_quality_flag is not None:
@@ -96,7 +97,11 @@ class DamitModel:
                       / f"model_{self.model['id']}" / 'obj.txt')
 
         mesh = trimesh.load_mesh(shape_file, file_type='obj')
-        assert mesh.is_watertight, 'Mesh is not watertight, moment of inertia will be broken'
+        if not mesh.is_watertight:
+            mesh.fix_normals()
+            mesh.fill_holes() # Try to fix the mesh
+            if not mesh.is_watertight:
+                raise RuntimeError('Mesh not watertight')
 
         # Scale mesh lengths to meters
         is_calibrated = self.model['calibrated_size']
@@ -104,7 +109,6 @@ class DamitModel:
             scale_factor = 1e3 # Model lengths are in km
 
         else: # Uncalibrated models have unit volume and are sized with the volume-equivalent diameter
-          #  assert np.isclose(mesh.volume, 1), 'Volume is not unit'
             if not np.isnan(self.model['equiv_diameter']):
                 diameter = self.model['equiv_diameter'] * 1e3 # DAMIT diameter is always chosen over optional provided diameter
             if diameter is None:
