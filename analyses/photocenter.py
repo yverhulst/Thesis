@@ -11,6 +11,7 @@ from simulations.results import EstimationResults
 from postprocessing.helpers import RAD2MAS
 import matplotlib.pyplot as plt
 import time
+from analyses.utils import collect_asteroid_data_objects, get_sample_high_accuracy_data
 import numpy as np
 
 def do_estimation(inputs):
@@ -38,77 +39,21 @@ def get_damit_best_models(gaia_asteroids: GaiaAsteroids):
 
     return model_ids
 
-def get_astrometry_objects(mpc_numbers: list,
-                           archive_file_path: Path = Path.cwd()/'data'/'SsoObservation'/'gaia_astrometry_archive.parquet'):
-    """Get astrometry objects for given mpc number of asteroids"""
-    gaia_astro = GaiaAstrometry.load_from_local_archive(
-        archive_file_path, mpc_numbers
-    )
 
-    # Each asteroid gets own astrometry object to be passed to estimation object
-    astro_objects = {mpc: gaia_astro.copy_for_mpc(mpc) for mpc in gaia_astro.mpc_numbers}
+def get_test_cases_random_sample(
+    gaia_asteroids: GaiaAsteroids, ):
+    """Use a random sample of asteroids instead of the best DAMIT models"""
+    # Select samples of accurate astrometry asteroids
+    samples = get_sample_high_accuracy_data(number = 1000,gaia_asteroids=gaia_asteroids)
 
-    return astro_objects
+    # Find which ones are in DAMIT
+    damit_models = find_best_models(min_quality_flag=None, has_size_info=False)
+    damit_mpc_numbers = [MAP_DAMIT_TO_MPC[id_] for id_ in damit_models.asteroid_id]
 
+    mpc_numbers_with_models = list(set(samples) & set(damit_mpc_numbers))
+    models = {mpc: id_ for mpc, id_ in zip(damit_mpc_numbers, damit_models.id) if mpc in mpc_numbers_with_models}
 
-def get_asteroid_data(mpc_numbers: list,
-                      model_ids: dict,
-                      gaia_asteroids: GaiaAsteroids) -> dict:
-    """Pre-load all external asteroid data, so it is loaded once instead of per estimation"""
-    astro_objects = get_astrometry_objects(mpc_numbers)
-    reference_ephemerides = get_reference_ephemerides_from_gaia_orbits(mpc_numbers, gaia_asteroids)
-    ellipsoid_parameters = get_ellipsoid_parameters_from_damit(model_ids)
-    diameters = get_asteroid_diameters_from_jpl(mpc_numbers)
-    data_objects = {}
-
-    for mpc in mpc_numbers:
-        data_objects[mpc] = AsteroidData(
-            mpc_number=mpc,
-            astrometry=astro_objects[mpc],
-            reference_ephemeris=reference_ephemerides[mpc],
-            diameter=diameters[mpc],
-            **ellipsoid_parameters[mpc]
-        )
-
-    return data_objects
-
-
-def get_reference_ephemerides_from_gaia_orbits(mpc_numbers: list, gaia_asteroids):
-    """Get reference ephemerides for asteroids from Gaia-derived orbit data"""
-
-    config = DynamicsConfig() # Default config used
-
-    ref_ephemeris = {} # Keys are mpc numbers of asteroids, values are ephemeris as dicts
-
-    for mpc in mpc_numbers:
-        ref_epoch, ref_state = gaia_asteroids.get_state_for_mpc(mpc)
-        ref_ephemeris[mpc] = generate_reference_ephemeris_from_propagation(
-            config,
-            mpc,
-            ref_epoch,
-            ref_state,
-        )
-
-    return ref_ephemeris
-
-def get_asteroid_diameters_from_jpl(mpc_numbers: list):
-    """Load asteroid diameters from JPL SBDB"""
-    # Retrieve with sleep in between to avoid overloading server
-    def retrieve_with_sleep(mpc, sleep_time):
-        time.sleep(sleep_time)
-        return load_asteroid_diameter(mpc)
-
-    return {mpc: retrieve_with_sleep(mpc, 1) for mpc in mpc_numbers}
-
-
-def get_ellipsoid_parameters_from_damit(model_ids: dict):
-    """Load ellipsoid parameters from Damit"""
-    ellipsoid_parameters = {}
-    for mpc, model in model_ids.items():
-        model = DamitModel(mpc_number=mpc, model_id=model)
-        ellipsoid_parameters[mpc] = model.params()
-
-    return ellipsoid_parameters
+    return mpc_numbers_with_models, models
 
 
 def plot_residual_histograms(
@@ -169,56 +114,61 @@ def plot_residual_histograms(
 
 if __name__ == "__main__":
 
-    plot_residual_histograms()
-    plt.show()
-    # # Load Gaia reference orbit data
-    # print('Loading orbit data from Gaia archive...')
-    # archive_path = Path.cwd() / 'data' / 'SsoSource' / 'gaia_source.parquet'
-    # gaia_asteroids = GaiaAsteroids.load_from_local_archive(archive_path)
-    #
-    # print('Selecting test cases...')
+    # plot_residual_histograms()
+    # plt.show()
+    # Load Gaia reference orbit data
+    print('Loading orbit data from Gaia archive...')
+    archive_path = Path.cwd() / 'data' / 'SsoSource' / 'gaia_source.parquet'
+    gaia_asteroids = GaiaAsteroids.load_from_local_archive(archive_path)
+
+    print('Selecting test cases...')
     # damit_models = get_damit_best_models(gaia_asteroids)
     # test_cases = list(damit_models.keys())
-    # print(f'Test cases: {test_cases}')
-    #
-    # print('Fetching estimation input data...')
-    # asteroid_data = get_asteroid_data(test_cases, damit_models, gaia_asteroids)
-    #
-    # inputs = []
-    # for mpc in test_cases:
-    #
-    #     for photocenter_model in [None, 'spherical', 'ellipsoidal']:
-    #         inputs += [(
-    #             EstimationConfig(photocenter_model=photocenter_model),
-    #             asteroid_data[mpc],
-    #     )]
-    #
-    #
-    # print(f'Number of estimations to run: {len(inputs)}')
-    #
-    # # Set up output directory
-    # output_dir = Path.cwd() / 'output' / 'photocenter_analysis'
-    # output_dir.mkdir(parents=True, exist_ok=True)
-    # dir_not_empty = len([f for f in output_dir.iterdir()]) > 0
-    # if dir_not_empty:
-    #     raise RuntimeError('Output directory contains files')
-    #
-    # num_cores = multiprocessing.cpu_count() - 2
-    #
-    # print('Starting multiprocessing')
-    # start_time = time.time()
-    #
-    # multiprocessing.set_start_method('spawn')
-    # with multiprocessing.Pool(processes=num_cores) as pool:
-    #
-    #     for output in pool.imap_unordered(do_estimation, inputs):
-    #
-    #         if output is None:
-    #             continue
-    #
-    #         results, file_name = output
-    #
-    #         results.save(output_dir / file_name)
-    #
-    # end_time = time.time()
-    # print(f'Total elapsed time {end_time - start_time} seconds')
+    test_cases, damit_models = get_test_cases_random_sample(gaia_asteroids)
+    print(f'N.o. test cases: {len(test_cases)}')
+
+    print('Fetching estimation input data...')
+    asteroid_data = collect_asteroid_data_objects(
+        test_cases,
+        gaia_asteroids,
+        load_shape_models=damit_models
+    )
+
+    inputs = []
+    for mpc in test_cases:
+
+        for photocenter_model in [None, 'spherical', 'ellipsoidal']:
+            inputs += [(
+                EstimationConfig(photocenter_model=photocenter_model),
+                asteroid_data[mpc],
+        )]
+
+
+    print(f'Number of estimations to run: {len(inputs)}')
+
+    # Set up output directory
+    output_dir = Path.cwd() / 'output' / 'photocenter_analysis_random'
+    output_dir.mkdir(parents=True, exist_ok=True)
+    dir_not_empty = len([f for f in output_dir.iterdir()]) > 0
+    if dir_not_empty:
+        raise RuntimeError('Output directory contains files')
+
+    num_cores = multiprocessing.cpu_count() - 2
+
+    print('Starting multiprocessing')
+    start_time = time.time()
+
+    multiprocessing.set_start_method('spawn')
+    with multiprocessing.Pool(processes=num_cores) as pool:
+
+        for output in pool.imap_unordered(do_estimation, inputs):
+
+            if output is None:
+                continue
+
+            results, file_name = output
+
+            results.save(output_dir / file_name)
+
+    end_time = time.time()
+    print(f'Total elapsed time {end_time - start_time} seconds')
