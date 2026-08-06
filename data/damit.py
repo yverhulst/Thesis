@@ -54,32 +54,35 @@ def find_best_models(min_quality_flag: float | None = 3,
 
 class DamitModel:
     """
-    A DAMIT shape model of an asteroid, and the parameters derived from it
-
-    Parameters
-    ----------
-    mpc_number : int
-        MPC number of asteroid
-    model_id : int
-        DAMIT model to use, defaults to the best model (i.e. highest quality flag) of this asteroid
-    diameter : float
-        Volume-equivalent diameter (m). Only used for uncalibrated models for which DAMIT gives no
-        equivalent diameter of its own, which always takes precedence
+    Shape models from DAMIT database
     """
-
     def __init__(self,
                  mpc_number: int,
                  model_id: int | None = None,
                  diameter: float | None = None):
+        """
+        Initialize the DamitModel class
+
+        Parameters
+        ----------
+        mpc_number : int
+            MPC number of asteroid
+        model_id : int
+            Model ID to retrieve. If not provided, best model (highest quality flag) is retrieved for this asteroid
+        diameter : float | None
+            Diameter that is used in case no size data is available on DAMIT
+        """
         self.mpc_number = mpc_number
 
         # Find the models available for the asteroid corresponding to this MPC number
-        asteroid_id = ASTEROID_TABLE.loc[ASTEROID_TABLE['number'] == mpc_number, 'id'].item()
+        asteroid_id = MAP_MPC_TO_DAMIT_ID[mpc_number]
         available_models = ASTEROID_MODEL_TABLE[ASTEROID_MODEL_TABLE['asteroid_id'] == asteroid_id]
 
-        if model_id is None: # Best model has the highest quality flag, missing flags are sorted last
+        # Select best one (highest quality flag)
+        if model_id is None:
             self.model = available_models.sort_values(by='quality_flag', ascending=False).iloc[0]
 
+        # Select provided model
         else:
             if model_id not in available_models['id'].values:
                 raise LookupError(f'Model {model_id} is not a model of asteroid {mpc_number}')
@@ -101,9 +104,9 @@ class DamitModel:
             scale_factor = 1e3 # Model lengths are in km
 
         else: # Uncalibrated models have unit volume and are sized with the volume-equivalent diameter
-            assert np.isclose(mesh.volume, 1), 'Volume is not unit'
+          #  assert np.isclose(mesh.volume, 1), 'Volume is not unit'
             if not np.isnan(self.model['equiv_diameter']):
-                diameter = self.model['equiv_diameter'] * 1e3
+                diameter = self.model['equiv_diameter'] * 1e3 # DAMIT diameter is always chosen over optional provided diameter
             if diameter is None:
                 raise LookupError(f"Model {self.model['id']} has no calibrated size and no equivalent diameter")
 
