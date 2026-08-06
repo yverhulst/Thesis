@@ -2,7 +2,7 @@ import numpy as np
 from tudatpy.data.gaia import GaiaAsteroids, GaiaAstrometry
 from pathlib import Path
 from data.damit import DamitModel
-from data.jpl import load_asteroid_diameter
+from data.jpl import load_diameter
 from simulations import AsteroidData
 from simulations.propagation import generate_reference_ephemeris_from_propagation
 from simulations.config import DynamicsConfig
@@ -64,11 +64,7 @@ def collect_asteroid_data_objects(
             )
 
             # Diameter from JPL
-            try:
-                diameter = load_asteroid_diameter(mpc, raise_on_missing_data=True)
-            except Exception: # Server timeout
-                time.sleep(5)
-                diameter = load_asteroid_diameter(mpc, raise_on_missing_data=True)
+            diameter = load_diameter(mpc)
 
             # Ellipsoid data
             if load_shape_models:

@@ -8,7 +8,7 @@ from tudatpy.astro.time_representation import date_time_components_to_epoch
 from tudatpy.dynamics.environment_setup import rotation_model
 from tudatpy.dynamics.environment_setup.ephemeris import tabulated, EphemerisSettings
 from tudatpy.astro.element_conversion import j2000_to_eclipj2000
-from data.jpl import load_asteroid_diameter, load_asteroid_ephemeris
+from data.jpl import load_diameter, load_asteroid_ephemeris
 
 ARCHIVE_DIRECTORY = Path.cwd() / 'data' / 'SsoObservation' / 'gaia_astrometry_archive.parquet'
 GAIA_FIRST_EPOCH = date_time_components_to_epoch(year=2014, month=7, day=26, hour=0, minute=0, seconds=0)
@@ -70,10 +70,9 @@ class AsteroidData:
                 ARCHIVE_DIRECTORY, self.mpc_number
             )
 
-        # Load diameter from JPL if no shape information is given
-        if self.diameter is None and self.semi_axes is None:
-            print('Loading asteroid diameter from JPL SBDB...')
-            self.diameter = load_asteroid_diameter(self.mpc_number, raise_on_missing_data=True)
+        # Load diameter from JPL (local copy)
+        if self.diameter is None:
+            self.diameter = load_diameter(self.mpc_number)
 
         # Load reference ephemeris from Horizons if not provided
         if self.reference_ephemeris is None:
