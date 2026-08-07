@@ -43,12 +43,14 @@ class DynamicsSetup:
     def __init__(self,
                  config: DynamicsConfig,
                  mpc_number: int):
-        """
-        Class that builds the prerequisites for estimation/propagation
+        """Build the prerequisites of the dynamical model for estimation/propagation.
 
-        Args:
-            config (DynamicsConfig): Configuration object containing settings for dynamics
-            mpc_number (int): MPC number of asteroid that is propagated/estimated
+        Parameters
+        ----------
+        config : DynamicsConfig
+            Settings for the dynamics.
+        mpc_number : int
+            MPC number of the asteroid that is propagated/estimated.
         """
         self.config = config
         self.mpc_number = mpc_number
@@ -58,20 +60,14 @@ class DynamicsSetup:
         self._load_perturber_data()
 
     def _load_kernels(self):
-        """
-        Load the JPL DE440 kernels
-        """
+        """Load the JPL DE440 kernels, replacing any kernels that are already loaded."""
         spice.clear_kernels() # Empty kernel pool
 
         for kernel in KERNELS_TO_LOAD:
             spice.load_kernel(str(KERNEL_DIRECTORY / kernel))
 
     def _load_perturber_data(self):
-        """
-        Load perturber asteroid data including names and masses
-        Returns:
-
-        """
+        """Load the perturbing asteroids from the SB441 dataset, with their designations and masses in SI units."""
         # Load into dataframe
         perturbers = pd.read_csv(PERTURBER_FILE,
                                  delimiter=' ',
@@ -84,16 +80,21 @@ class DynamicsSetup:
                                gaia_ephemeris_settings = None,
                                body_reference_ephemeris_settings = None,
                                body_rotation_model_settings = None,):
-        """
-        Build SystemOfBodies object
+        """Build the SystemOfBodies, containing the major bodies, the perturbing asteroids and the estimated asteroid.
 
-        Args:
-            gaia_ephemeris_settings: If given, add Gaia and its ephemeris to bodies
-            body_reference_ephemeris_settings: If given, add reference ephemeris to propagated/estimated body
-            body_rotation_model_settings: If given, add rotation model to propagated/estimated body
+        Parameters
+        ----------
+        gaia_ephemeris_settings : EphemerisSettings, optional
+            If given, added to the Gaia body.
+        body_reference_ephemeris_settings : EphemerisSettings, optional
+            If given, added to the propagated/estimated body.
+        body_rotation_model_settings : RotationModelSettings, optional
+            If given, added to the propagated/estimated body.
 
-        Returns:
-            SystemOfBodies: SystemOfBodies object
+        Returns
+        -------
+        SystemOfBodies
+            Bodies making up the dynamical model.
         """
         # Planets, pluto and moon
         main_bodies = [
@@ -246,16 +247,26 @@ class DynamicsSetup:
                                   initial_time,
                                   termination_condition,
                                   variational_equations: bool = False):
-        """
-        Build the propagator settings
+        """Build the translational propagator settings, with the accelerations and integrator set by the config.
 
-        Args:
-            bodies:
-            variational_equations (bool): Whether variational equations are propagated alongside the state,
-                which changes the shape of the state to which step size control is applied.
+        Parameters
+        ----------
+        bodies : SystemOfBodies
+            Bodies making up the dynamical model.
+        initial_state : np.ndarray
+            State vector at the initial time (barycentric J2000).
+        initial_time : float
+            Epoch corresponding to the initial state.
+        termination_condition : PropagationTerminationSettings
+            Condition on which the propagation is terminated.
+        variational_equations : bool, optional
+            Whether variational equations are propagated alongside the state, which changes the shape of the state
+            to which step size control is applied, by default False.
 
-        Returns:
-
+        Returns
+        -------
+        TranslationalStatePropagatorSettings
+            Settings defining the propagation.
         """
         central_bodies = [self.global_frame_origin]
         bodies_to_propagate = [str(self.mpc_number)]
@@ -363,16 +374,17 @@ class EstimationSetup:
     def __init__(self,
                  config: EstimationConfig,
                  asteroid: AsteroidData):
-        """
-        Class that builds the prerequisites for an estimation run. The dynamical model is built by the DynamicsSetup
-        object held by this class.
+        """Build the prerequisites for an estimation run, with the dynamical model built by the held DynamicsSetup.
 
-        The observations are filtered to the configured observational arc on construction, so that every building block
-        returned by this class is consistent with the same set of observations.
+        The observations are filtered (in-place) to the configured observational arc on construction, so that every
+        building block returned by this class is consistent with the same set of observations.
 
-        Args:
-            config (EstimationConfig): Configuration object containing settings for the estimation
-            asteroid (AsteroidData): Data of the asteroid that is estimated
+        Parameters
+        ----------
+        config : EstimationConfig
+            Settings for the estimation.
+        asteroid : AsteroidData
+            Data of the asteroid that is estimated.
         """
         self.config = config
         self.asteroid = asteroid
@@ -387,11 +399,12 @@ class EstimationSetup:
         )
 
     def build_bodies(self):
-        """
-        Build the SystemOfBodies, with Gaia and the estimated asteroid added to the dynamical model
+        """Build the SystemOfBodies, adding Gaia and the reference ephemeris and rotation model of the asteroid.
 
-        Returns:
-            SystemOfBodies: SystemOfBodies object
+        Returns
+        -------
+        SystemOfBodies
+            Bodies making up the dynamical model.
         """
         reference_ephemeris_settings = environment_setup.ephemeris.tabulated(
             self.asteroid.reference_ephemeris, 'SSB', 'J2000'
@@ -428,15 +441,18 @@ class EstimationSetup:
 
     def build_propagator_settings(self,
                                   bodies):
-        """
-        Build the propagator settings, propagating non-sequentially from the estimation epoch to both ends of the
+        """Build the propagator settings, propagating non-sequentially from the estimation epoch to both ends of the
         observational arc (plus a buffer). The initial guess is taken from the reference ephemeris of the asteroid.
 
-        Args:
-            bodies: SystemOfBodies object
+        Parameters
+        ----------
+        bodies : SystemOfBodies
+            Bodies making up the dynamical model.
 
-        Returns:
-            PropagatorSettings
+        Returns
+        -------
+        TranslationalStatePropagatorSettings
+            Settings defining the propagation.
         """
         initial_state_guess = bodies.get(str(self.asteroid.mpc_number)).ephemeris.cartesian_state(self.estimation_epoch)
 
@@ -457,15 +473,19 @@ class EstimationSetup:
     def build_parameters(self,
                          propagator_settings,
                          bodies):
-        """
-        Set up the parameters to estimate
+        """Set up the parameters to estimate.
 
-        Args:
-            propagator_settings: propagator settings object
-            bodies: SystemOfBodies object
+        Parameters
+        ----------
+        propagator_settings : TranslationalStatePropagatorSettings
+            Settings defining the propagation.
+        bodies : SystemOfBodies
+            Bodies making up the dynamical model.
 
-        Returns:
-            EstimatableParameterSet
+        Returns
+        -------
+        EstimatableParameterSet
+            Parameters that are estimated.
         """
         # Add initial states
         parameter_settings = parameters_setup.initial_states(
@@ -479,15 +499,18 @@ class EstimationSetup:
 
     def build_observation_collection(self,
                                      bodies):
-        """
-        Correct the Gaia astrometry for the photocenter offset and the relativistic bending of light (in-place), and
-        collect the corrected observations into an observation collection.
+        """Correct the Gaia astrometry for the photocenter offset and the relativistic bending of light (in-place),
+        and collect the corrected observations into an observation collection.
 
-        Args:
-            bodies: SystemOfBodies object
+        Parameters
+        ----------
+        bodies : SystemOfBodies
+            Bodies making up the dynamical model.
 
-        Returns:
-            ObservationCollection
+        Returns
+        -------
+        ObservationCollection
+            Corrected observations, weighted according to the Gaia weighting scheme.
         """
         # Define bodies that exert gravitational light bending
         if self.config.light_bending_bodies == 0:
@@ -511,14 +534,17 @@ class EstimationSetup:
 
     def build_observation_models(self,
                                  observation_collection):
-        """
-        Set up the observation model settings
+        """Set up the angular position observation models, with the light time correction set by the config.
 
-        Args:
-            observation_collection: observation collection object containing the LinkDefinition
+        Parameters
+        ----------
+        observation_collection : ObservationCollection
+            Observations, used to retrieve the LinkDefinition.
 
-        Returns:
-            list[ObservationModelSettings]
+        Returns
+        -------
+        list[ObservationModelSettings]
+            Observation model for each set of link ends.
         """
         observation_settings_list = []
 

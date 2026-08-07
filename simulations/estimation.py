@@ -11,37 +11,47 @@ class Estimation:
     def __init__(self,
                  estimation_configuration: EstimationConfig,
                  asteroid: AsteroidData | int, ):
-        """
-        Wrapper for estimation logic
+        """Wrapper for estimation logic.
 
-        Args
-        ----
+        Parameters
+        ----------
         estimation_configuration : EstimationConfig
-            Configuration dataclass that contains info on how estimation should be done
+            Settings defining how the estimation is done.
         asteroid : AsteroidData | int
-            Dataclass containing all information on the asteroid used in the estimation. If int, data is loaded
-            for this asteroid
+            All information on the asteroid used in the estimation. If an int, the data is loaded for that MPC number.
         """
         self.config = estimation_configuration
-        if isinstance(asteroid, AsteroidData):
-            self.asteroid = asteroid.copy() # AsteroidData is mutated. Copy so that it can be reused
-        else:
-            self.asteroid = AsteroidData(mpc_number=asteroid)
+        self._asteroid = asteroid if isinstance(asteroid, AsteroidData) else AsteroidData(asteroid)
 
         # Initialize post-run variables
         self._state_transition_interface = None # Necessary for covariance propagation
         self.results = None
 
-    @property
-    def mpc_number(self):
-        """MPC number of the estimated asteroid"""
-        return self.asteroid.mpc_number
 
+    def run_estimation(self,
+                       verbose = True) -> EstimationResults:
+        """Performs estimation using the provided configuration and asteroid dataset. Return is an estimationResults
+        object containing all relevant estimation results. The AsteroidData object is copied upon running because
+        it is mutated during setup (filtering + correcting). Corrected/filtered astrometry saved on EstimationResults.
 
-    def run_estimation(self, ) -> EstimationResults:
-        """Perform estimation and return results"""
+        Parameters
+        ----------
+        verbose : bool, optional
+            Whether to print the progress of the estimation, by default True.
+
+        Returns
+        -------
+        EstimationResults
+            Results of the estimation, also stored on this instance.
+        """
+        # Copy instance of asteroid data because it is mutated during setup
+        asteroid_data = self._asteroid.copy()
+
+        print_ = print if verbose else lambda *a, **k: None
+
         # Build the estimation prerequisites (filters the observations to the configured arc)
-        setup = EstimationSetup(self.config, self.asteroid)
+        print_('Building environment, propagator settings, observation models...')
+        setup = EstimationSetup(self.config, asteroid_data)
 
         bodies = setup.build_bodies()
         propagator_settings = setup.build_propagator_settings(bodies)
@@ -49,7 +59,11 @@ class Estimation:
         observation_collection = setup.build_observation_collection(bodies)
         observation_model_settings = setup.build_observation_models(observation_collection)
 
+        mpc_number = asteroid_data.mpc_number
+        observation_covariance = asteroid_data.astrometry.get_observation_covariance_matrix(mpc_number)
+
         # Perform estimation
+        print_('Building estimators...')
         tudat_estimator = estimation_analysis.Estimator(
             bodies=bodies,
             estimated_parameters=parameters_to_estimate,
@@ -60,39 +74,46 @@ class Estimation:
         estimator = EstimatorWithOutlierRejection(
             tudat_estimator = tudat_estimator,
             observation_collection=observation_collection,
-            measurement_covariance_matrix=self.asteroid.astrometry.get_observation_covariance_matrix(self.mpc_number),
+            measurement_covariance_matrix=observation_covariance,
             chi2_rej=self.config.chi2_rejection,
             chi2_rec=self.config.chi2_recovery,
             iterations=self.config.maximum_iterations,
             starting_tolerance = self.config.outlier_rejection_start_tol
         )
-        print('Starting estimation...\n')
+        print_('Starting estimation...\n')
         pod_output = estimator.perform_estimation()
-        print('\nFinished estimation')
+        print_('\nFinished estimation')
 
         # Save outputs
         self._state_transition_interface = estimator.estimator.state_transition_interface
-        results = EstimationResults.from_estimation(
-            pod_output, estimator, self.config, self.asteroid, setup.estimation_epoch
+        self.results = EstimationResults.from_estimation(
+            pod_output, estimator, self.config, asteroid_data, setup.estimation_epoch
         )
 
-        return results
+        return self.results
 
     def propagate_covariance(self,
                              epochs: list,
-                             parameter_covariance: np.ndarray):
-        """
-        Propagate covariance matrix to some epoch
+                             parameter_covariance: np.ndarray | None = None):
+        """Propagate a covariance matrix to the given epochs, using the state transition interface of the estimation.
 
-        Args:
-            epochs (list): Output times for covariance
-            parameter_covariance (np.ndarray): Covariance matrix
+        Parameters
+        ----------
+        epochs : list
+            Output times for the covariance.
+        parameter_covariance : np.ndarray, optional
+            Covariance matrix to propagate, by default the covariance of the last estimation run.
 
-        Returns:
-            dict: Covariance matrices
+        Returns
+        -------
+        dict
+            Covariance matrix at each epoch.
         """
         if self._state_transition_interface is None:
             raise RuntimeError('Cannot propagate covariance matrix, no estimation performed.')
+
+        if parameter_covariance is None:
+            parameter_covariance = self.results.parameter_covariance
 
         covariance_history = estimation_analysis.propagate_covariance(
             parameter_covariance,self._state_transition_interface, epochs
