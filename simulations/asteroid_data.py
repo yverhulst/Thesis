@@ -1,32 +1,15 @@
 """Container for the external asteroid data required to set up an estimation"""
 from dataclasses import dataclass
-import numpy as np
 import copy
 from pathlib import Path
 from tudatpy.data.gaia import GaiaAstrometry
 from tudatpy.astro.time_representation import date_time_components_to_epoch
-from tudatpy.dynamics.environment_setup import rotation_model
-from tudatpy.dynamics.environment_setup.ephemeris import tabulated, EphemerisSettings
-from tudatpy.astro.element_conversion import j2000_to_eclipj2000
 from data.jpl import load_diameter, load_asteroid_ephemeris
 
 ARCHIVE_DIRECTORY = Path.cwd() / 'data' / 'SsoObservation' / 'gaia_astrometry_archive.parquet'
 GAIA_FIRST_EPOCH = date_time_components_to_epoch(year=2014, month=7, day=26, hour=0, minute=0, seconds=0)
 GAIA_LAST_EPOCH = date_time_components_to_epoch(year=2020, month=1, day=20, hour=0, minute=0, seconds=0)
 EPHEMERIS_MARGIN = 30*86400
-
-# Rotation matrices
-def _rotation_y(angle: float) -> np.ndarray:
-    """Anti-clockwise rotation of vector around Y-axis"""
-    c, s = np.cos(angle), np.sin(angle)
-    rot_y = np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])
-    return rot_y
-
-def _rotation_z(angle: float) -> np.ndarray:
-    """Anti-clockwise rotation of vector around Z-axis"""
-    c, s = np.cos(angle), np.sin(angle)
-    rot_z = np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
-    return rot_z
 
 
 @dataclass
@@ -101,27 +84,3 @@ class AsteroidData:
         if any(param is None for param in ellipsoid_params) \
                 and not all(param is None for param in ellipsoid_params):
             raise AttributeError('Missing asteroid ellipsoidal parameters')
-
-
-    def ephemeris_settings(self) -> EphemerisSettings:
-        """Get ephemeris as tabulated ephemeris settings"""
-        return tabulated(self.reference_ephemeris, 'SSB', 'J2000')
-
-    def rotation_model_settings(self):
-        """Generate a rotation model for this asteroid from given ellipsoidal and rotational parameters"""
-        if self.rotation_period is None:
-            return None
-
-        # Initial orientation (follows defnition of DAMIT documenation)
-        initial_orientation = (_rotation_z(self.initial_rotation_angle).T
-                               @_rotation_y(np.pi / 2 - self.pole_latitude).T
-                               @_rotation_z(self.pole_longitude).T
-                               @ j2000_to_eclipj2000()) # Because inertial frame is always J2000
-
-        return rotation_model.simple( # Note: YORP neglected in this simple rotation model
-            base_frame='J2000',
-            target_frame=f'body_fixed_frame_{self.mpc_number}',
-            initial_orientation=initial_orientation,
-            initial_time=self.initial_rotation_epoch,
-            rotation_rate=2 * np.pi / self.rotation_period,
-        )

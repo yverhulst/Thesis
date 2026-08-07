@@ -393,10 +393,37 @@ class EstimationSetup:
         Returns:
             SystemOfBodies: SystemOfBodies object
         """
+        reference_ephemeris_settings = environment_setup.ephemeris.tabulated(
+            self.asteroid.reference_ephemeris, 'SSB', 'J2000'
+        )
+
+        # Build the rotation model from the rotational parameters, if the asteroid has them
+        rotation_model_settings = None
+        if self.asteroid.rotation_period is not None:
+
+            # Anti-clockwise rotation of a vector around the Y- and Z-axis
+            rotation_y = lambda a: np.array([[np.cos(a), 0, np.sin(a)], [0, 1, 0], [-np.sin(a), 0, np.cos(a)]])
+            rotation_z = lambda a: np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]])
+
+            # Initial orientation (follows defnition of DAMIT documenation)
+            initial_orientation = (rotation_z(self.asteroid.initial_rotation_angle).T
+                                   @ rotation_y(np.pi / 2 - self.asteroid.pole_latitude).T
+                                   @ rotation_z(self.asteroid.pole_longitude).T
+                                   @ j2000_to_eclipj2000()) # Because inertial frame is always J2000
+
+            # Note: YORP neglected in this simple rotation model
+            rotation_model_settings = environment_setup.rotation_model.simple(
+                base_frame='J2000',
+                target_frame=f'body_fixed_frame_{self.asteroid.mpc_number}',
+                initial_orientation=initial_orientation,
+                initial_time=self.asteroid.initial_rotation_epoch,
+                rotation_rate=2 * np.pi / self.asteroid.rotation_period,
+            )
+
         return self.dynamics.build_system_of_bodies(
             self.asteroid.astrometry.get_gaia_ephemeris(self.config.gaia_geocentric),
-            self.asteroid.ephemeris_settings(),
-            self.asteroid.rotation_model_settings(),
+            reference_ephemeris_settings,
+            rotation_model_settings,
         )
 
     def build_propagator_settings(self,
