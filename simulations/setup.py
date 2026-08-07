@@ -8,13 +8,15 @@ from tudatpy.dynamics.propagation_setup.integrator import (CoefficientSets,
                                                            runge_kutta_variable_step,
                                                            adams_bashforth_moulton,
                                                            step_size_validation)
+from tudatpy.dynamics import parameters_setup
+from tudatpy.estimation import observable_models_setup
 import numpy as np
 import pandas as pd
 from pathlib import Path
 from tudatpy.astro.element_conversion import j2000_to_eclipj2000
 from tudatpy.interface import spice
-from simulations.config import DynamicsConfig, Integrator, FixedRKF, VariableRKF, ABM
-from tudatpy.data.sbdb import SBDBquery
+from simulations.config import DynamicsConfig, EstimationConfig, Integrator, FixedRKF, VariableRKF, ABM
+from simulations.asteroid_data import AsteroidData
 from tudatpy.astro.time_representation import DateTime
 from tudatpy.math.interpolators import lagrange_interpolation, LagrangeInterpolatorBoundaryHandling, BoundaryInterpolationType
 
@@ -36,7 +38,7 @@ KERNEL_DIRECTORY = Path.cwd() /'data'/'ephemerides'
 PERTURBER_FILE =  Path.cwd() /'data'/'ephemerides' / 'sb441gm.txt'
 SUN_J2 = 2e-7 # source: Rozelot et al. 2017
 
-class DynamicsBuilder:
+class DynamicsSetup:
 
     def __init__(self,
                  config: DynamicsConfig,
@@ -59,6 +61,8 @@ class DynamicsBuilder:
         """
         Load the JPL DE440 kernels
         """
+        spice.clear_kernels() # Empty kernel pool
+
         for kernel in KERNELS_TO_LOAD:
             spice.load_kernel(str(KERNEL_DIRECTORY / kernel))
 
@@ -352,4 +356,177 @@ class DynamicsBuilder:
         )
 
         return propagator_settings
+
+
+class EstimationSetup:
+
+    def __init__(self,
+                 config: EstimationConfig,
+                 asteroid: AsteroidData):
+        """
+        Class that builds the prerequisites for an estimation run. The dynamical model is built by the DynamicsSetup
+        object held by this class.
+
+        The observations are filtered to the configured observational arc on construction, so that every building block
+        returned by this class is consistent with the same set of observations.
+
+        Args:
+            config (EstimationConfig): Configuration object containing settings for the estimation
+            asteroid (AsteroidData): Data of the asteroid that is estimated
+        """
+        self.config = config
+        self.asteroid = asteroid
+        self.dynamics = DynamicsSetup(config.dynamics, asteroid.mpc_number)
+
+        # State is estimated halfway across the observational arc
+        self.estimation_epoch = (config.observation_start + config.observation_end) / 2
+
+        self.asteroid.astrometry.filter(
+            epoch_start = config.observation_start,
+            epoch_end = config.observation_end,
+        )
+
+    def build_bodies(self):
+        """
+        Build the SystemOfBodies, with Gaia and the estimated asteroid added to the dynamical model
+
+        Returns:
+            SystemOfBodies: SystemOfBodies object
+        """
+        return self.dynamics.build_system_of_bodies(
+            self.asteroid.astrometry.get_gaia_ephemeris(self.config.gaia_geocentric),
+            self.asteroid.ephemeris_settings(),
+            self.asteroid.rotation_model_settings(),
+        )
+
+    def build_propagator_settings(self,
+                                  bodies):
+        """
+        Build the propagator settings, propagating non-sequentially from the estimation epoch to both ends of the
+        observational arc (plus a buffer). The initial guess is taken from the reference ephemeris of the asteroid.
+
+        Args:
+            bodies: SystemOfBodies object
+
+        Returns:
+            PropagatorSettings
+        """
+        initial_state_guess = bodies.get(str(self.asteroid.mpc_number)).ephemeris.cartesian_state(self.estimation_epoch)
+
+        termination_forward = propagation_setup.propagator.time_termination(
+            self.config.observation_end + self.config.buffer_time
+        )
+        termination_backward = propagation_setup.propagator.time_termination(
+            self.config.observation_start - self.config.buffer_time
+        )
+        termination_condition = propagation_setup.propagator.non_sequential_termination(
+            termination_forward, termination_backward
+        )
+
+        return self.dynamics.build_propagator_settings(
+            bodies, initial_state_guess, self.estimation_epoch, termination_condition, variational_equations=True
+        )
+
+    def build_parameters(self,
+                         propagator_settings,
+                         bodies):
+        """
+        Set up the parameters to estimate
+
+        Args:
+            propagator_settings: propagator settings object
+            bodies: SystemOfBodies object
+
+        Returns:
+            EstimatableParameterSet
+        """
+        # Add initial states
+        parameter_settings = parameters_setup.initial_states(
+            propagator_settings, bodies
+        )
+        # TODO: add other estimatable parameters
+        parameters_to_estimate = parameters_setup.create_parameter_set(
+            parameter_settings, bodies, propagator_settings
+        )
+        return parameters_to_estimate
+
+    def build_observation_collection(self,
+                                     bodies):
+        """
+        Correct the Gaia astrometry for the photocenter offset and the relativistic bending of light (in-place), and
+        collect the corrected observations into an observation collection.
+
+        Args:
+            bodies: SystemOfBodies object
+
+        Returns:
+            ObservationCollection
+        """
+        # Define bodies that exert gravitational light bending
+        if self.config.light_bending_bodies == 0:
+            light_bending_bodies = []
+        elif self.config.light_bending_bodies == 1:
+            light_bending_bodies = ['Sun']
+        else:
+            light_bending_bodies = ['Sun', 'Mercury', 'Venus', 'Earth', 'Moon', 'Mars','Jupiter','Saturn','Uranus',
+                                    'Neptune','Pluto']
+
+        mpc_number = self.asteroid.mpc_number
+        self.asteroid.astrometry.correct_observations(
+            bodies = bodies,
+            light_deflection_bodies = light_bending_bodies,
+            photocenter_correction_model = self.config.photocenter_model,
+            diameters = {mpc_number : self.asteroid.diameter} if self.asteroid.diameter else None,
+            ellipsoid_semi_axes = {mpc_number : self.asteroid.semi_axes} if self.asteroid.semi_axes else None,
+        )
+
+        return self.asteroid.astrometry.to_observation_collection(bodies)
+
+    def build_observation_models(self,
+                                 observation_collection):
+        """
+        Set up the observation model settings
+
+        Args:
+            observation_collection: observation collection object containing the LinkDefinition
+
+        Returns:
+            list[ObservationModelSettings]
+        """
+        observation_settings_list = []
+
+        # Retrieve link definition from observation collection
+        link_list = list(
+            observation_collection.get_link_definitions_for_observables(
+                observable_type=observable_models_setup.model_settings.angular_position_type
+            )
+        )
+
+        # Apply light time correction
+        light_time_correction_settings = []
+        if self.config.light_time_correction_bodies == 0:
+            bodies = ['Sun']
+        else:
+            bodies = ['Sun','Mercury','Venus','Earth','Moon','Mars','Jupiter','Saturn','Uranus','Neptune','Pluto']
+
+        if self.config.light_time_correction_type == 1:
+            light_time_correction_settings.append(
+                observable_models_setup.light_time_corrections.first_order_relativistic_light_time_correction(
+                    perturbing_bodies = bodies
+                )
+            )
+        if self.config.light_time_correction_type == 2:
+            light_time_correction_settings.append(
+                observable_models_setup.light_time_corrections.approximated_second_order_relativistic_light_time_correction(
+                    perturbing_bodies = bodies
+                )
+            )
+
+        # Create list of observation model settings
+        for link in link_list:
+            observation_settings_list.append(
+                observable_models_setup.model_settings.angular_position(
+                    link_ends = link, light_time_correction_settings=light_time_correction_settings )
+            )
+        return observation_settings_list
 

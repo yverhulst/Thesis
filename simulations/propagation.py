@@ -1,4 +1,4 @@
-from simulations.helpers import DynamicsBuilder
+from simulations.setup import DynamicsSetup
 from simulations.config import DynamicsConfig
 from tudatpy.dynamics import propagation_setup, simulator
 from tudatpy.util import result2array
@@ -41,13 +41,13 @@ class Propagation:
         Returns:
             dict: State history
         """
-        builder = DynamicsBuilder(self.config, self.mpc_number)
+        dynamics = DynamicsSetup(self.config, self.mpc_number)
 
         # Build bodies
-        bodies = builder.build_system_of_bodies()
+        bodies = dynamics.build_system_of_bodies()
 
         # Build propagator settings
-        propagation_settings = builder.build_propagator_settings(
+        propagation_settings = dynamics.build_propagator_settings(
             bodies,
             initial_state,
             initial_time,
@@ -83,10 +83,10 @@ class Propagation:
         if not (termination_time_backward < initial_time < termination_time_forward):
             raise ValueError('Initial time must be between termination times for non-sequential propagation')
 
-        builder = DynamicsBuilder(self.config, self.mpc_number)
+        dynamics = DynamicsSetup(self.config, self.mpc_number)
 
         # Build bodies
-        bodies = builder.build_system_of_bodies()
+        bodies = dynamics.build_system_of_bodies()
 
         # Build propagation settings
         termination_condition_forwards = propagation_setup.propagator.time_termination(termination_time_forward,
@@ -97,7 +97,7 @@ class Propagation:
             termination_condition_forwards,
             termination_condition_backwards,
         )
-        propagation_settings = builder.build_propagator_settings(
+        propagation_settings = dynamics.build_propagator_settings(
             bodies,
             initial_state,
             initial_time,
