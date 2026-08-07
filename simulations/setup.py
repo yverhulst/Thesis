@@ -390,14 +390,6 @@ class EstimationSetup:
         self.asteroid = asteroid
         self.dynamics = DynamicsSetup(config.dynamics, asteroid.mpc_number)
 
-        # State is estimated halfway across the observational arc
-        self.estimation_epoch = (config.observation_start + config.observation_end) / 2
-
-        self.asteroid.astrometry.filter(
-            epoch_start = config.observation_start,
-            epoch_end = config.observation_end,
-        )
-
     def build_bodies(self):
         """Build the SystemOfBodies, adding Gaia and the reference ephemeris and rotation model of the asteroid.
 
@@ -454,7 +446,8 @@ class EstimationSetup:
         TranslationalStatePropagatorSettings
             Settings defining the propagation.
         """
-        initial_state_guess = bodies.get(str(self.asteroid.mpc_number)).ephemeris.cartesian_state(self.estimation_epoch)
+        initial_state_guess = bodies.get(str(self.asteroid.mpc_number)).ephemeris.cartesian_state(
+            self.config.estimation_epoch)
 
         termination_forward = propagation_setup.propagator.time_termination(
             self.config.observation_end + self.config.buffer_time
@@ -467,7 +460,7 @@ class EstimationSetup:
         )
 
         return self.dynamics.build_propagator_settings(
-            bodies, initial_state_guess, self.estimation_epoch, termination_condition, variational_equations=True
+            bodies, initial_state_guess, self.config.estimation_epoch, termination_condition, variational_equations=True
         )
 
     def build_parameters(self,
@@ -512,6 +505,12 @@ class EstimationSetup:
         ObservationCollection
             Corrected observations, weighted according to the Gaia weighting scheme.
         """
+        # Filter by epochs
+        self.asteroid.astrometry.filter(
+            epoch_start = self.config.observation_start,
+            epoch_end = self.config.observation_end,
+        )
+
         # Define bodies that exert gravitational light bending
         if self.config.light_bending_bodies == 0:
             light_bending_bodies = []
