@@ -79,6 +79,9 @@ class DamitModel:
         asteroid_id = MAP_MPC_TO_DAMIT_ID[mpc_number]
         available_models = ASTEROID_MODEL_TABLE[ASTEROID_MODEL_TABLE['asteroid_id'] == asteroid_id]
 
+        if available_models.empty:
+            raise LookupError(f'No models available for asteroid {mpc_number}')
+
         # Select best one (highest quality flag)
         if model_id is None:
             self.model = available_models.sort_values(by='quality_flag', ascending=False).iloc[0]
