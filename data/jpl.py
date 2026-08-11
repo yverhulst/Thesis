@@ -92,7 +92,9 @@ def load_asteroid_ephemeris(mpc_number : int | str,
 #     sbdb_data.to_parquet('sbdb.parquet')
 
 
-def load_diameter(mpc_number : int,):
+def load_diameter(mpc_number : int,
+                  magnitude_fallback: bool = True,
+                  raise_on_missing_data: bool = True) -> float:
     """
     Load diameter from JPL SBDB by asteroid's MPC
 
@@ -102,6 +104,10 @@ def load_diameter(mpc_number : int,):
     ----------
     mpc_number : int
         MPC number
+    magnitude_fallback : bool, optional
+        If true and no diameter is available, use magnitude to make an estimate
+    raise_on_missing_data : bool, optional
+        Raise if no diameter can be found
 
     Returns
     -------
@@ -109,5 +115,13 @@ def load_diameter(mpc_number : int,):
         Diameter in meters
     """
     diameter = SBDB.loc[SBDB['pdes'] == mpc_number, 'diameter'].item() # in KM
+
+    if np.isnan(diameter) and magnitude_fallback:
+        abs_magnitude = SBDB.loc[SBDB['pdes'] == mpc_number, 'H'].item()
+        diameter = 1329 / np.sqrt(0.125) * 10 ** (-0.2 * abs_magnitude)  # KM
+
+    if np.isnan(diameter) and raise_on_missing_data:
+        raise LookupError('No diameter data in JPL SBDB')
+
     return diameter * 1e3
 
