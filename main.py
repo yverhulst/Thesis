@@ -8,11 +8,11 @@ import matplotlib.pyplot as plt
 import pandas as pd
 import time
 from simulations.config import ABM
-
+from simulations.asteroid_data import AsteroidData
 
 start = time.time()
 config = EstimationConfig()
-est = Estimation(config, 779)
+est = Estimation(config, 3557)
 results = est.run_estimation()
 end = time.time()
 print('Time',end - start)
