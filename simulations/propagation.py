@@ -24,19 +24,25 @@ class Propagation:
 
         # Stored after propagation
         self.propagation_results = None
+        self.bodies = None
 
     def propagate(self,
                   initial_time: float,
                   initial_state: np.ndarray,
                   termination_time: float,
+                  termination_time_backward: float = None,
                   terminate_exactly_on_time: bool = False) -> dict:
         """
-        Propagate state forwards or backwards in time depending on times given.
+        Propagate state forwards or backwards in time depending on times given. If a backwards termination time is
+        given, the propagation runs non-sequentially: forwards to `termination_time` and backwards to
+        `termination_time_backward`.
 
         Args:
             initial_time (float): Time corresponding to initial state
             initial_state (np.ndarray): Initial state vector (barycentric J2000)
-            termination_time (float): Termination time
+            termination_time (float): Termination time (forwards termination time if propagating non-sequentially)
+            termination_time_backward (float, optional): Backwards termination time for non-sequential propagation
+            terminate_exactly_on_time (bool): Whether to terminate exactly on the termination time(s)
 
         Returns:
             dict: State history
@@ -45,69 +51,31 @@ class Propagation:
 
         # Build bodies
         bodies = dynamics.build_system_of_bodies()
+
+        # Build termination condition
+        termination_condition = propagation_setup.propagator.time_termination(termination_time,
+                                                                              terminate_exactly_on_time)
+        if termination_time_backward is not None:
+            if not (termination_time_backward < initial_time < termination_time):
+                raise ValueError('Initial time must be between termination times for non-sequential propagation')
+            termination_condition = propagation_setup.propagator.non_sequential_termination(
+                termination_condition,
+                propagation_setup.propagator.time_termination(termination_time_backward, terminate_exactly_on_time),
+            )
 
         # Build propagator settings
         propagation_settings = dynamics.build_propagator_settings(
             bodies,
             initial_state,
             initial_time,
-            propagation_setup.propagator.time_termination(termination_time, terminate_exactly_on_time),
+            termination_condition,
         )
 
         # Perform simulation
         dynamics_simulator = simulator.create_dynamics_simulator(bodies, propagation_settings)
         state_history = dynamics_simulator.propagation_results.state_history
         self.propagation_results = dynamics_simulator.propagation_results
-
-        return state_history
-
-
-    def propagate_non_sequentially(self,
-                                   initial_time: float,
-                                   initial_state: np.ndarray,
-                                   termination_time_forward: float,
-                                   termination_time_backward: float,
-                                   terminate_exactly_on_time: bool = False) -> dict:
-        """
-        Propagate forwards and then backwards
-
-        Args:
-            initial_time (float): Time corresponding to initial state
-            initial_state (np.ndarray): Initial state vector (barycentric J2000)
-            termination_time_forward (float): Forwards termination time
-            termination_time_backward (float): Backwards termination time
-
-        Returns:
-            dict: State history
-        """
-        if not (termination_time_backward < initial_time < termination_time_forward):
-            raise ValueError('Initial time must be between termination times for non-sequential propagation')
-
-        dynamics = DynamicsSetup(self.config, self.mpc_number)
-
-        # Build bodies
-        bodies = dynamics.build_system_of_bodies()
-
-        # Build propagation settings
-        termination_condition_forwards = propagation_setup.propagator.time_termination(termination_time_forward,
-                                                                                       terminate_exactly_on_time)
-        termination_condition_backwards = propagation_setup.propagator.time_termination(termination_time_backward,
-                                                                                        terminate_exactly_on_time)
-        termination_condition = propagation_setup.propagator.non_sequential_termination(
-            termination_condition_forwards,
-            termination_condition_backwards,
-        )
-        propagation_settings = dynamics.build_propagator_settings(
-            bodies,
-            initial_state,
-            initial_time,
-            termination_condition
-        )
-
-        # Perform simulation
-        dynamics_simulator = simulator.create_dynamics_simulator(bodies, propagation_settings)
-        state_history = dynamics_simulator.propagation_results.state_history
-        self.propagation_results = dynamics_simulator.propagation_results
+        self.bodies = bodies
 
         return state_history
 
@@ -149,7 +117,7 @@ def generate_reference_ephemeris_from_propagation(config: DynamicsConfig,
     forwards_time = DateTime(2022, 1, 1, 0, 0, 0).epoch()
     backwards_time = DateTime(2014, 1, 1, 0, 0, 0).epoch()
 
-    state_history = prop.propagate_non_sequentially(
+    state_history = prop.propagate(
         reference_epoch, initial_state, forwards_time, backwards_time
     )
 
