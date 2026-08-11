@@ -4,19 +4,42 @@ from pathlib import Path
 from data.damit import DamitModel
 from data.jpl import load_diameter
 from simulations import EstimationInputs
-from simulations.propagation import generate_reference_ephemeris_from_propagation
-from simulations.config import DynamicsConfig
 import matplotlib.pyplot as plt
 from tudatpy.constants import ASTRONOMICAL_UNIT
+from tudatpy.interface import spice
 import time
 
 archive_file_path = Path.cwd()/'data'/'SsoObservation'/'gaia_astrometry_archive.parquet'
+kernel_file_path = Path.cwd()/'data'/'ephemerides'/'de440.bsp'
+
+
+def heliocentric_to_barycentric(epoch: float,
+                                state: np.ndarray) -> np.ndarray:
+    """Shift a heliocentric state vector (J2000), as given by the Gaia archive, to the barycentric frame
+
+    Parameters
+    ----------
+    epoch : float
+        Epoch of the state vector (s since J2000 TDB)
+    state : np.ndarray
+        State vector (heliocentric J2000)
+
+    Returns
+    -------
+    np.ndarray
+        State vector (barycentric J2000)
+    """
+    spice.load_kernel(str(kernel_file_path))
+    sun_state_vector = spice.get_body_cartesian_state_at_epoch(
+        'Sun', 'SSB', 'J2000', 'NONE', epoch
+    )
+    return state + sun_state_vector
+
 
 def collect_asteroid_data_objects(
         mpc_numbers: list,
         gaia_asteroids: GaiaAsteroids,
         load_shape_models: dict,
-        propagation_config: DynamicsConfig = DynamicsConfig(),
 ):
     """
     For some list of MPC numbers collect all asteroid data and organize in dicts
@@ -45,14 +68,9 @@ def collect_asteroid_data_objects(
             # Gaia astrometry
             gaia_astrometry = gaia_astrometry_all.copy_for_mpc(mpc)
 
-            # Reference ephemeris
-            ref_epoch, ref_state = gaia_asteroids.get_state_for_mpc(mpc)
-            reference_ephemeris = generate_reference_ephemeris_from_propagation(
-                propagation_config,
-                mpc,
-                ref_epoch,
-                ref_state,
-            )
+            # Initial state from the Gaia-derived orbit
+            initial_time, initial_state = gaia_asteroids.get_state_for_mpc(mpc)
+            initial_state = heliocentric_to_barycentric(initial_time, initial_state)
 
             # Diameter from JPL
             diameter = load_diameter(mpc)
@@ -67,7 +85,8 @@ def collect_asteroid_data_objects(
             asteroid_data = EstimationInputs(
                 mpc_number=mpc,
                 astrometry=gaia_astrometry,
-                reference_ephemeris=reference_ephemeris,
+                initial_state=initial_state,
+                initial_time=initial_time,
                 diameter=diameter,
                 **ellipsoid_params
             )

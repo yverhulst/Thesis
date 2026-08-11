@@ -152,7 +152,7 @@ class DamitModel:
         return {'semi_axes': [a, b, c], 'principal_axis_offset': offset}
 
     def params(self) -> dict:
-        """Get the rotation and ellipsoid parameters of this model, as keywords for AsteroidData
+        """Get the rotation and ellipsoid parameters of this model, as keywords for EstimationInputs
 
         The offset between the shape model frame and the ellipsoid principal axes is folded into the
         initial rotation angle, so that the body-fixed frame is that of the principal axes.

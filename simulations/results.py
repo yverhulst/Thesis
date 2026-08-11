@@ -40,8 +40,7 @@ class EstimationResults:
                         pod_output,
                         estimator,
                         config,
-                        asteroid,
-                        estimation_epoch: float):
+                        inputs,):
         """
         Build the results object from the raw output of an estimation run
 
@@ -49,10 +48,10 @@ class EstimationResults:
             pod_output: EstimationAnalysisOutput object
             estimator (EstimatorWithOutlierRejection): Estimator that produced the output
             config (EstimationConfig): Configuration used for the estimation
-            asteroid (AsteroidData): Data of the estimated asteroid, holding the observations used in the fit
+            inputs (EstimationInputs): Inputs of the estimated asteroid, holding the observations used in the fit
             estimation_epoch (float): Epoch at which parameters were estimated
         """
-        observation_table = asteroid.astrometry.table
+        observation_table = inputs.astrometry.table
         residuals = pod_output.residual_history[:, 0]  # is 2N x 1 since iterations are handled externally
         residuals = np.reshape(residuals, (-1, 2))  # Reshape into N x 2
         residuals = np.column_stack((observation_table.epoch.to_numpy(), residuals))  # Attach epochs
@@ -72,7 +71,7 @@ class EstimationResults:
 
         # Get metadata
         metadata = {
-            'mpc_number': asteroid.mpc_number,
+            'mpc_number': inputs.mpc_number,
             'rms_al(mas)': rms_al * RAD2MAS,
             'rms_ac(mas)': rms_ac * RAD2MAS,
             'reduced_chi2': red_chi2,
@@ -83,9 +82,9 @@ class EstimationResults:
             'final_propagation_epoch': propagation_epochs[-1],
             'estimation_converged': estimator.converged,
             'iterations_performed': estimator.iterations_performed,
-            'estimation_epoch': estimation_epoch,
-            'asteroid_diameter': asteroid.diameter,
-            'asteroid_semi_axes': asteroid.semi_axes,
+            'estimation_epoch': config.estimation_epoch,
+            'asteroid_diameter': inputs.diameter,
+            'asteroid_semi_axes': inputs.semi_axes,
         }
 
         results = cls(

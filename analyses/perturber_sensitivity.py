@@ -5,11 +5,11 @@ from postprocessing.helpers import state_cart_to_kepler, covariance_cart_to_kepl
 from simulations import EstimationResults
 import time
 from simulations.estimation import Estimation
-from simulations.propagation import generate_reference_ephemeris_from_propagation
 from simulations.config import EstimationConfig
 from simulations.inputs import EstimationInputs
+from analyses.utils import heliocentric_to_barycentric
 from tudatpy.data.gaia import GaiaAsteroids, GaiaAstrometry
-from data.jpl import load_asteroid_diameter
+from data.jpl import load_diameter
 import multiprocessing
 import numpy as np
 from tudatpy.constants import ASTRONOMICAL_UNIT
@@ -44,43 +44,36 @@ def get_asteroid_data(mpc_numbers: list,
                       gaia_asteroids: GaiaAsteroids) -> dict:
     """Pre-load all external asteroid data, so it is loaded once instead of per estimation"""
     astro_objects = get_astrometry_objects(mpc_numbers)
-    reference_ephemerides = get_reference_ephemerides_from_gaia_orbits(mpc_numbers, gaia_asteroids)
+    initial_states = get_initial_states_from_gaia_orbits(mpc_numbers, gaia_asteroids)
     diameters = get_asteroid_diameters_from_jpl(mpc_numbers)
 
     return {
         mpc: EstimationInputs(
             mpc_number=mpc,
             astrometry=astro_objects[mpc],
-            reference_ephemeris=reference_ephemerides[mpc],
+            initial_state=initial_states[mpc][1],
+            initial_time=initial_states[mpc][0],
             diameter=diameters[mpc],
         )
         for mpc in mpc_numbers
     }
 
-def get_reference_ephemerides_from_gaia_orbits(mpc_numbers: list, gaia_asteroids):
-    """Get reference ephemerides for asteroids from Gaia-derived orbit data"""
-
-    config = DynamicsConfig() # Default config used
-
-    ref_ephemeris = {} # Keys are mpc numbers of asteroids, values are ephemeris as dicts
+def get_initial_states_from_gaia_orbits(mpc_numbers: list, gaia_asteroids):
+    """Get initial states for asteroids from Gaia-derived orbit data, as {mpc number: (epoch, barycentric state)}"""
+    initial_states = {}
 
     for mpc in mpc_numbers:
-        ref_epoch, ref_state = gaia_asteroids.get_state_for_mpc(mpc)
-        ref_ephemeris[mpc] = generate_reference_ephemeris_from_propagation(
-            config,
-            mpc,
-            ref_epoch,
-            ref_state,
-        )
+        epoch, state = gaia_asteroids.get_state_for_mpc(mpc)
+        initial_states[mpc] = (epoch, heliocentric_to_barycentric(epoch, state))
 
-    return ref_ephemeris
+    return initial_states
 
 def get_asteroid_diameters_from_jpl(mpc_numbers: list):
     """Load asteroid diameters from JPL SBDB"""
     # Retrieve with sleep in between to avoid overloading server
     def retrieve_with_sleep(mpc, sleep_time):
         time.sleep(sleep_time)
-        return load_asteroid_diameter(mpc)
+        return load_diameter(mpc)
 
     return {mpc: retrieve_with_sleep(mpc, 1) for mpc in mpc_numbers}
 

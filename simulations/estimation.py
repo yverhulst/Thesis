@@ -90,7 +90,7 @@ class Estimation:
         # Save outputs
         self._state_transition_interface = estimator.estimator.state_transition_interface
         self.results = EstimationResults.from_estimation(
-            pod_output, estimator, self.config, inputs, self.config.estimation_epoch
+            pod_output, estimator, self.config, inputs
         )
 
         return self.results

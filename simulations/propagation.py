@@ -1,10 +1,6 @@
 from simulations.setup import DynamicsSetup
 from simulations.config import DynamicsConfig
 from tudatpy.dynamics import propagation_setup, simulator
-from tudatpy.util import result2array
-from tudatpy.interface import spice
-from tudatpy.astro.time_representation import DateTime
-import pandas as pd
 import numpy as np
 
 class Propagation:
@@ -78,47 +74,3 @@ class Propagation:
         self.bodies = bodies
 
         return state_history
-
-
-def generate_reference_ephemeris_from_propagation(config: DynamicsConfig,
-                                                  mpc_number: int,
-                                                  reference_epoch: float,
-                                                  reference_state: np.ndarray) -> dict:
-    """
-    Generate a reference ephemeris for propagation by propagating the state vectors from Gaia DPAC over the FPR
-    observational arc.
-
-    Args:
-        config (DynamicsConfig): Config to use for the propagation
-        mpc_number (int): MPC number of asteroid
-        reference_epoch (float): Epoch corresponding to state vector
-        reference_state (np.ndarray): State vector from Gaia archive (Heliocentric J2000)
-
-    Returns:
-        dict: Ephemeris as state vector history (barycentric J2000)
-    """
-    # Get sun barycentric state at reference epoch
-    spice.clear_kernels()
-    spice.load_kernel('data/ephemerides/de440.bsp')
-    sun_state_vector = spice.get_body_cartesian_state_at_epoch(
-        target_body_name='Sun',
-        observer_body_name='SSB',
-        reference_frame_name='J2000',
-        aberration_corrections='NONE',
-        ephemeris_time=reference_epoch
-    )
-    # Translate heliocentric state to barycentric for propagation
-    initial_state = reference_state + sun_state_vector
-
-    # Perform propagation over the Gaia FPR timespan
-    prop = Propagation(config, mpc_number)
-
-    # Timespan corresponding to FPR data timespan:
-    forwards_time = DateTime(2022, 1, 1, 0, 0, 0).epoch()
-    backwards_time = DateTime(2014, 1, 1, 0, 0, 0).epoch()
-
-    state_history = prop.propagate(
-        reference_epoch, initial_state, forwards_time, backwards_time
-    )
-
-    return state_history
