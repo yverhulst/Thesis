@@ -2,7 +2,7 @@ from tudatpy.estimation import estimation_analysis
 import numpy as np
 from simulations.outlier_rejection import EstimatorWithOutlierRejection
 from simulations.config import EstimationConfig
-from simulations.asteroid_data import AsteroidData
+from simulations.inputs import EstimationInputs
 from simulations.results import EstimationResults
 from simulations.setup import EstimationSetup
 
@@ -10,18 +10,21 @@ class Estimation:
 
     def __init__(self,
                  estimation_configuration: EstimationConfig,
-                 asteroid: AsteroidData | int, ):
+                 estimation_inputs: EstimationInputs | int):
         """Wrapper for estimation logic.
 
         Parameters
         ----------
         estimation_configuration : EstimationConfig
             Settings defining how the estimation is done.
-        asteroid : AsteroidData | int
-            All information on the asteroid used in the estimation. If an int, the data is loaded for that MPC number.
+        estimation_inputs : EstimationInputs | int
+            Consolidated estimation inputs. If int, data is loaded for that asteroid
         """
         self.config = estimation_configuration
-        self._asteroid = asteroid if isinstance(asteroid, AsteroidData) else AsteroidData(asteroid)
+        if isinstance(estimation_inputs, EstimationInputs):
+            self._inputs = estimation_inputs
+        else:
+            self._inputs = EstimationInputs.load_defaults(estimation_inputs)
 
         # Initialize post-run variables
         self._state_transition_interface = None # Necessary for covariance propagation
@@ -31,7 +34,7 @@ class Estimation:
     def run_estimation(self,
                        verbose = True) -> EstimationResults:
         """Performs estimation using the provided configuration and asteroid dataset. Return is an estimationResults
-        object containing all relevant estimation results. The AsteroidData object is copied upon running because
+        object containing all relevant estimation results. The EstimationInputs object is copied upon running because
         it is mutated during setup (filtering + correcting). Corrected/filtered astrometry saved on EstimationResults.
 
         Parameters
@@ -44,23 +47,23 @@ class Estimation:
         EstimationResults
             Results of the estimation, also stored on this instance.
         """
-        # Copy instance of asteroid data because it is mutated during setup
-        asteroid_data = self._asteroid.copy()
+        # Copy instance of estimation inputs because it is mutated during setup
+        inputs = self._inputs.copy()
 
         print_ = print if verbose else lambda *a, **k: None
 
         # Build the estimation prerequisites (filters the observations to the configured arc)
         print_('Building environment, propagator settings, observation models...')
-        setup = EstimationSetup(self.config, asteroid_data)
+        setup = EstimationSetup(self.config, inputs)
 
-        bodies = setup.build_bodies()
+        bodies = setup.build_system_of_bodies()
         propagator_settings = setup.build_propagator_settings(bodies)
         parameters_to_estimate = setup.build_parameters(propagator_settings, bodies)
         observation_collection = setup.build_observation_collection(bodies)
         observation_model_settings = setup.build_observation_models(observation_collection)
 
-        mpc_number = asteroid_data.mpc_number
-        observation_covariance = asteroid_data.astrometry.get_observation_covariance_matrix(mpc_number)
+        mpc_number = inputs.mpc_number
+        observation_covariance = inputs.astrometry.get_observation_covariance_matrix(mpc_number)
 
         # Perform estimation
         print_('Building estimators...')
@@ -87,7 +90,7 @@ class Estimation:
         # Save outputs
         self._state_transition_interface = estimator.estimator.state_transition_interface
         self.results = EstimationResults.from_estimation(
-            pod_output, estimator, self.config, asteroid_data, self.config.estimation_epoch
+            pod_output, estimator, self.config, inputs, self.config.estimation_epoch
         )
 
         return self.results
@@ -95,7 +98,8 @@ class Estimation:
     def propagate_covariance(self,
                              epochs: list,
                              parameter_covariance: np.ndarray | None = None):
-        """Propagate a covariance matrix to the given epochs, using the state transition interface of the estimation.
+        """Propagate a covariance matrix to the given epochs.
+        Must be run after calling run_estimation since a state-transition-interface must be available.
 
         Parameters
         ----------

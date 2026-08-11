@@ -7,7 +7,7 @@ import time
 from simulations.estimation import Estimation
 from simulations.propagation import generate_reference_ephemeris_from_propagation
 from simulations.config import EstimationConfig
-from simulations.asteroid_data import AsteroidData
+from simulations.inputs import EstimationInputs
 from tudatpy.data.gaia import GaiaAsteroids, GaiaAstrometry
 from data.jpl import load_asteroid_diameter
 import multiprocessing
@@ -48,7 +48,7 @@ def get_asteroid_data(mpc_numbers: list,
     diameters = get_asteroid_diameters_from_jpl(mpc_numbers)
 
     return {
-        mpc: AsteroidData(
+        mpc: EstimationInputs(
             mpc_number=mpc,
             astrometry=astro_objects[mpc],
             reference_ephemeris=reference_ephemerides[mpc],

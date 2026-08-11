@@ -106,10 +106,10 @@ class EstimationConfig:
     dynamics: DynamicsConfig = field(default_factory=DynamicsConfig)
 
     # Define observational arc
-    observation_start: float = DateTime(2014, 7, 26, 0, 0, 0).epoch()
+    observation_start: float = DateTime(2014, 7, 26, 0, 0, 0).epoch() # Default: entire Gaia FPR arc
     observation_end: float = DateTime(2020, 1, 20, 0, 0, 0).epoch()
-    buffer_time: float = 6*30*86400 # Propagation time before and after observational arc to prevent interp error
-    estimation_epoch: float = (observation_start + observation_end) / 2
+    buffer_time: float = 6*30*86400 # Propagation time before and after observational arc to prevent interpolation error at observation epochs
+    estimation_epoch: float | None = None
 
     # Photocenter model
     photocenter_model :str | None = 'spherical'
@@ -136,6 +136,9 @@ class EstimationConfig:
 
     def __post_init__(self):
         """Input validation"""
+        if self.estimation_epoch is None: # Estimate halfway across observation arc by default
+            self.estimation_epoch = (self.observation_start + self.observation_end) / 2
+
         input_validation = (
             self.light_bending_bodies in [0,1,2],
             self.light_time_correction_type in [0,1,2],

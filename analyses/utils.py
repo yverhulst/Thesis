@@ -3,7 +3,7 @@ from tudatpy.data.gaia import GaiaAsteroids, GaiaAstrometry
 from pathlib import Path
 from data.damit import DamitModel
 from data.jpl import load_diameter
-from simulations import AsteroidData
+from simulations import EstimationInputs
 from simulations.propagation import generate_reference_ephemeris_from_propagation
 from simulations.config import DynamicsConfig
 import matplotlib.pyplot as plt
@@ -64,7 +64,7 @@ def collect_asteroid_data_objects(
             else:
                 ellipsoid_params = {}
 
-            asteroid_data = AsteroidData(
+            asteroid_data = EstimationInputs(
                 mpc_number=mpc,
                 astrometry=gaia_astrometry,
                 reference_ephemeris=reference_ephemeris,

@@ -1,6 +1,8 @@
 from tudatpy.dynamics import environment_setup
 from tudatpy.dynamics import propagation_setup
 from tudatpy.constants import ASTRONOMICAL_UNIT
+from tudatpy.dynamics.simulator import create_dynamics_simulator
+from tudatpy.dynamics.propagation_setup.propagator import time_termination, non_sequential_termination
 from tudatpy.dynamics.propagation_setup.integrator import (CoefficientSets,
                                                            step_size_control_blockwise_scalar_tolerance,
                                                            standard_cartesian_state_element_blocks,
@@ -16,7 +18,7 @@ from pathlib import Path
 from tudatpy.astro.element_conversion import j2000_to_eclipj2000
 from tudatpy.interface import spice
 from simulations.config import DynamicsConfig, EstimationConfig, Integrator, FixedRKF, VariableRKF, ABM
-from simulations.asteroid_data import AsteroidData
+from simulations.inputs import EstimationInputs
 from tudatpy.astro.time_representation import DateTime
 from tudatpy.math.interpolators import lagrange_interpolation, LagrangeInterpolatorBoundaryHandling, BoundaryInterpolationType
 
@@ -373,7 +375,7 @@ class EstimationSetup:
 
     def __init__(self,
                  config: EstimationConfig,
-                 asteroid: AsteroidData):
+                 inputs: EstimationInputs):
         """Build the prerequisites for an estimation run, with the dynamical model built by the held DynamicsSetup.
 
         The observations are filtered (in-place) to the configured observational arc on construction, so that every
@@ -383,70 +385,85 @@ class EstimationSetup:
         ----------
         config : EstimationConfig
             Settings for the estimation.
-        asteroid : AsteroidData
+        inputs : EstimationInputs
             Data of the asteroid that is estimated.
         """
         self.config = config
-        self.asteroid = asteroid
-        self.dynamics = DynamicsSetup(config.dynamics, asteroid.mpc_number)
+        self.inputs = inputs
+        self.dynamics = DynamicsSetup(config.dynamics, inputs.mpc_number)
 
-    def build_bodies(self):
-        """Build the SystemOfBodies, adding Gaia and the reference ephemeris and rotation model of the asteroid.
+    def build_system_of_bodies(self):
+        """Build the SystemOfBodies for an estimation.
+        Adds Gaia ephemeris, asteroid reference ephemeris and asteroid rotation model if present.
 
         Returns
         -------
         SystemOfBodies
-            Bodies making up the dynamical model.
+            The environment to be used in estimation
         """
+        # Propagate the initial state using the dynamics configuration to get a reference ephemeris
+        time_start = self.config.observation_start - self.config.buffer_time
+        time_end = self.config.observation_end + self.config.buffer_time
+        bodies = self.dynamics.build_system_of_bodies()
+        termination_condition = non_sequential_termination(
+            time_termination(time_end), time_termination(time_start)
+        )
+        propagator_settings = self.dynamics.build_propagator_settings(
+            bodies, self.inputs.initial_state, self.inputs.initial_time, termination_condition, False
+        )
+        simulator = create_dynamics_simulator(bodies, propagator_settings)
+        state_history = simulator.state_history
+
         reference_ephemeris_settings = environment_setup.ephemeris.tabulated(
-            self.asteroid.reference_ephemeris, 'SSB', 'J2000'
+            state_history, 'SSB', 'J2000'
         )
 
         # Build the rotation model from the rotational parameters, if the asteroid has them
         rotation_model_settings = None
-        if self.asteroid.rotation_period is not None:
+        if self.inputs.rotation_period is not None:
 
             # Anti-clockwise rotation of a vector around the Y- and Z-axis
             rotation_y = lambda a: np.array([[np.cos(a), 0, np.sin(a)], [0, 1, 0], [-np.sin(a), 0, np.cos(a)]])
             rotation_z = lambda a: np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]])
 
             # Initial orientation (follows defnition of DAMIT documenation)
-            initial_orientation = (rotation_z(self.asteroid.initial_rotation_angle).T
-                                   @ rotation_y(np.pi / 2 - self.asteroid.pole_latitude).T
-                                   @ rotation_z(self.asteroid.pole_longitude).T
+            initial_orientation = (rotation_z(self.inputs.initial_rotation_angle).T
+                                   @ rotation_y(np.pi / 2 - self.inputs.pole_latitude).T
+                                   @ rotation_z(self.inputs.pole_longitude).T
                                    @ j2000_to_eclipj2000()) # Because inertial frame is always J2000
 
             # Note: YORP neglected in this simple rotation model
             rotation_model_settings = environment_setup.rotation_model.simple(
                 base_frame='J2000',
-                target_frame=f'body_fixed_frame_{self.asteroid.mpc_number}',
+                target_frame=f'body_fixed_frame_{self.inputs.mpc_number}',
                 initial_orientation=initial_orientation,
-                initial_time=self.asteroid.initial_rotation_epoch,
-                rotation_rate=2 * np.pi / self.asteroid.rotation_period,
+                initial_time=self.inputs.initial_rotation_epoch,
+                rotation_rate=2 * np.pi / self.inputs.rotation_period,
             )
 
         return self.dynamics.build_system_of_bodies(
-            self.asteroid.astrometry.get_gaia_ephemeris(self.config.gaia_geocentric),
+            self.inputs.astrometry.get_gaia_ephemeris(self.config.gaia_geocentric),
             reference_ephemeris_settings,
             rotation_model_settings,
         )
 
     def build_propagator_settings(self,
                                   bodies):
-        """Build the propagator settings, propagating non-sequentially from the estimation epoch to both ends of the
-        observational arc (plus a buffer). The initial guess is taken from the reference ephemeris of the asteroid.
+        """Build the propagator settings for an estimation.
+        State estimated at estimation epoch, somewhere in between start and end epoch.
+        Initial guess retrieved from reference ephemeris.
 
         Parameters
         ----------
         bodies : SystemOfBodies
-            Bodies making up the dynamical model.
+            Estimation environment
 
         Returns
         -------
         TranslationalStatePropagatorSettings
             Settings defining the propagation.
         """
-        initial_state_guess = bodies.get(str(self.asteroid.mpc_number)).ephemeris.cartesian_state(
+        initial_state_guess = bodies.get(str(self.inputs.mpc_number)).ephemeris.cartesian_state(
             self.config.estimation_epoch)
 
         termination_forward = propagation_setup.propagator.time_termination(
@@ -492,21 +509,21 @@ class EstimationSetup:
 
     def build_observation_collection(self,
                                      bodies):
-        """Correct the Gaia astrometry for the photocenter offset and the relativistic bending of light (in-place),
-        and collect the corrected observations into an observation collection.
+        """Build the observation collection from the GaiaAstrometry.
+        Filters and then corrects the observations -> modifies inputs in-place.
 
         Parameters
         ----------
         bodies : SystemOfBodies
-            Bodies making up the dynamical model.
+            Estimation environment
 
         Returns
         -------
         ObservationCollection
-            Corrected observations, weighted according to the Gaia weighting scheme.
+            Corrected and filtered observation collection
         """
         # Filter by epochs
-        self.asteroid.astrometry.filter(
+        self.inputs.astrometry.filter(
             epoch_start = self.config.observation_start,
             epoch_end = self.config.observation_end,
         )
@@ -520,16 +537,16 @@ class EstimationSetup:
             light_bending_bodies = ['Sun', 'Mercury', 'Venus', 'Earth', 'Moon', 'Mars','Jupiter','Saturn','Uranus',
                                     'Neptune','Pluto']
 
-        mpc_number = self.asteroid.mpc_number
-        self.asteroid.astrometry.correct_observations(
+        mpc_number = self.inputs.mpc_number
+        self.inputs.astrometry.correct_observations(
             bodies = bodies,
             light_deflection_bodies = light_bending_bodies,
             photocenter_correction_model = self.config.photocenter_model,
-            diameters = {mpc_number : self.asteroid.diameter} if self.asteroid.diameter else None,
-            ellipsoid_semi_axes = {mpc_number : self.asteroid.semi_axes} if self.asteroid.semi_axes else None,
+            diameters = {mpc_number : self.inputs.diameter} if self.inputs.diameter else None,
+            ellipsoid_semi_axes = {mpc_number : self.inputs.semi_axes} if self.inputs.semi_axes else None,
         )
 
-        return self.asteroid.astrometry.to_observation_collection(bodies)
+        return self.inputs.astrometry.to_observation_collection(bodies)
 
     def build_observation_models(self,
                                  observation_collection):
