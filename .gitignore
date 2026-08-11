@@ -2,7 +2,9 @@ Sandbox/
 data/SsoObservation/
 data/SsoSource/
 data/ephemerides/
+data/asteroid_shapes/
 old/
 output/
 validation/jpl_ephemeris_tables
 CLAUDE.md
+data/sbdb.csv
