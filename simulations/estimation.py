@@ -32,7 +32,8 @@ class Estimation:
 
 
     def run_estimation(self,
-                       verbose = True) -> EstimationResults:
+                       verbose = True,
+                       raise_on_non_converged_estimation = False) -> EstimationResults:
         """Performs estimation using the provided configuration and asteroid dataset. Return is an estimationResults
         object containing all relevant estimation results. The EstimationInputs object is copied upon running because
         it is mutated during setup (filtering + correcting). Corrected/filtered astrometry saved on EstimationResults.
@@ -41,6 +42,8 @@ class Estimation:
         ----------
         verbose : bool, optional
             Whether to print the progress of the estimation, by default True.
+        raise_on_non_converged_estimation : bool, optional
+            If true, raises a runtime error if the estimation could not converge
 
         Returns
         -------
@@ -86,6 +89,9 @@ class Estimation:
         print_('Starting estimation...\n')
         pod_output = estimator.perform_estimation()
         print_('\nFinished estimation')
+
+        if not estimator.converged and raise_on_non_converged_estimation:
+            raise RuntimeError(f'Estimation could not converge for {inputs.mpc_number}')
 
         # Save outputs
         self._state_transition_interface = estimator.estimator.state_transition_interface
