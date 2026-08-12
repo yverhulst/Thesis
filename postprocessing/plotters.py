@@ -131,6 +131,54 @@ def plot_residual_scatter(residuals_array,
 
     return axs
 
+def plot_residual_histogram(residuals: np.ndarray,
+                            outlier_rejection_flags: np.ndarray = None,
+                            bins: int = 200,
+                            residual_range: tuple[float, float] = (-10, 10),
+                            title: str = None,
+                            ax = None):
+    """
+    Histogram of residual values, with mean and standard deviation
+
+    Args:
+        residuals (np.ndarray): 1D array of residuals (rad)
+        outlier_rejection_flags (np.ndarray): Flags of outlier rejection. If given, only accepted residuals are plotted
+        bins (int): Number of histogram bins, spread over residual_range
+        residual_range (tuple[float, float]): Residual range (mas) that is binned and shown on the x-axis
+        title (str): Title of the plot
+
+    Returns:
+        ax
+    """
+    residuals = np.asarray(residuals)
+    if outlier_rejection_flags is not None:
+        residuals = residuals[np.asarray(outlier_rejection_flags, dtype=bool)]
+    residuals = residuals * RAD2MAS
+
+    if ax is None:
+        fig, ax = plt.subplots()
+
+    ax.hist(residuals, bins=bins, range=residual_range, color='tab:blue')
+    ax.text(
+        0.97,
+        0.97,
+        f'Mean: {np.mean(residuals):.3f} mas\n'
+        f'Std: {np.std(residuals):.3f} mas',
+        transform=ax.transAxes,
+        ha='right',
+        va='top',
+        bbox=dict(boxstyle='round', facecolor='white', alpha=0.8),
+    )
+
+    ax.set_title(title)
+    ax.set_xlabel('Residual (mas)')
+    ax.set_ylabel('Count')
+    ax.set_xlim(residual_range)
+    ax.grid(axis='y', alpha=0.3)
+
+    return ax
+
+
 def plot_position_diff(state_history1:np.ndarray,
                        state_history2:np.ndarray,
                        rtn : bool = False,
