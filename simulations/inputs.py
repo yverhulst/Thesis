@@ -59,7 +59,10 @@ class EstimationInputs:
         # Check if observations consistent with mpc number
         astrometry_asteroids = self.astrometry.mpc_numbers
         if len(astrometry_asteroids) > 1 or astrometry_asteroids[0] != self.mpc_number:
-            raise ValueError('Astrometry data mismatch with asteroid MPC number')
+            raise ValueError(f'astrometry instance does not contain observations for {self.mpc_number}')
+
+        if self.astrometry.is_filtered or self.astrometry.is_corrected:
+            raise ValueError(f'astrometry instance is already filtered or corrected')
 
         # Check if all data for ellipsoidal parameters is present
         ellipsoid_params = [self.semi_axes, self.pole_longitude,
