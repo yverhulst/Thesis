@@ -32,29 +32,34 @@ class EstimationResults:
     # Accepted/rejected observations (true = accepted, false = rejected)
     outlier_rejection_flags: np.ndarray
 
-    # Observation table
-    observation_table: pd.DataFrame
+    # Filtered/corrected astrometry
+    astrometry_table: pd.DataFrame
 
     @classmethod
     def from_estimation(cls,
                         pod_output,
                         estimator,
                         config,
-                        inputs,):
+                        inputs,
+                        astrometry_table):
         """
         Build the results object from the raw output of an estimation run
 
-        Args:
-            pod_output: EstimationAnalysisOutput object
-            estimator (EstimatorWithOutlierRejection): Estimator that produced the output
-            config (EstimationConfig): Configuration used for the estimation
-            inputs (EstimationInputs): Inputs of the estimated asteroid, holding the observations used in the fit
-            estimation_epoch (float): Epoch at which parameters were estimated
+        Parameters
+        ----------
+        pod_output: PodOutput
+        estimator : EstimatorWithOutlierRejection
+            The estimator object
+        config : EstimationConfig
+            The configuration used for the estimation
+        inputs : EstimationInputs
+            The inputs to the estimation
+        astrometry_table : pd.DataFrame
+            Table containing astrometry and metadata
         """
-        observation_table = inputs.astrometry.table
         residuals = pod_output.residual_history[:, 0]  # is 2N x 1 since iterations are handled externally
         residuals = np.reshape(residuals, (-1, 2))  # Reshape into N x 2
-        residuals = np.column_stack((observation_table.epoch.to_numpy(), residuals))  # Attach epochs
+        residuals = np.column_stack((astrometry_table.epoch.to_numpy(), residuals))  # Attach epochs
 
         # Get state history for final iteration
         simulation_results = pod_output.simulation_results_per_iteration[0]  # SingleArcVariationalSimulationResults
@@ -64,7 +69,7 @@ class EstimationResults:
         state_history = np.column_stack((propagation_epochs, state_history_values))  # Convert to array
 
         # Get goodness-of-fit
-        residuals_alac = residuals_radec_to_alac(residuals, observation_table)
+        residuals_alac = residuals_radec_to_alac(residuals, astrometry_table)
         rms_al, rms_ac = rms(residuals_alac[:,1]), rms(residuals_alac[:,2])
         adjusted_weight_matrix = estimator._get_weight_matrix() # Corresponds to final iteration
         red_chi2 = reduced_chi2(residuals, adjusted_weight_matrix, estimator.number_of_accepted_obs)
@@ -96,7 +101,7 @@ class EstimationResults:
             parameter_covariance=pod_output.covariance,
             estimated_parameters=pod_output.parameter_history[:, 0], # Pre-correction parameters consistent with states and residuals
             outlier_rejection_flags=estimator.accepted_observation_flags,
-            observation_table=observation_table,
+            astrometry_table=astrometry_table,
         )
         return results
 
@@ -117,7 +122,7 @@ class EstimationResults:
             state_history = self.state_history,
         )
         # Observations
-        self.observation_table.to_parquet(dir_to_save / 'observation_table.parquet')
+        self.astrometry_table.to_parquet(dir_to_save / 'astrometry_table.parquet')
 
         # Configuration
         (dir_to_save / 'config.json').write_text(json.dumps(self.config, indent=2, default=str))
@@ -142,7 +147,7 @@ class EstimationResults:
             estimated_parameters = numerical_results['estimated_parameters'],
             outlier_rejection_flags = numerical_results['outlier_rejection_flags'],
             state_history = numerical_results['state_history'],
-            observation_table = pd.read_parquet(dir_to_load / 'observation_table.parquet')
+            astrometry_table= pd.read_parquet(dir_to_load / 'astrometry_table.parquet')
         )
 
         return results

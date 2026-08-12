@@ -22,9 +22,9 @@ class Estimation:
         """
         self.config = estimation_configuration
         if isinstance(estimation_inputs, EstimationInputs):
-            self._inputs = estimation_inputs
+            self.inputs = estimation_inputs
         else:
-            self._inputs = EstimationInputs.load_defaults(estimation_inputs)
+            self.inputs = EstimationInputs.load_defaults(estimation_inputs)
 
         # Initialize post-run variables
         self._state_transition_interface = None # Necessary for covariance propagation
@@ -50,23 +50,21 @@ class Estimation:
         EstimationResults
             Results of the estimation, also stored on this instance.
         """
-        # Copy instance of estimation inputs because it is mutated during setup
-        inputs = self._inputs.copy()
-
         print_ = print if verbose else lambda *a, **k: None
 
         # Build the estimation prerequisites (filters the observations to the configured arc)
         print_('Building environment, propagator settings, observation models...')
-        setup = EstimationSetup(self.config, inputs)
+        setup = EstimationSetup(self.config, self.inputs)
 
         bodies = setup.build_system_of_bodies()
         propagator_settings = setup.build_propagator_settings(bodies)
         parameters_to_estimate = setup.build_parameters(propagator_settings, bodies)
-        observation_collection = setup.build_observation_collection(bodies)
+        astrometry = setup.build_astrometry(bodies)
+        observation_collection = astrometry.to_observation_collection(bodies)
         observation_model_settings = setup.build_observation_models(observation_collection)
 
-        mpc_number = inputs.mpc_number
-        observation_covariance = inputs.astrometry.get_observation_covariance_matrix(mpc_number)
+        mpc_number = self.inputs.mpc_number
+        observation_covariance = astrometry.get_observation_covariance_matrix(mpc_number)
 
         # Perform estimation
         print_('Building estimators...')
@@ -91,12 +89,12 @@ class Estimation:
         print_('\nFinished estimation')
 
         if not estimator.converged and raise_on_non_converged_estimation:
-            raise RuntimeError(f'Estimation could not converge for {inputs.mpc_number}')
+            raise RuntimeError(f'Estimation could not converge for {self.inputs.mpc_number}')
 
         # Save outputs
         self._state_transition_interface = estimator.estimator.state_transition_interface
         self.results = EstimationResults.from_estimation(
-            pod_output, estimator, self.config, inputs
+            pod_output, estimator, self.config, self.inputs, astrometry.table
         )
 
         return self.results

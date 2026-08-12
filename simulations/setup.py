@@ -376,10 +376,7 @@ class EstimationSetup:
     def __init__(self,
                  config: EstimationConfig,
                  inputs: EstimationInputs):
-        """Build the prerequisites for an estimation run, with the dynamical model built by the held DynamicsSetup.
-
-        The observations are filtered (in-place) to the configured observational arc on construction, so that every
-        building block returned by this class is consistent with the same set of observations.
+        """Class that contains methods for setting up an estimation run.
 
         Parameters
         ----------
@@ -507,10 +504,10 @@ class EstimationSetup:
         )
         return parameters_to_estimate
 
-    def build_observation_collection(self,
-                                     bodies):
-        """Build the observation collection from the GaiaAstrometry.
-        Filters and then corrects the observations -> modifies inputs in-place.
+    def build_astrometry(self,
+                         bodies):
+        """Applies filtering and correction according to the Estimation configuration options. Copies the astrometry
+         container from the inputs and returns a new filtered/corrected instance.
 
         Parameters
         ----------
@@ -519,11 +516,13 @@ class EstimationSetup:
 
         Returns
         -------
-        ObservationCollection
-            Corrected and filtered observation collection
+        GaiaAstrometry
+            The Gaia astrometry container, with filtered and corrected observations according to configuration
         """
+        astrometry = self.inputs.astrometry.copy() # To avoid mutation in inputs
+
         # Filter by epochs
-        self.inputs.astrometry.filter(
+        astrometry.filter(
             epoch_start = self.config.observation_start,
             epoch_end = self.config.observation_end,
         )
@@ -538,7 +537,7 @@ class EstimationSetup:
                                     'Neptune','Pluto']
 
         mpc_number = self.inputs.mpc_number
-        self.inputs.astrometry.correct_observations(
+        astrometry.correct_observations(
             bodies = bodies,
             light_deflection_bodies = light_bending_bodies,
             photocenter_correction_model = self.config.photocenter_model,
@@ -546,7 +545,7 @@ class EstimationSetup:
             ellipsoid_semi_axes = {mpc_number : self.inputs.semi_axes} if self.inputs.semi_axes else None,
         )
 
-        return self.inputs.astrometry.to_observation_collection(bodies)
+        return astrometry
 
     def build_observation_models(self,
                                  observation_collection):
