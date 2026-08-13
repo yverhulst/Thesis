@@ -52,12 +52,12 @@ class ABM(Integrator):
 
 def default_integrator() -> Integrator:
     integrator_settings = VariableRKF(
-        coefficient_set=CoefficientSets.rkdp_87,
-        rtol=1e-14,
-        atol=1e-14,
+        coefficient_set=CoefficientSets.rkf_56,
+        rtol=1e-15,
+        atol=1e-15,
         initial_step=86400, # 1 day
         min_step=0,
-        max_step=500*3600
+        max_step=90*3600
     )
     return integrator_settings
 
