@@ -17,12 +17,15 @@ import matplotlib.pyplot as plt
 
 
 TEST_CASES = (7092, 673, '2020 LV')
+INITIAL_EPOCH = DateTime(2027, 7, 1, 0, 0, 0).epoch() # approx halfway
+PROPAGATION_START = DateTime(2025, 1, 1, 0, 0, 0).epoch()
+PROPAGATION_END = DateTime(2030, 1, 1, 0, 0, 0).epoch()
 # 3200 Phaeton = NEO highly elliptical
 # 673 Edda = Circular main-belt
 # 2020 LV: NEO close approach with Earth < 0.05 AU
 
 
-def get_initial_state(asteroid_id, epoch: float) -> np.ndarray:
+def get_initial_state(asteroid_id, epoch: float = INITIAL_EPOCH) -> np.ndarray:
     """Query JPL Horizons for the cartesian state of an asteroid at an epoch"""
     print(f'Querying Horizons for {asteroid_id}...')
     query = HorizonsQuery(
@@ -40,9 +43,9 @@ def epochs_to_years(epochs) -> np.ndarray:
 
 def compare_solutions(benchmark_state_history : dict,
                       other_state_history : dict,
-                      interpolation_order: int = 10) -> tuple[np.ndarray, np.ndarray]:
+                      interpolation_order: int = 6) -> tuple[np.ndarray, np.ndarray]:
     """Compare two solutions with each other. Benchmark is interpolated. Boundaries where no interp is possible are
-    removed"""
+    removed. Standard 6th order interpolator (consistent with tudat standard)"""
     epochs_other = list(other_state_history.keys())
     epochs_benchmark = list(benchmark_state_history.keys())
     cutoff = int(interpolation_order / 2) # points beyond cutoff time cannot be used for interpolation
@@ -60,21 +63,16 @@ def compare_solutions(benchmark_state_history : dict,
 
 
 def plot_benchmark_comparison(asteroid_ids: list,
-                              step_sizes_dict: dict,
-                              propagation_time: float = (5 * 86400 * 365.25)) -> dict:
+                              step_sizes_dict: dict,) -> dict:
     """Compare RK5 integrators with different timesteps
 
     step_sizes_dict is a dict as {asteroid id: list[step sizes]}
     """
-    # Propagation from 2025 to 2030
-    initial_epoch = DateTime(2025, 1, 1, 0, 0, 0).epoch()
-    final_epoch = initial_epoch + propagation_time
-
     fig, axes = plt.subplots(1, len(asteroid_ids))
 
     for id, ax in zip(asteroid_ids, axes):
         step_sizes = step_sizes_dict[id]
-        initial_state = get_initial_state(id, initial_epoch)
+        initial_state = get_initial_state(id)
         sh_per_stepsize = [] # State history per step-size value
 
         # Propagate with fixed RK5
@@ -82,7 +80,7 @@ def plot_benchmark_comparison(asteroid_ids: list,
             print(f'Propagating {id} with RK5, h = {step_size} s...')
             config = DynamicsConfig(integrator=FixedRKF(step_size, CoefficientSets.rkf_56))
             propagation = Propagation(config, id)
-            state_history = propagation.propagate(initial_epoch, initial_state, final_epoch)
+            state_history = propagation.propagate(INITIAL_EPOCH, initial_state, PROPAGATION_END,PROPAGATION_START)
             sh_per_stepsize.append(state_history)
 
         # Compute difference between benchmark propagations
@@ -104,7 +102,6 @@ def compute_integrator_comparison(
         benchmark_integrator_settings: dict,
         integrator_options: dict,
         save_path: Path = None,
-        propagation_time: float = (5 * 86400 * 365.25),
 ) -> dict:
     """Compare integrator options against a benchmark for each testcase.
 
@@ -112,19 +109,17 @@ def compute_integrator_comparison(
 
     integrator_options as {integrator name: list[Integrator]}
     """
-    initial_epoch = DateTime(2025, 1, 1, 0, 0, 0).epoch()
-    final_epoch = initial_epoch + propagation_time
     results = {}
 
     for id in asteroid_ids:
         results[id] = {}
 
-        initial_state = get_initial_state(id, initial_epoch)
+        initial_state = get_initial_state(id)
 
         # Propgate the benchmark for this test-case
         benchmark_config = DynamicsConfig(integrator=benchmark_integrator_settings[id])
         benchmark_prop = Propagation(benchmark_config, id)
-        state_history_benchmark = benchmark_prop.propagate(initial_epoch, initial_state, final_epoch)
+        state_history_benchmark = benchmark_prop.propagate(INITIAL_EPOCH, initial_state, PROPAGATION_END,PROPAGATION_START)
 
         # Propagate with selected integrators
         for integrator_name, integrators in integrator_options.items():
@@ -136,7 +131,7 @@ def compute_integrator_comparison(
                 print(f'Propagating {id} with {integrator_name}, tolerance {tolerance:.0e}...')
                 config = DynamicsConfig(integrator=integrator)
                 propagation = Propagation(config, id)
-                state_history = propagation.propagate(initial_epoch, initial_state, final_epoch)
+                state_history = propagation.propagate(INITIAL_EPOCH, initial_state, PROPAGATION_END,PROPAGATION_START)
 
                 _, r_diff_own = compare_solutions(state_history_benchmark, state_history) # Evaluate at integrator's own timesteps
                 _, r_diff_benchmark = compare_solutions(state_history, state_history_benchmark) # Evaluate at benchmark's timesteps
@@ -200,28 +195,25 @@ def plot_step_size_over_time(
         integrator_settings: dict,
         min_step_size: float = None,
         max_step_size: float = None,
-        propagation_time: float = (5 * 86400 * 365.25),
 
 ):
     """Plot step sizes of integrator over time.
 
     integrator_settings is dict with keys the names of integrators and values the integrator options
     """
-    initial_epoch = DateTime(2025, 1, 1, 0, 0, 0).epoch()
-    final_epoch = initial_epoch + propagation_time
     time_step_array = lambda sh: np.diff(list(sh.keys()))
 
     fig, axes = plt.subplots(1, len(asteroid_ids), squeeze=False)
 
     for ax, id in zip(axes[0], asteroid_ids):
-        initial_state = get_initial_state(id, initial_epoch)
+        initial_state = get_initial_state(id)
 
         for integrator_name, integrator_option in integrator_settings.items():
 
             print(f'Propagating {id} with {integrator_name}...')
             config = DynamicsConfig(integrator=integrator_option)
             propagation = Propagation(config, id)
-            state_history = propagation.propagate(initial_epoch, initial_state, final_epoch)
+            state_history = propagation.propagate(INITIAL_EPOCH, initial_state, PROPAGATION_END,PROPAGATION_START)
             time_steps = time_step_array(state_history) / 3600 # in hrs
             epochs = list(state_history.keys())[:-1]
 
@@ -271,34 +263,34 @@ if __name__ == '__main__':
     #
     # plt.show()
 
-   #  benchmark_integrator_settings = {
-   #      TEST_CASES[0] : FixedRKF(10000, CoefficientSets.rkf_56),
-   #      TEST_CASES[1] : FixedRKF(40000, CoefficientSets.rkf_56),
-   #      TEST_CASES[2] : FixedRKF(20000, CoefficientSets.rkf_56),
-   #  }
-   #  min_step =  3600 # Necessary for ABM
-   #  max_step = 365*86400
-   #  tolerances = [1e-14, 1e-13, 1e-12, 1e-11, 1e-10]
-   #  integrator_options = {
-   #      'RKF12(10)': [VariableRKF(CoefficientSets.rkf_1210, t, t, min_step, min_step,max_step) for t in tolerances],
-   #      'RKF7(8)': [VariableRKF(CoefficientSets.rkf_78, t, t, min_step, min_step, max_step) for t in tolerances],
-   #      'RKF5(6)': [VariableRKF(CoefficientSets.rkf_56, t, t, min_step, min_step, max_step) for t in tolerances],
-   #      'DP8(7)': [VariableRKF(CoefficientSets.rkdp_87, t, t, min_step, min_step, max_step) for t in tolerances],
-   #      'ABM': [ ABM(t, t, min_step, min_step, max_step) for t in tolerances],
-   #  }
-   #  # save_path = Path.cwd() / 'output' / 'integrator_analysis'
-   #  # save_path.mkdir(parents=True, exist_ok=True)
-   #  results = compute_integrator_comparison(TEST_CASES, benchmark_integrator_settings, integrator_options)
-   # # with open(save_path / 'integrator_errors.pkl', 'rb') as f:
-   #  #    results = pickle.load(f)
-   #
-   #  plot_integrator_comparison(results, at_benchmark_steps=False)
-   #  plot_integrator_comparison(results, at_benchmark_steps=True )
-   #  plt.show()
-
-    integrators_for_timesteps = {
-        'DP8(7)': VariableRKF(CoefficientSets.rkdp_87, 1e-14, 1e-14, 3600, 1e-15, 365*86400),
-        'ABM': ABM(1e-11, 1e-11, 3600, 3600, 14*86400),
+    benchmark_integrator_settings = {
+        TEST_CASES[0] : FixedRKF(10000, CoefficientSets.rkf_56),
+        TEST_CASES[1] : FixedRKF(40000, CoefficientSets.rkf_56),
+        TEST_CASES[2] : FixedRKF(20000, CoefficientSets.rkf_56),
     }
-    plot_step_size_over_time(TEST_CASES,integrators_for_timesteps,)
+    min_step =  3600 # Necessary for ABM
+    max_step = 365*86400
+    tolerances = [1e-14, 1e-13, 1e-12, 1e-11, 1e-10]
+    integrator_options = {
+        'RKF12(10)': [VariableRKF(CoefficientSets.rkf_1210, t, t, min_step, min_step,max_step) for t in tolerances],
+        'RKF7(8)': [VariableRKF(CoefficientSets.rkf_78, t, t, min_step, min_step, max_step) for t in tolerances],
+        'RKF5(6)': [VariableRKF(CoefficientSets.rkf_56, t, t, min_step, min_step, max_step) for t in tolerances],
+        'DP8(7)': [VariableRKF(CoefficientSets.rkdp_87, t, t, min_step, min_step, max_step) for t in tolerances],
+        'ABM': [ ABM(t, t, min_step, min_step, max_step) for t in tolerances],
+    }
+    # save_path = Path.cwd() / 'output' / 'integrator_analysis'
+    # save_path.mkdir(parents=True, exist_ok=True)
+    results = compute_integrator_comparison(TEST_CASES, benchmark_integrator_settings, integrator_options)
+   # with open(save_path / 'integrator_errors.pkl', 'rb') as f:
+    #    results = pickle.load(f)
+
+    plot_integrator_comparison(results, at_benchmark_steps=False)
+    plot_integrator_comparison(results, at_benchmark_steps=True )
     plt.show()
+
+    # integrators_for_timesteps = {
+    #     'DP8(7)': VariableRKF(CoefficientSets.rkdp_87, 1e-14, 1e-14, 3600, 1e-15, 365*86400),
+    #     'ABM': ABM(1e-11, 1e-11, 3600, 3600, 14*86400),
+    # }
+    # plot_step_size_over_time(TEST_CASES,integrators_for_timesteps,)
+    # plt.show()
