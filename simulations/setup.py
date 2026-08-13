@@ -399,11 +399,9 @@ class EstimationSetup:
             The environment to be used in estimation
         """
         # Propagate the initial state using the dynamics configuration to get a reference ephemeris
-        time_start = self.config.observation_start - self.config.buffer_time
-        time_end = self.config.observation_end + self.config.buffer_time
         bodies = self.dynamics.build_system_of_bodies()
         termination_condition = non_sequential_termination(
-            time_termination(time_end), time_termination(time_start)
+            time_termination(self.config.propagation_end), time_termination(self.config.propagation_start)
         )
         propagator_settings = self.dynamics.build_propagator_settings(
             bodies, self.inputs.initial_state, self.inputs.initial_time, termination_condition, False
@@ -464,10 +462,10 @@ class EstimationSetup:
             self.config.estimation_epoch)
 
         termination_forward = propagation_setup.propagator.time_termination(
-            self.config.observation_end + self.config.buffer_time
+            self.config.propagation_end
         )
         termination_backward = propagation_setup.propagator.time_termination(
-            self.config.observation_start - self.config.buffer_time
+            self.config.propagation_start
         )
         termination_condition = propagation_setup.propagator.non_sequential_termination(
             termination_forward, termination_backward

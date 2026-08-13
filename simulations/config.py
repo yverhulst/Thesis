@@ -108,8 +108,11 @@ class EstimationConfig:
     # Define observational arc
     observation_start: float = DateTime(2014, 7, 26, 0, 0, 0).epoch() # Default: entire Gaia FPR arc
     observation_end: float = DateTime(2020, 1, 20, 0, 0, 0).epoch()
-    buffer_time: float = 6*30*86400 # Propagation time before and after observational arc to prevent interpolation error at observation epochs
-    estimation_epoch: float | None = None
+
+    # By default, these are set based on observational arc chosen
+    propagation_start: float = None
+    propagation_end: float = None
+    estimation_epoch: float = None
 
     # Photocenter model
     photocenter_model :str | None = 'spherical'
@@ -139,6 +142,12 @@ class EstimationConfig:
         if self.estimation_epoch is None: # Estimate halfway across observation arc by default
             self.estimation_epoch = (self.observation_start + self.observation_end) / 2
 
+        time_buffer = 30 * 86400 # 1 Month time buffer to account for any interpolation error at observation epochs
+        if self.propagation_start is None:
+            self.propagation_start = self.observation_start - time_buffer
+        if self.propagation_end is None:
+            self.propagation_end = self.observation_end + time_buffer
+
         input_validation = (
             self.light_bending_bodies in [0,1,2],
             self.light_time_correction_type in [0,1,2],
@@ -146,6 +155,9 @@ class EstimationConfig:
             self.photocenter_model in [None, 'spherical', 'ellipsoidal'],
             self.observation_start < self.observation_end,
             isinstance(self.dynamics, DynamicsConfig),
+            self.propagation_start < self.observation_start,
+            self.propagation_end > self.observation_end,
+            self.propagation_start < self.estimation_epoch < self.propagation_end,
         )
         if not all(input_validation):
             raise ValueError('Input error EstimationConfig')
