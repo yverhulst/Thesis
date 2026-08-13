@@ -6,6 +6,119 @@ import numpy as np
 from postprocessing.helpers import RAD2MAS
 from tudatpy.astro.frame_conversion import inertial_to_rsw_rotation_matrix
 
+
+# Categorical colors
+SERIES = ['#2a78d6', '#eb6834', '#1baf7a', '#eda100',
+          '#e87ba4', '#008300', '#4a3aa7', '#e34948']
+RTN_COLORS = SERIES[:3]
+
+# Colors for accepted/rejected observations
+ACCEPTED = '#0ca30c'
+REJECTED = '#d03b3b'
+
+_INK = '#0b0b0b'
+_SPINE = '#4a4945'
+_GRID = '#d8d7cf'
+
+
+def prettify_plots(context: str = 'paper'):
+    """
+    Set a clean, consistent style for every plot made afterward. Call once at the top of a file.
+
+    Args:
+        context (str): 'paper' for document-sized figures, 'talk' for larger text on slides
+    """
+    scale = 1.25 if context == 'talk' else 1.0
+    base = 10 * scale
+
+    plt.rcParams.update({
+        # Layout and output
+        'figure.constrained_layout.use': True,
+        'figure.figsize': (8.0, 4.5) if context == 'talk' else (6.3, 3.9),
+        'figure.dpi': 130,
+        'figure.facecolor': 'white',
+        'savefig.dpi': 300,
+        'savefig.bbox': 'tight',
+        'savefig.pad_inches': 0.02,
+        'savefig.facecolor': 'white',
+        'savefig.transparent': False,
+        'savefig.format': 'pdf',
+        'pdf.fonttype': 42,  # embed TrueType, so text stays selectable and searchable
+        'ps.fonttype': 42,
+
+        # Typography
+        'font.family': 'sans-serif',
+        'font.sans-serif': ['Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans'],
+        'mathtext.fontset': 'dejavusans',
+        'font.size': base,
+        'axes.titlesize': base + 1,
+        'axes.titleweight': 'bold',
+        'axes.titlelocation': 'left',
+        'axes.titlepad': 6,
+        'axes.labelsize': base,
+        'axes.labelcolor': _INK,
+        'xtick.labelsize': base - 1,
+        'ytick.labelsize': base - 1,
+        'legend.fontsize': base - 1,
+        'legend.title_fontsize': base - 1,
+        'figure.titlesize': base + 2,
+        'figure.labelsize': base,
+
+        # Axes 
+        'axes.facecolor': 'white',
+        'axes.edgecolor': _SPINE,
+        'axes.linewidth': 1.0,
+        'axes.spines.top': False,
+        'axes.spines.right': False,
+        'axes.axisbelow': True,
+        'axes.grid': True,
+        'grid.color': _GRID,
+        'grid.linewidth': 0.8,
+        'grid.alpha': 1.0,
+        'xtick.color': _SPINE,
+        'ytick.color': _SPINE,
+        'xtick.labelcolor': _SPINE,
+        'ytick.labelcolor': _SPINE,
+        'xtick.direction': 'out',
+        'ytick.direction': 'out',
+        'xtick.major.size': 3,
+        'ytick.major.size': 3,
+        'xtick.major.width': 0.8,
+        'ytick.major.width': 0.8,
+        'text.color': _INK,
+
+        # Tick labels: no offset in the corner, exponents as proper powers of ten
+        'axes.formatter.useoffset': False,
+        'axes.formatter.use_mathtext': True,
+        'axes.formatter.limits': (-3, 4),
+
+        # Legend
+        'legend.frameon': True,
+        'legend.fancybox': False,
+        'legend.facecolor': 'white',
+        'legend.edgecolor': _GRID,
+        'legend.framealpha': 1.0,
+        'legend.borderpad': 0.5,
+        'legend.handlelength': 1.6,
+        'legend.handletextpad': 0.5,
+        'legend.columnspacing': 1.2,
+        'legend.labelspacing': 0.35,
+
+        # Marks
+        'axes.prop_cycle': plt.cycler(color=SERIES),
+        'lines.linewidth': 1.8 * scale,
+        'lines.markersize': 5 * scale,
+        'lines.markeredgewidth': 1.0,
+        'lines.solid_capstyle': 'round',
+        'scatter.edgecolors': 'face',
+        'patch.linewidth': 0.8,
+        'hatch.linewidth': 0.8,
+        'errorbar.capsize': 2,
+        'image.cmap': 'Blues',
+    })
+
+
+
 def plot_residuals_over_time(residuals_array,
                              outlier_rejection_flags: np.ndarray,
                              al_ac = True,
@@ -241,4 +354,5 @@ def plot_position_diff(state_history1:np.ndarray,
     ax.legend()
     ax.set_title(title)
     return ax
+
 

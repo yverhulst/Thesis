@@ -6,6 +6,7 @@ from tudatpy.data.gaia import GaiaAsteroids
 from simulations import Estimation, EstimationConfig, FixedRKF, DynamicsConfig, Propagation, VariableRKF, ABM
 from tudatpy.dynamics.propagation_setup.integrator import CoefficientSets
 from postprocessing.helpers import interpolate_state_history, interpolate_state_history_arrays
+from postprocessing.plotters import prettify_plots
 from tudatpy.util import result2array
 from tudatpy.data.horizons import HorizonsQuery
 from tudatpy.dynamics.propagation_setup.integrator import OrderToIntegrate
@@ -15,6 +16,7 @@ from tudatpy.astro.time_representation import DateTime
 import numpy as np
 import matplotlib.pyplot as plt
 
+prettify_plots()
 
 TEST_CASES = (7092, 673, '2020 LV')
 INITIAL_EPOCH = DateTime(2027, 7, 1, 0, 0, 0).epoch() # approx halfway
@@ -68,7 +70,7 @@ def plot_benchmark_comparison(asteroid_ids: list,
 
     step_sizes_dict is a dict as {asteroid id: list[step sizes]}
     """
-    fig, axes = plt.subplots(1, len(asteroid_ids))
+    fig, axes = plt.subplots(1, len(asteroid_ids), sharey=True)
 
     for id, ax in zip(asteroid_ids, axes):
         step_sizes = step_sizes_dict[id]
@@ -89,12 +91,12 @@ def plot_benchmark_comparison(asteroid_ids: list,
             ax.plot(epochs_to_years(epochs), r_diff, label=rf'$h$ = {step_sizes[j+1]} s')
 
         # Format plot
-        ax.grid()
         ax.legend()
         ax.set_title(f'Asteroid ID {id}')
-        ax.set_xlabel('Epoch (y)')
-        ax.set_ylabel('Integrator error (m)')
         ax.set_yscale('log')
+
+    fig.supxlabel('Epochs (y)')
+    fig.supylabel('Position difference (m)')
 
 
 def compute_integrator_comparison(
@@ -156,7 +158,7 @@ def plot_integrator_comparison(integrator_analysis_results: dict,
     """Plot maximum integration errors vs. number of function evaluations
     """
     format_tolerance = lambda tol: rf'$10^{{{int(np.log10(tol))}}}$'
-    fig, axes = plt.subplots(1, len(integrator_analysis_results), squeeze=False)
+    fig, axes = plt.subplots(1, len(integrator_analysis_results), squeeze=False, sharey=True)
 
     # Loop through asteroid test-cases
     for ax, (id, results_per_integrator) in zip(axes[0], integrator_analysis_results.items()):
@@ -175,11 +177,8 @@ def plot_integrator_comparison(integrator_analysis_results: dict,
                             fontsize=8, color=line.get_color())
 
         ax.axhline(threshold, linestyle='dashed', color='red', label='threshold')
-        ax.grid()
         ax.legend()
         ax.set_title(f'Asteroid ID {id}')
-        ax.set_xlabel('Number of function evaluations')
-        ax.set_ylabel('Max integrator error (m)')
         ax.set_yscale('log')
         ax.set_xscale('log')
         ax.margins(0.12) # Keep tolerance annotations inside the axes
@@ -188,6 +187,8 @@ def plot_integrator_comparison(integrator_analysis_results: dict,
     if max_step_size:
         title += rf' (max. $\Delta t$ = {max_step_size})'
     fig.suptitle(title)
+    fig.supxlabel('Number of function evaluations')
+    fig.supylabel('Maximum integration error (m)')
 
 
 def plot_step_size_over_time(
@@ -203,7 +204,7 @@ def plot_step_size_over_time(
     """
     time_step_array = lambda sh: np.diff(list(sh.keys()))
 
-    fig, axes = plt.subplots(1, len(asteroid_ids), squeeze=False)
+    fig, axes = plt.subplots(1, len(asteroid_ids), squeeze=False, sharey=True)
 
     for ax, id in zip(axes[0], asteroid_ids):
         initial_state = get_initial_state(id)
@@ -224,11 +225,11 @@ def plot_step_size_over_time(
         if max_step_size:
             ax.axhline(max_step_size/3600, linestyle='dashed', color='red', label='Max stepsize')
 
-        ax.grid()
         ax.legend()
         ax.set_title(f'Asteroid {id}')
-        ax.set_xlabel('Epoch (y)')
-        ax.set_ylabel('Stepsize (hr)')
+
+    fig.supxlabel('Epoch (y)')
+    fig.supylabel('Step size (hr)')
 
 
 def accuracy_threshold_selection(archive_path: Path):
