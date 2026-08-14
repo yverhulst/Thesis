@@ -7,14 +7,14 @@ from postprocessing.helpers import RAD2MAS
 from tudatpy.astro.frame_conversion import inertial_to_rsw_rotation_matrix
 
 
-# Categorical colors
-SERIES = ['#2a78d6', '#eb6834', '#1baf7a', '#eda100',
-          '#e87ba4', '#008300', '#4a3aa7', '#e34948']
+# Colorblind-safe categorical colors (Okabe-Ito palette).
+SERIES = ['#0072B2', '#D55E00', '#009E73', '#CC79A7',
+          '#56B4E9', '#E69F00', '#000000', '#F0E442']
 RTN_COLORS = SERIES[:3]
 
 # Colors for accepted/rejected observations
-ACCEPTED = '#0ca30c'
-REJECTED = '#d03b3b'
+ACCEPTED = '#0072B2'
+REJECTED = '#D55E00'
 
 _INK = '#0b0b0b'
 _SPINE = '#4a4945'
@@ -28,6 +28,9 @@ def prettify_plots(context: str = 'paper'):
     Args:
         context (str): 'paper' for document-sized figures, 'talk' for larger text on slides
     """
+    if context not in {'paper', 'talk'}:
+        raise ValueError("context must be either 'paper' or 'talk'")
+
     scale = 1.25 if context == 'talk' else 1.0
     base = 10 * scale
 
@@ -39,7 +42,7 @@ def prettify_plots(context: str = 'paper'):
         'figure.facecolor': 'white',
         'savefig.dpi': 300,
         'savefig.bbox': 'tight',
-        'savefig.pad_inches': 0.02,
+        'savefig.pad_inches': 0.08,
         'savefig.facecolor': 'white',
         'savefig.transparent': False,
         'savefig.format': 'pdf',
@@ -72,6 +75,7 @@ def prettify_plots(context: str = 'paper'):
         'axes.spines.right': False,
         'axes.axisbelow': True,
         'axes.grid': True,
+        'axes.grid.axis': 'both',
         'grid.color': _GRID,
         'grid.linewidth': 0.8,
         'grid.alpha': 1.0,
@@ -87,8 +91,8 @@ def prettify_plots(context: str = 'paper'):
         'ytick.major.width': 0.8,
         'text.color': _INK,
 
-        # Tick labels: no offset in the corner, exponents as proper powers of ten
-        'axes.formatter.useoffset': False,
+        # Keep large tick values compact and render exponents as proper powers of ten.
+        'axes.formatter.useoffset': True,
         'axes.formatter.use_mathtext': True,
         'axes.formatter.limits': (-3, 4),
 
@@ -144,8 +148,7 @@ def plot_residuals_over_time(residuals_array,
         epoch_in_yrs(residuals_accepted[:, 0]),
         residuals_accepted[:, 1] * RAD2MAS,
         marker = 'o',
-        color = 'green',
-        s = 30,
+        color = ACCEPTED,
         label = 'Accepted',
         facecolors='none'
     )
@@ -153,8 +156,7 @@ def plot_residuals_over_time(residuals_array,
         epoch_in_yrs(residuals_accepted[:, 0]),
         residuals_accepted[:, 2] * RAD2MAS,
         marker = 'o',
-        color = 'green',
-        s=30,
+        color = ACCEPTED,
         label='Accepted',
         facecolors='none'
     )
@@ -163,21 +165,18 @@ def plot_residuals_over_time(residuals_array,
             epoch_in_yrs(residuals_rejected[:, 0]),
             residuals_rejected[:, 1] * RAD2MAS,
             marker = 'x',
-            color = 'red',
-            s = 30,
+            color = REJECTED,
             label = 'Rejected'
         )
         axs[1].scatter(
             epoch_in_yrs(residuals_rejected[:, 0]),
             residuals_rejected[:, 2] * RAD2MAS,
             marker = 'x',
-            color = 'red',
-            s=30,
+            color = REJECTED,
             label = 'Rejected'
         )
 
     for ax in axs:
-        ax.grid(True)
         ax.set_xlabel('Epoch (yr)')
         ax.set_ylabel('Residual (mas)')
         ax.legend()
@@ -222,8 +221,7 @@ def plot_residual_scatter(residuals_array,
         residuals_accepted[:,1],
         residuals_accepted[:,2],
         marker = 'o',
-        color = 'green',
-        s = 30,
+        color = ACCEPTED,
         label = 'Accepted',
         facecolors='none'
     )
@@ -232,13 +230,11 @@ def plot_residual_scatter(residuals_array,
             residuals_rejected[:,1] ,
             residuals_rejected[:,2],
             marker = 'x',
-            color = 'red',
-            s = 30,
+            color = REJECTED,
             label = 'Rejected',
         )
     axs.set_xlabel('Residual AL (mas)' if al_ac else 'Residual RA (mas)')
     axs.set_ylabel('Residual AC (mas)' if al_ac else 'Residual DEC (mas)')
-    axs.grid(True)
     axs.legend()
     #ax.set_aspect('equal')
 
@@ -271,7 +267,7 @@ def plot_residual_histogram(residuals: np.ndarray,
     if ax is None:
         fig, ax = plt.subplots()
 
-    ax.hist(residuals, bins=bins, range=residual_range, color='tab:blue')
+    ax.hist(residuals, bins=bins, range=residual_range, color=SERIES[0])
     ax.text(
         0.97,
         0.97,
@@ -287,7 +283,7 @@ def plot_residual_histogram(residuals: np.ndarray,
     ax.set_xlabel('Residual (mas)')
     ax.set_ylabel('Count')
     ax.set_xlim(residual_range)
-    ax.grid(axis='y', alpha=0.3)
+    ax.grid(True,axis='both', alpha=0.3)
 
     return ax
 
@@ -333,26 +329,26 @@ def plot_position_diff(state_history1:np.ndarray,
                                  for state in state_history1[:,1:]] # RSW frame centered on state history 1
             diff = np.array([rotation_matrices[i] @ diff[i] for i in range(len(rotation_matrices))])
         diff_x, diff_y, diff_z = diff.T
-        ax.plot(epoch_in_yrs(epochs), diff_x, color='red', label='R' if rtn else 'x')
-        ax.plot(epoch_in_yrs(epochs), diff_y, color='blue', label='S' if rtn else 'y')
-        ax.plot(epoch_in_yrs(epochs), diff_z, color='green', label='W' if rtn else 'z')
+        ax.plot(epoch_in_yrs(epochs), diff_x, color=RTN_COLORS[0], label='R' if rtn else 'x')
+        ax.plot(epoch_in_yrs(epochs), diff_y, color=RTN_COLORS[1], label='S' if rtn else 'y')
+        ax.plot(epoch_in_yrs(epochs), diff_z, color=RTN_COLORS[2], label='W' if rtn else 'z')
 
         if uncertainty is not None:
             rows_to_select = (uncertainty[:,0] > min(epochs)) & (uncertainty[:,0] < max(epochs))
             epochs, sig_x, sig_y, sig_z = uncertainty[rows_to_select].T
-            ax.fill_between(epoch_in_yrs(epochs), -sigma_level*sig_x, sigma_level*sig_x, color='red', alpha=0.3,
+            ax.fill_between(epoch_in_yrs(epochs), -sigma_level*sig_x, sigma_level*sig_x,
+                            color=RTN_COLORS[0], alpha=0.3,
                             label=rf'{sigma_level}*$\sigma_x$')
-            ax.fill_between(epoch_in_yrs(epochs), -sigma_level*sig_y, sigma_level*sig_y, color='blue', alpha=0.3,
+            ax.fill_between(epoch_in_yrs(epochs), -sigma_level*sig_y, sigma_level*sig_y,
+                            color=RTN_COLORS[1], alpha=0.3,
                             label=rf'{sigma_level}*$\sigma_y$')
-            ax.fill_between(epoch_in_yrs(epochs), -sigma_level*sig_z, sigma_level*sig_z, color='green', alpha=0.3,
+            ax.fill_between(epoch_in_yrs(epochs), -sigma_level*sig_z, sigma_level*sig_z,
+                            color=RTN_COLORS[2], alpha=0.3,
                             label=rf'{sigma_level}*$\sigma_z$')
 
         ax.set_ylabel('Position difference (m)')
 
     ax.set_xlabel('Epoch (yr)')
-    ax.grid(True)
     ax.legend()
     ax.set_title(title)
     return ax
-
-
