@@ -17,6 +17,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 
 prettify_plots()
+FIG_SAVE_DIR = Path.cwd() / 'output' / 'figures' /'integrator_selection'
 
 TEST_CASES = (7092, 673, '2020 LV')
 INITIAL_EPOCH = DateTime(2027, 7, 1, 0, 0, 0).epoch() # approx halfway
@@ -65,15 +66,13 @@ def compare_solutions(benchmark_state_history : dict,
 
 
 def plot_benchmark_comparison(asteroid_ids: list,
-                              step_sizes_dict: dict,) -> dict:
+                              step_sizes: list,
+                              fig_save_dir: Path | None = FIG_SAVE_DIR) -> dict:
     """Compare RK5 integrators with different timesteps
-
-    step_sizes_dict is a dict as {asteroid id: list[step sizes]}
     """
     fig, axes = plt.subplots(1, len(asteroid_ids), sharey=True)
 
     for id, ax in zip(asteroid_ids, axes):
-        step_sizes = step_sizes_dict[id]
         initial_state = get_initial_state(id)
         sh_per_stepsize = [] # State history per step-size value
 
@@ -88,15 +87,22 @@ def plot_benchmark_comparison(asteroid_ids: list,
         # Compute difference between benchmark propagations
         for j in range(len(sh_per_stepsize) - 1):
             epochs, r_diff = compare_solutions(sh_per_stepsize[j+1], sh_per_stepsize[j]) # Interpolation in larger stepsize solution
-            ax.plot(epochs_to_years(epochs), r_diff, label=rf'$h$ = {step_sizes[j+1]} s')
+            ax.plot(epochs_to_years(epochs), r_diff, label=f'{step_sizes[j+1]:,} s')
 
         # Format plot
-        ax.legend()
-        ax.set_title(f'Asteroid ID {id}')
+       # ax.legend()
+        ax.set_title(f'Asteroid {id}')
         ax.set_yscale('log')
 
+    # Global x,y labels and legend
     fig.supxlabel('Epochs (y)')
     fig.supylabel('Position difference (m)')
+    handles, labels = axes[0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc='outside upper center', ncols=len(labels))
+
+    # Save
+    if fig_save_dir is not None:
+        plt.savefig(fig_save_dir / 'benchmarks.pdf')
 
 
 def compute_integrator_comparison(
@@ -154,7 +160,8 @@ def compute_integrator_comparison(
 def plot_integrator_comparison(integrator_analysis_results: dict,
                                max_step_size: float | str = None,
                                at_benchmark_steps: bool = False,
-                               threshold: float = 1):
+                               threshold: float = 1,
+                               fig_save_dir: Path = FIG_SAVE_DIR):
     """Plot maximum integration errors vs. number of function evaluations
     """
     format_tolerance = lambda tol: rf'$10^{{{int(np.log10(tol))}}}$'
@@ -178,7 +185,7 @@ def plot_integrator_comparison(integrator_analysis_results: dict,
 
         ax.axhline(threshold, linestyle='dashed', color='red', label='threshold')
         ax.legend()
-        ax.set_title(f'Asteroid ID {id}')
+        ax.set_title(f'Asteroid {id}')
         ax.set_yscale('log')
         ax.set_xscale('log')
         ax.margins(0.12) # Keep tolerance annotations inside the axes
@@ -189,6 +196,9 @@ def plot_integrator_comparison(integrator_analysis_results: dict,
     fig.suptitle(title)
     fig.supxlabel('Number of function evaluations')
     fig.supylabel('Maximum integration error (m)')
+
+    if fig_save_dir is not None:
+        plt.savefig(fig_save_dir / 'integrator_comparison.pdf')
 
 
 def plot_step_size_over_time(
@@ -254,11 +264,7 @@ if __name__ == '__main__':
 
    # accuracy_threshold_selection(Path.cwd() / 'data' / 'SsoSource' / 'gaia_source.parquet')
 
-    # step_sizes = {
-    #     TEST_CASES[0] : [5000 * 2 ** i for i in range(6)],
-    #     TEST_CASES[1] : [10000 * 2 ** i for i in range(6)],
-    #     TEST_CASES[2] : [5000 * 2 ** i for i in range(6)],
-    # }
+    # step_sizes = [5000 * 2 ** i for i in range(7)]
     #
     # benchmark_results = plot_benchmark_comparison(TEST_CASES, step_sizes)
     #
