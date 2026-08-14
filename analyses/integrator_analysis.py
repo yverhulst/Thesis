@@ -162,14 +162,14 @@ def plot_integrator_comparison(
                          label=f'{integrator_name}',
                          linestyle='--',
                          marker='s')
-            for ax in [axs1, axs2]:
-                ax[i].set_title(f'Asteroid {id}')
-                ax[i].set_xscale('log')
-                ax[i].set_yscale('log')
 
-        # Plot thresholds
-        axs1[i].axhline(y=1, linestyle='--', color='red')
-        axs2[i].axhline(y=1, linestyle='--', color='red')
+        for ax in [axs1, axs2]:
+            ax[i].set_title(f'Asteroid {id}')
+            ax[i].set_xscale('log')
+            ax[i].set_yscale('log')
+
+            # Plot thresholds
+            ax[i].axhline(y=1, linestyle='--', color='red', label='Threshold')
 
     handles, labels = axs1[0].get_legend_handles_labels()
 
