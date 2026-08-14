@@ -109,7 +109,7 @@ def plot_integrator_comparison(
         asteroid_ids: list,
         benchmark_integrator_settings: dict,
         integrator_options: dict,
-        save_path: Path = None,
+        fig_save_dir: Path = FIG_SAVE_DIR,
 ) -> None:
     """Compare integrator options against a benchmark for each testcase.
 
@@ -178,8 +178,9 @@ def plot_integrator_comparison(
         fig.supylabel('Maximum integrator error (m)')
         fig.legend(handles, labels, loc='outside upper center', ncol=len(labels))
 
-    if save_path is not None:
-        plt.savefig(save_path / 'integrator_comparison.pdf')
+    if fig_save_dir is not None:
+        for fig, name in ((fig1, 'at_own_steps'), (fig2, 'at_benchmark_steps')):
+            fig.savefig(fig_save_dir / f'integrator_comparison_{name}.pdf')
 
 
 
@@ -254,20 +255,20 @@ if __name__ == '__main__':
 
     benchmark_integrator_settings = {
         TEST_CASES[0] : FixedRKF(10000, CoefficientSets.rkf_56),
-        TEST_CASES[1] : FixedRKF(40000, CoefficientSets.rkf_56),
-        TEST_CASES[2] : FixedRKF(20000, CoefficientSets.rkf_56),
+        TEST_CASES[1] : FixedRKF(80000, CoefficientSets.rkf_56),
+        TEST_CASES[2] : FixedRKF(10000, CoefficientSets.rkf_56),
     }
-    min_step =  3600 # Necessary for ABM
-    max_step = 365*86400
-    tolerances = [1e-14, 1e-13, 1e-12, 1e-11, 1e-10]
+    min_step = 3600 # Necessary for ABM
+    initial_step = 3600
+    max_step = 365*86400 # Large
+    tolerances = [1e-15,1e-14, 1e-13, 1e-12, 1e-11, 1e-10]
     integrator_options = {
         'RKF12(10)': [VariableRKF(CoefficientSets.rkf_1210, t, t, min_step, min_step,max_step) for t in tolerances],
-        'RKF7(8)': [VariableRKF(CoefficientSets.rkf_78, t, t, min_step, min_step, max_step) for t in tolerances],
-        'RKF5(6)': [VariableRKF(CoefficientSets.rkf_56, t, t, min_step, min_step, max_step) for t in tolerances],
-        'DP8(7)': [VariableRKF(CoefficientSets.rkdp_87, t, t, min_step, min_step, max_step) for t in tolerances],
-        'ABM': [ ABM(t, t, min_step, min_step, max_step) for t in tolerances],
+        'RKF7(8)': [VariableRKF(CoefficientSets.rkf_78, t, t, initial_step, 0, max_step) for t in tolerances],
+        'RKF5(6)': [VariableRKF(CoefficientSets.rkf_56, t, t, initial_step, 0, max_step) for t in tolerances],
+        'DP8(7)': [VariableRKF(CoefficientSets.rkdp_87, t, t, initial_step, 0, max_step) for t in tolerances[1:]], # Cant handle 1e-15
+        'ABM': [ ABM(t, t, initial_step, min_step, max_step) for t in tolerances[1:]],
     }
-
 
     plot_integrator_comparison(TEST_CASES, benchmark_integrator_settings, integrator_options, )
     plt.show()
