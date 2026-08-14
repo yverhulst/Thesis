@@ -105,22 +105,20 @@ def plot_benchmark_comparison(asteroid_ids: list,
         plt.savefig(fig_save_dir / 'benchmarks.pdf')
 
 
-def compute_integrator_comparison(
+def plot_integrator_comparison(
         asteroid_ids: list,
         benchmark_integrator_settings: dict,
         integrator_options: dict,
         save_path: Path = None,
-) -> dict:
+) -> None:
     """Compare integrator options against a benchmark for each testcase.
 
-    benchmark_integrator_settings as {asteroid id: Integrator}
-
-    integrator_options as {integrator name: list[Integrator]}
+    Initial states retrieved from Horizons
     """
-    results = {}
+    fig1, axs1 = plt.subplots(1, len(asteroid_ids), sharey=True)
+    fig2, axs2 = plt.subplots(1, len(asteroid_ids), sharey=True)
 
-    for id in asteroid_ids:
-        results[id] = {}
+    for i, id in enumerate(asteroid_ids):
 
         initial_state = get_initial_state(id)
 
@@ -131,74 +129,58 @@ def compute_integrator_comparison(
 
         # Propagate with selected integrators
         for integrator_name, integrators in integrator_options.items():
-            results[id][integrator_name] = {}
+            r_diff_own_list = []
+            r_diff_benchmark_list = []
+            function_evaluation_list = []
 
+            # Propagate different tolerances
             for integrator in integrators:
                 tolerance = integrator.rtol
 
-                print(f'Propagating {id} with {integrator_name}, tolerance {tolerance:.0e}...')
+                print(f'Propagating {id} with {integrator_name}, tolerance {tolerance}...')
                 config = DynamicsConfig(integrator=integrator)
                 propagation = Propagation(config, id)
                 state_history = propagation.propagate(INITIAL_EPOCH, initial_state, PROPAGATION_END,PROPAGATION_START)
 
                 _, r_diff_own = compare_solutions(state_history_benchmark, state_history) # Evaluate at integrator's own timesteps
                 _, r_diff_benchmark = compare_solutions(state_history, state_history_benchmark) # Evaluate at benchmark's timesteps
+                number_of_function_evaluations = propagation.propagation_results.total_number_of_function_evaluations
 
-                results[id][integrator_name][tolerance] = {
-                    'function_evaluations': propagation.propagation_results.total_number_of_function_evaluations,
-                    'max_error_own_steps': max(r_diff_own),
-                    'max_error_benchmark_steps': max(r_diff_benchmark),
-                }
-    # Save to file
-    if save_path:
-        with open(save_path / 'integrator_errors.pkl', 'wb') as f:
-            pickle.dump(results, f)
-
-    return results
+                r_diff_own_list.append(max(r_diff_own))
+                r_diff_benchmark_list.append(max(r_diff_benchmark))
+                function_evaluation_list.append(number_of_function_evaluations)
 
 
-def plot_integrator_comparison(integrator_analysis_results: dict,
-                               max_step_size: float | str = None,
-                               at_benchmark_steps: bool = False,
-                               threshold: float = 1,
-                               fig_save_dir: Path = FIG_SAVE_DIR):
-    """Plot maximum integration errors vs. number of function evaluations
-    """
-    format_tolerance = lambda tol: rf'$10^{{{int(np.log10(tol))}}}$'
-    fig, axes = plt.subplots(1, len(integrator_analysis_results), squeeze=False, sharey=True)
+            # Plot integrator results
+            axs1[i].plot(function_evaluation_list,
+                         r_diff_own_list,
+                         label=f'{integrator_name}',
+                         linestyle='--',
+                         marker='s')
+            axs2[i].plot(function_evaluation_list,
+                         r_diff_benchmark_list,
+                         label=f'{integrator_name}',
+                         linestyle='--',
+                         marker='s')
+            for ax in [axs1, axs2]:
+                ax[i].set_title(f'Asteroid {id}')
+                ax[i].set_xscale('log')
+                ax[i].set_yscale('log')
 
-    # Loop through asteroid test-cases
-    for ax, (id, results_per_integrator) in zip(axes[0], integrator_analysis_results.items()):
+        # Plot thresholds
+        axs1[i].axhline(y=1, linestyle='--', color='red')
+        axs2[i].axhline(y=1, linestyle='--', color='red')
 
-        # Loop through integrators
-        for integrator_name, results_per_tolerance in results_per_integrator.items():
-            tolerances = sorted(results_per_tolerance, reverse=True)
-            evaluations = [results_per_tolerance[t]['function_evaluations'] for t in tolerances]
-            error_field = 'max_error_benchmark_steps' if at_benchmark_steps else 'max_error_own_steps'
-            errors = [results_per_tolerance[t][error_field] for t in tolerances]
+    handles, labels = axs1[0].get_legend_handles_labels()
 
-            line, = ax.plot(evaluations, errors, linestyle='dashed', marker='s', label=integrator_name)
-            for tolerance, x, y in zip(tolerances, evaluations, errors):
-                ax.annotate(format_tolerance(tolerance), (x, y),
-                            textcoords='offset points', xytext=(4, 4),
-                            fontsize=8, color=line.get_color())
+    for fig in [fig1, fig2]:
+        fig.supxlabel('Number of function evaluations')
+        fig.supylabel('Maximum integrator error (m)')
+        fig.legend(handles, labels, loc='outside upper center', ncol=len(labels))
 
-        ax.axhline(threshold, linestyle='dashed', color='red', label='threshold')
-        ax.legend()
-        ax.set_title(f'Asteroid {id}')
-        ax.set_yscale('log')
-        ax.set_xscale('log')
-        ax.margins(0.12) # Keep tolerance annotations inside the axes
+    if save_path is not None:
+        plt.savefig(save_path / 'integrator_comparison.pdf')
 
-    title = 'Evaluation at benchmark timesteps.' if at_benchmark_steps else 'Evaluation at integrators timesteps.'
-    if max_step_size:
-        title += rf' (max. $\Delta t$ = {max_step_size})'
-    fig.suptitle(title)
-    fig.supxlabel('Number of function evaluations')
-    fig.supylabel('Maximum integration error (m)')
-
-    if fig_save_dir is not None:
-        plt.savefig(fig_save_dir / 'integrator_comparison.pdf')
 
 
 def plot_step_size_over_time(
@@ -285,14 +267,9 @@ if __name__ == '__main__':
         'DP8(7)': [VariableRKF(CoefficientSets.rkdp_87, t, t, min_step, min_step, max_step) for t in tolerances],
         'ABM': [ ABM(t, t, min_step, min_step, max_step) for t in tolerances],
     }
-    # save_path = Path.cwd() / 'output' / 'integrator_analysis'
-    # save_path.mkdir(parents=True, exist_ok=True)
-    results = compute_integrator_comparison(TEST_CASES, benchmark_integrator_settings, integrator_options)
-   # with open(save_path / 'integrator_errors.pkl', 'rb') as f:
-    #    results = pickle.load(f)
 
-    plot_integrator_comparison(results, at_benchmark_steps=False)
-    plot_integrator_comparison(results, at_benchmark_steps=True )
+
+    plot_integrator_comparison(TEST_CASES, benchmark_integrator_settings, integrator_options, )
     plt.show()
 
     # integrators_for_timesteps = {
