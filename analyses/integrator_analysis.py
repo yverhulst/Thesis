@@ -96,7 +96,7 @@ def plot_benchmark_comparison(asteroid_ids: list,
 
     # Global x,y labels and legend
     fig.supxlabel('Epochs (y)')
-    fig.supylabel('Position difference (m)')
+    fig.supylabel('Integrator error (m)')
     handles, labels = axes[0].get_legend_handles_labels()
     fig.legend(handles, labels, loc='outside upper center', ncols=len(labels))
 
@@ -189,6 +189,7 @@ def plot_step_size_over_time(
         integrator_settings: dict,
         min_step_size: float = None,
         max_step_size: float = None,
+        fig_save_dir: Path | None = FIG_SAVE_DIR,
 
 ):
     """Plot step sizes of integrator over time.
@@ -197,32 +198,37 @@ def plot_step_size_over_time(
     """
     time_step_array = lambda sh: np.diff(list(sh.keys()))
 
-    fig, axes = plt.subplots(1, len(asteroid_ids), squeeze=False, sharey=True)
+    fig, axes = plt.subplots(1, len(asteroid_ids), sharey=True)
 
-    for ax, id in zip(axes[0], asteroid_ids):
-        initial_state = get_initial_state(id)
+    for ax, id_ in zip(axes, asteroid_ids):
+        initial_state = get_initial_state(id_)
 
         for integrator_name, integrator_option in integrator_settings.items():
 
-            print(f'Propagating {id} with {integrator_name}...')
+            print(f'Propagating {id_} with {integrator_name}...')
             config = DynamicsConfig(integrator=integrator_option)
-            propagation = Propagation(config, id)
+            propagation = Propagation(config, id_)
             state_history = propagation.propagate(INITIAL_EPOCH, initial_state, PROPAGATION_END,PROPAGATION_START)
-            time_steps = time_step_array(state_history) / 3600 # in hrs
+            time_steps = time_step_array(state_history)
             epochs = list(state_history.keys())[:-1]
 
             ax.plot(epochs_to_years(epochs), time_steps, label=integrator_name)
 
         if min_step_size:
-            ax.axhline(min_step_size/3600, linestyle='dashed', color='red', label='Min stepsize')
+            ax.axhline(min_step_size, linestyle='dashed', color='red', label='Min stepsize')
         if max_step_size:
-            ax.axhline(max_step_size/3600, linestyle='dashed', color='red', label='Max stepsize')
+            ax.axhline(max_step_size, linestyle='dashed', color='red', label='Max stepsize')
 
-        ax.legend()
-        ax.set_title(f'Asteroid {id}')
+        ax.set_title(f'Asteroid {id_}')
+        ax.set_yscale('log')
 
+    handles, labels = axes[0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc = 'outside upper center', ncol=len(labels))
     fig.supxlabel('Epoch (y)')
-    fig.supylabel('Step size (hr)')
+    fig.supylabel('Step size (s)')
+
+    if fig_save_dir is not None:
+        plt.savefig(FIG_SAVE_DIR / 'integrator_time_steps.pdf')
 
 
 def accuracy_threshold_selection(archive_path: Path):
@@ -253,29 +259,30 @@ if __name__ == '__main__':
     #
     # plt.show()
 
-    benchmark_integrator_settings = {
-        TEST_CASES[0] : FixedRKF(10000, CoefficientSets.rkf_56),
-        TEST_CASES[1] : FixedRKF(80000, CoefficientSets.rkf_56),
-        TEST_CASES[2] : FixedRKF(10000, CoefficientSets.rkf_56),
-    }
-    min_step = 3600 # Necessary for ABM
-    initial_step = 3600
-    max_step = 365*86400 # Large
-    tolerances = [1e-15,1e-14, 1e-13, 1e-12, 1e-11, 1e-10]
-    integrator_options = {
-        'RKF12(10)': [VariableRKF(CoefficientSets.rkf_1210, t, t, min_step, min_step,max_step) for t in tolerances],
-        'RKF7(8)': [VariableRKF(CoefficientSets.rkf_78, t, t, initial_step, 0, max_step) for t in tolerances],
-        'RKF5(6)': [VariableRKF(CoefficientSets.rkf_56, t, t, initial_step, 0, max_step) for t in tolerances],
-        'DP8(7)': [VariableRKF(CoefficientSets.rkdp_87, t, t, initial_step, 0, max_step) for t in tolerances[1:]], # Cant handle 1e-15
-        'ABM': [ ABM(t, t, initial_step, min_step, max_step) for t in tolerances[1:]],
-    }
-
-    plot_integrator_comparison(TEST_CASES, benchmark_integrator_settings, integrator_options, )
-    plt.show()
-
-    # integrators_for_timesteps = {
-    #     'DP8(7)': VariableRKF(CoefficientSets.rkdp_87, 1e-14, 1e-14, 3600, 1e-15, 365*86400),
-    #     'ABM': ABM(1e-11, 1e-11, 3600, 3600, 14*86400),
+    # benchmark_integrator_settings = {
+    #     TEST_CASES[0] : FixedRKF(10000, CoefficientSets.rkf_56),
+    #     TEST_CASES[1] : FixedRKF(80000, CoefficientSets.rkf_56),
+    #     TEST_CASES[2] : FixedRKF(10000, CoefficientSets.rkf_56),
     # }
-    # plot_step_size_over_time(TEST_CASES,integrators_for_timesteps,)
+    # min_step = 3600 # Necessary for ABM
+    # initial_step = 3600
+    # max_step = 365*86400 # Large
+    # tolerances = [1e-15,1e-14, 1e-13, 1e-12, 1e-11, 1e-10]
+    # integrator_options = {
+    #     'RKF12(10)': [VariableRKF(CoefficientSets.rkf_1210, t, t, min_step, min_step,max_step) for t in tolerances],
+    #     'RKF7(8)': [VariableRKF(CoefficientSets.rkf_78, t, t, initial_step, 0, max_step) for t in tolerances],
+    #     'RKF5(6)': [VariableRKF(CoefficientSets.rkf_56, t, t, initial_step, 0, max_step) for t in tolerances],
+    #     'DP8(7)': [VariableRKF(CoefficientSets.rkdp_87, t, t, initial_step, 0, max_step) for t in tolerances[1:]], # Cant handle 1e-15
+    #     'ABM': [ ABM(t, t, initial_step, min_step, max_step) for t in tolerances[1:]],
+    # }
+    #
+    # plot_integrator_comparison(TEST_CASES, benchmark_integrator_settings, integrator_options, )
     # plt.show()
+
+    integrators_for_timesteps = {
+        'DP8(7) (tol. 1e-14)': VariableRKF(CoefficientSets.rkdp_87, 1e-14, 1e-14, 3600, 1e-15, 365*86400),
+        'ABM (tol. 1e-12)': ABM(1e-12, 1e-12, 3600, 3600, 365*86400),
+        'RK5(6) (tol. 1e-15)': VariableRKF(CoefficientSets.rkf_56, 1e-15, 1e-15, 3600, 1e-15, 365*86400),
+    }
+    plot_step_size_over_time(TEST_CASES,integrators_for_timesteps,)
+    plt.show()
