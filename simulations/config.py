@@ -2,51 +2,41 @@
 from dataclasses import dataclass, field
 from tudatpy.astro.time_representation import DateTime
 from tudatpy.dynamics.propagation_setup.integrator import CoefficientSets, OrderToIntegrate
+from enum import Enum, auto
 
 @dataclass
 class Integrator:
     """Integrator setup"""
     pass
 
+
 @dataclass
 class FixedRKF(Integrator):
     """Fixed Runge-Kutta integrator"""
-    # Step size for fixed RKF integrator
+
     step_size: float
-
-    # Coefficient set
     coefficient_set: CoefficientSets
-
-    # Order to use
     order_to_use: OrderToIntegrate = OrderToIntegrate.lower
+
 
 @dataclass
 class VariableRKF(Integrator):
     """Variable stepsize Runge-Kutta integrator"""
     coefficient_set: CoefficientSets
-
     rtol: float
-
     atol: float
-
     initial_step: float
-
     min_step: float
-
     max_step: float
+
 
 @dataclass
 class ABM(Integrator):
     """Adams-Bashforth-Moulton variable integrator"""
-
     rtol: float
-
     atol: float
-
     initial_step: float
-
     min_step: float
-
     max_step: float
 
 
@@ -62,37 +52,79 @@ def default_integrator() -> Integrator:
     return integrator_settings
 
 
+class RelativisticDynamics(Enum):
+    """Choices for relativistic dynamics"""
+    NONE = auto()
+    SCHWARZSCHILD = auto()
+    EIH = auto()
+
+
+class SmallBodyPerturbations(Enum):
+    """Choices for small body perturbations"""
+    NONE = auto()
+    MOST_MASSIVE_16 = auto()
+    ALL = auto()
+    ALL_AND_RING = auto()
+
+
+class SmallBodyEphemerisType(Enum):
+    """Choice for the ephemeris type for small body perturbations"""
+    DIRECT_SPICE = auto()
+    INTERPOLATED_SPICE = auto()
+
+
+class PhotocenterModel(Enum):
+    """Choice for the photocenter model"""
+    NONE = auto()
+    SPHERICAL = auto()
+    ELLIPSOIDAL = auto()
+
+
+class LightDeflection(Enum):
+    """Options for relativistic light deflection"""
+    NONE = auto()
+    SUN_ONLY = auto()
+    ALL_BODIES = auto()
+
+
+class LightTimeCorrectionType(Enum):
+    """Choices for light time correction type"""
+    EUCLIDIAN = auto()
+    FIRST_ORDER = auto()
+    SECOND_ORDER = auto()
+
+
+class LightTimeCorrectionBodies(Enum):
+    """Choices for light time correction bodies"""
+    SUN_ONLY = auto()
+    ALL_BODIES = auto()
+
+
+class GaiaEphemerisOrigin(Enum):
+    """Choices for gaia ephemeris origin"""
+    EARTH = auto()
+    SSB = auto()
+
+
 @dataclass
 class DynamicsConfig:
     """Configurations for dynamics (propagation/estimation)"""
-    # Use relativistic dynamics. 0: No perturbation; 1: Schwarzschild term from sun; 2:Full EIH for major planets
-    relativistic_eom: int = 1
+    # Model choices
+    relativistic_eom: RelativisticDynamics = RelativisticDynamics.SCHWARZSCHILD
+    small_body_perturbations: SmallBodyPerturbations = SmallBodyPerturbations.MOST_MASSIVE_16
+    small_body_ephemeris_type: SmallBodyEphemerisType = SmallBodyEphemerisType.DIRECT_SPICE
+    sun_j2: bool = False # only possible without EIH
 
-    # Use small body perturbations.  0: None, 1: 16 massive main belt, 2: all, 3: ring
-    small_body_perturbations: int = 1
-
-    # 0: Vectors from Spice, 1: interpolated from Spice
-    small_body_ephemeris_type: int = 0
-
-    # Include sun J2 term (only possible without EIH formulation)
-    sun_j2: bool = False
-
-    # Include Yarkovsky acceleration
-    yarkovsky_parameter: float = None # m/s^2
-
-    # Include solar radiation pressure
-    srp_coefficient: float = 0
-
-    # Integrator settings
+    # Integrator
     integrator: Integrator = field(default_factory=default_integrator)
 
     def __post_init__(self):
         """Input validation"""
         input_validation = (
-            self.relativistic_eom in [0,1,2],
-            self.small_body_perturbations in [0,1,2,3],
-            self.small_body_ephemeris_type in [0,1],
-            not (self.sun_j2 and self.relativistic_eom == 2),
+            isinstance(self.relativistic_eom, RelativisticDynamics),
+            isinstance(self.small_body_perturbations, SmallBodyPerturbations),
+            isinstance(self.small_body_ephemeris_type, SmallBodyEphemerisType),
+            not (self.sun_j2 and self.relativistic_eom is RelativisticDynamics.EIH),
             isinstance(self.integrator, Integrator)
         )
         if not all(input_validation):
@@ -102,34 +134,21 @@ class DynamicsConfig:
 @dataclass
 class EstimationConfig:
     """Configurations for estimation class"""
-    # Dynamical model used for the estimation
     dynamics: DynamicsConfig = field(default_factory=DynamicsConfig)
 
-    # Define observational arc
+    # Observation span
     observation_start: float = DateTime(2014, 7, 26, 0, 0, 0).epoch() # Default: entire Gaia FPR arc
     observation_end: float = DateTime(2020, 1, 20, 0, 0, 0).epoch()
-
-    # By default, these are set based on observational arc chosen
-    propagation_start: float = None
+    propagation_start: float = None # By default, these are set based on observational arc chosen
     propagation_end: float = None
     estimation_epoch: float = None
 
-    # Photocenter model
-    photocenter_model :str | None = 'spherical'
-
-    # Relativistic bending of light. 0: None, 1: Sun only, 2: All major bodies
-    light_bending_bodies: int = 1
-
-    # Light-time correction fidelity. Use same bodies for correction as for light-bending correction.
-    light_time_correction_type: int = 0 # 0: Euclidean, 1: 1st order rel. 2: 2nd order rel.
-    light_time_correction_bodies: int = 0 # 0: Sun, 1: all major bodies
-
-    # Add additional parameters to estimate
-    estimate_empirical_acceleration: bool = False
-    estimate_yarkovsky: bool = False
-
-    # Gaia ephemeris type. False = barycentric, True = geocentric
-    gaia_geocentric: bool = True
+    # Model choices
+    photocenter_model: PhotocenterModel = PhotocenterModel.SPHERICAL
+    light_bending_bodies: LightDeflection = LightDeflection.SUN_ONLY
+    light_time_correction_type: LightTimeCorrectionType = LightTimeCorrectionType.EUCLIDIAN
+    light_time_correction_bodies: LightTimeCorrectionBodies = LightTimeCorrectionBodies.SUN_ONLY
+    gaia_ephemeris: GaiaEphemerisOrigin = GaiaEphemerisOrigin.EARTH
 
     # Outlier rejection
     chi2_recovery: float = 24
@@ -149,10 +168,10 @@ class EstimationConfig:
             self.propagation_end = self.observation_end + time_buffer
 
         input_validation = (
-            self.light_bending_bodies in [0,1,2],
-            self.light_time_correction_type in [0,1,2],
-            self.light_time_correction_bodies in [0,1],
-            self.photocenter_model in [None, 'spherical', 'ellipsoidal'],
+            isinstance(self.light_bending_bodies, LightDeflection),
+            isinstance(self.light_time_correction_type, LightTimeCorrectionType),
+            isinstance(self.light_time_correction_bodies, LightTimeCorrectionBodies),
+            isinstance(self.photocenter_model, PhotocenterModel),
             self.observation_start < self.observation_end,
             isinstance(self.dynamics, DynamicsConfig),
             self.propagation_start < self.observation_start,

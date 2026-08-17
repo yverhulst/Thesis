@@ -17,7 +17,21 @@ import pandas as pd
 from pathlib import Path
 from tudatpy.astro.element_conversion import j2000_to_eclipj2000
 from tudatpy.interface import spice
-from simulations.config import DynamicsConfig, EstimationConfig, Integrator, FixedRKF, VariableRKF, ABM
+from simulations.config import (
+    DynamicsConfig,
+    EstimationConfig,
+    Integrator,
+    FixedRKF,
+    VariableRKF,
+    ABM,
+    RelativisticDynamics,
+    SmallBodyPerturbations,
+    SmallBodyEphemerisType,
+    PhotocenterModel,
+    LightDeflection,
+    LightTimeCorrectionType,
+    LightTimeCorrectionBodies, GaiaEphemerisOrigin,
+)
 from simulations.inputs import EstimationInputs
 from tudatpy.astro.time_representation import DateTime
 from tudatpy.math.interpolators import lagrange_interpolation, LagrangeInterpolatorBoundaryHandling, BoundaryInterpolationType
@@ -159,10 +173,10 @@ class DynamicsSetup:
             )
 
         # Add perturbers
-        if self.config.small_body_perturbations != 0:
+        if self.config.small_body_perturbations is not SmallBodyPerturbations.NONE:
 
-            # Option 1: first 16 bodies, option 2: all 373 bodies
-            max_idx = 16 if self.config.small_body_perturbations == 1 else len(self.perturber_data)
+            max_idx = (16 if self.config.small_body_perturbations is SmallBodyPerturbations.MOST_MASSIVE_16
+                       else len(self.perturber_data))
 
             for i in range(max_idx):
 
@@ -174,7 +188,7 @@ class DynamicsSetup:
                 body_settings.add_empty_settings(designation)
 
                 # Add ephemeris directly from spice
-                if self.config.small_body_ephemeris_type == 0:
+                if self.config.small_body_ephemeris_type is SmallBodyEphemerisType.DIRECT_SPICE:
                     body_settings.get(designation).ephemeris_settings = environment_setup.ephemeris.direct_spice(
                         self.global_frame_origin, self.global_frame_orientation, str(spkid))
 
@@ -206,7 +220,7 @@ class DynamicsSetup:
                 )
 
         # Add ring model as ring in ecliptic x-y plane centered on the sun
-        if self.config.small_body_perturbations == 3:
+        if self.config.small_body_perturbations is SmallBodyPerturbations.ALL_AND_RING:
             body_settings.add_empty_settings('Main-belt remaining mass')
             gm = 3.4e-11 * spice.get_body_gravitational_parameter('Sun')
             radius = 3.165 * ASTRONOMICAL_UNIT
@@ -286,7 +300,7 @@ class DynamicsSetup:
                                'Neptune Barycenter',
                                'Pluto Barycenter', ]
 
-        if self.config.relativistic_eom in (0, 1):  # Point mass gravity type
+        if self.config.relativistic_eom in (RelativisticDynamics.NONE, RelativisticDynamics.SCHWARZSCHILD):
             accelerations = {
                 body: [propagation_setup.acceleration.point_mass_gravity()]
                 for body in gravity_main_bodies
@@ -294,7 +308,7 @@ class DynamicsSetup:
             if self.config.sun_j2:
                 accelerations['Sun'] = [propagation_setup.acceleration.spherical_harmonic_gravity(2, 0)]
 
-            if self.config.relativistic_eom == 1:  # Schwarzschild term for sun
+            if self.config.relativistic_eom is RelativisticDynamics.SCHWARZSCHILD:
                 accelerations['Sun'] += [propagation_setup.acceleration.relativistic_correction(
                     use_schwarzschild=True, use_de_sitter=False, use_lense_thirring=False
                 )]
@@ -310,7 +324,7 @@ class DynamicsSetup:
         for body in perturbing_bodies:
             accelerations[body] = [propagation_setup.acceleration.point_mass_gravity()]
 
-        if self.config.small_body_perturbations == 3:
+        if self.config.small_body_perturbations is SmallBodyPerturbations.ALL_AND_RING:
             accelerations['Main-belt remaining mass'] = [propagation_setup.acceleration.ring_gravity()]
 
         # Create acceleration model
@@ -436,8 +450,9 @@ class EstimationSetup:
                 rotation_rate=2 * np.pi / self.inputs.rotation_period,
             )
 
+        gaia_geocentric = True if self.config.gaia_ephemeris is GaiaEphemerisOrigin.EARTH else False
         return self.dynamics.build_system_of_bodies(
-            self.inputs.astrometry.get_gaia_ephemeris(self.config.gaia_geocentric),
+            self.inputs.astrometry.get_gaia_ephemeris(gaia_geocentric),
             reference_ephemeris_settings,
             rotation_model_settings,
         )
@@ -526,19 +541,21 @@ class EstimationSetup:
         )
 
         # Define bodies that exert gravitational light bending
-        if self.config.light_bending_bodies == 0:
+        if self.config.light_bending_bodies is LightDeflection.NONE:
             light_bending_bodies = []
-        elif self.config.light_bending_bodies == 1:
+        elif self.config.light_bending_bodies is LightDeflection.SUN_ONLY:
             light_bending_bodies = ['Sun']
         else:
             light_bending_bodies = ['Sun', 'Mercury', 'Venus', 'Earth', 'Moon', 'Mars','Jupiter','Saturn','Uranus',
                                     'Neptune','Pluto']
 
         mpc_number = self.inputs.mpc_number
+        photocenter_model = (None if self.config.photocenter_model is PhotocenterModel.NONE
+                             else self.config.photocenter_model.name.lower())
         astrometry.correct_observations(
             bodies = bodies,
             light_deflection_bodies = light_bending_bodies,
-            photocenter_correction_model = self.config.photocenter_model,
+            photocenter_correction_model = photocenter_model,
             diameters = {mpc_number : self.inputs.diameter} if self.inputs.diameter else None,
             ellipsoid_semi_axes = {mpc_number : self.inputs.semi_axes} if self.inputs.semi_axes else None,
         )
@@ -570,18 +587,18 @@ class EstimationSetup:
 
         # Apply light time correction
         light_time_correction_settings = []
-        if self.config.light_time_correction_bodies == 0:
+        if self.config.light_time_correction_bodies is LightTimeCorrectionBodies.SUN_ONLY:
             bodies = ['Sun']
         else:
             bodies = ['Sun','Mercury','Venus','Earth','Moon','Mars','Jupiter','Saturn','Uranus','Neptune','Pluto']
 
-        if self.config.light_time_correction_type == 1:
+        if self.config.light_time_correction_type is LightTimeCorrectionType.FIRST_ORDER:
             light_time_correction_settings.append(
                 observable_models_setup.light_time_corrections.first_order_relativistic_light_time_correction(
                     perturbing_bodies = bodies
                 )
             )
-        if self.config.light_time_correction_type == 2:
+        elif self.config.light_time_correction_type is LightTimeCorrectionType.SECOND_ORDER:
             light_time_correction_settings.append(
                 observable_models_setup.light_time_corrections.approximated_second_order_relativistic_light_time_correction(
                     perturbing_bodies = bodies
@@ -595,4 +612,3 @@ class EstimationSetup:
                     link_ends = link, light_time_correction_settings=light_time_correction_settings )
             )
         return observation_settings_list
-
