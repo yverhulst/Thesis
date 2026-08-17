@@ -1,289 +1,187 @@
 """Find sensitivity of asteroid orbits to modeling of main belt perturbers"""
 from matplotlib import pyplot as plt
 from pathlib import Path
+from tudatpy.data.gaia import GaiaAsteroids
 from postprocessing.helpers import state_cart_to_kepler, covariance_cart_to_kepler
-from simulations import EstimationResults
+from postprocessing.plotters import prettify_plots
 import time
-from simulations.estimation import Estimation
-from simulations.config import EstimationConfig
-from simulations.inputs import EstimationInputs
-from analyses.utils import heliocentric_to_barycentric
-from tudatpy.data.gaia import GaiaAsteroids, GaiaAstrometry
-from data.jpl import load_diameter
+from simulations import (EstimationConfig,
+                         SmallBodyPerturbations,
+                         SmallBodyEphemerisType, DynamicsConfig, EstimationResults)
+from analyses.utils import setup_worker_logging, get_sample_high_accuracy_data, \
+    collect_estimation_input_objects, do_estimation, collect_estimation_result_objects
 import multiprocessing
 import numpy as np
 from tudatpy.constants import ASTRONOMICAL_UNIT
-from simulations.config import DynamicsConfig
-from collections import defaultdict
+import matplotlib as mpl
+
+prettify_plots()
 
 
-def do_estimation(inputs):
-    """Main function to run estimation"""
-    config, asteroid = inputs
+def plot_state_deviation_wrt_formal_errors(results_collection: dict,
+                                           gaia_asteroids: GaiaAsteroids,
+                                           fig_save_dir: Path  |None = None,):
+    """Plot semi-major axis difference vs sigma_a per model comparison, coloured by orbit class.
+    GaiaAsteroids needed to get orbit class"""
+    asteroid_table = gaia_asteroids.table
+    fig1, ax1 = plt.subplots(1,3, sharey=True) # Semi major axis deviations
+    fig2, ax2 = plt.subplots(1,3, sharey=True) # Full state deviations
+    colors = mpl.color_sequences['tab20']
+    orbit_classes = ['Atira', 'Aten', 'Apollo', 'Amor', 'MCA',
+                  'IMB', 'MB', 'OMB', 'Trojan', 'Centaur', 'TNO']
+    color_dict = dict(zip(orbit_classes, colors))
 
-    estimation = Estimation(config, asteroid)
-    results = estimation.run_estimation()
-    file_name = f'{asteroid.mpc_number}_{config.dynamics.small_body_perturbations}'
+    all_mpc_numbers = np.asarray(list(results_collection.keys()), dtype=int)
+    asteroid_table_rows = asteroid_table[asteroid_table['number_mp'].isin(all_mpc_numbers)]
 
-    return results, file_name
+    # Collect results by orbit class for plotting calls
+    for orbit_class, orbit_class_asteroids in asteroid_table_rows.groupby('orbit_class'):
 
+        a_diff_to_plot = [[],[],[]]
+        sigma_a_to_plot = [[],[],[]]
+        a_to_plot = [[],[],[]]
+        mahalanobis_to_plot = [[],[],[]]
 
-def get_astrometry_objects(mpc_numbers: list,
-                           archive_file_path: Path = Path.cwd()/'data'/'SsoObservation'/'gaia_astrometry_archive.parquet'):
-    """Get astrometry objects for given mpc number of asteroids"""
-    gaia_astro = GaiaAstrometry.load_from_local_archive(
-        archive_file_path, mpc_numbers
-    )
-    # Each asteroid gets own astrometry object to be passed to estimation object
-    astro_objects = {mpc: gaia_astro.copy_for_mpc(mpc) for mpc in mpc_numbers}
+        for mpc_number in orbit_class_asteroids['number_mp']:
 
-    return astro_objects
+            results_for_asteroid = results_collection[mpc_number]
+            orbit_elements_list = []
+            orbit_elements_covariance_list = []
+            # Collect results per model
+            for model in SmallBodyPerturbations:
+                model_name = model.name.lower()
+                results = results_for_asteroid[model_name]
+                state = results.estimated_parameters
+                parameter_covariance = results.parameter_covariance
+                epoch = results.config['estimation_epoch']
 
+                orbit_elements_list.append(state_cart_to_kepler(state, epoch, ecliptic_frame=True))
+                orbit_elements_covariance_list.append(covariance_cart_to_kepler(parameter_covariance, state, epoch))
+            # Compute state deviations
+            for i in range(3):
+                a = orbit_elements_list[i][0]
+                orbit_element_diff = orbit_elements_list[i + 1] - orbit_elements_list[i]
+                a_diff = orbit_element_diff[0]
+                orbit_element_cov = orbit_elements_covariance_list[i]
+                sigma_a = np.sqrt(orbit_element_cov[0, 0])
+                mahalanobis = np.sqrt(orbit_element_diff.T @ np.linalg.inv(orbit_element_cov) @ orbit_element_diff)
 
-def get_asteroid_data(mpc_numbers: list,
-                      gaia_asteroids: GaiaAsteroids) -> dict:
-    """Pre-load all external asteroid data, so it is loaded once instead of per estimation"""
-    astro_objects = get_astrometry_objects(mpc_numbers)
-    initial_states = get_initial_states_from_gaia_orbits(mpc_numbers, gaia_asteroids)
-    diameters = get_asteroid_diameters_from_jpl(mpc_numbers)
+                a_diff_to_plot[i].append(a_diff)
+                sigma_a_to_plot[i].append(sigma_a)
+                a_to_plot[i].append(a / ASTRONOMICAL_UNIT)
+                mahalanobis_to_plot[i].append(mahalanobis)
 
-    return {
-        mpc: EstimationInputs(
-            mpc_number=mpc,
-            astrometry=astro_objects[mpc],
-            initial_state=initial_states[mpc][1],
-            initial_time=initial_states[mpc][0],
-            diameter=diameters[mpc],
-        )
-        for mpc in mpc_numbers
-    }
-
-def get_initial_states_from_gaia_orbits(mpc_numbers: list, gaia_asteroids):
-    """Get initial states for asteroids from Gaia-derived orbit data, as {mpc number: (epoch, barycentric state)}"""
-    initial_states = {}
-
-    for mpc in mpc_numbers:
-        epoch, state = gaia_asteroids.get_state_for_mpc(mpc)
-        initial_states[mpc] = (epoch, heliocentric_to_barycentric(epoch, state))
-
-    return initial_states
-
-def get_asteroid_diameters_from_jpl(mpc_numbers: list):
-    """Load asteroid diameters from JPL SBDB"""
-    # Retrieve with sleep in between to avoid overloading server
-    def retrieve_with_sleep(mpc, sleep_time):
-        time.sleep(sleep_time)
-        return load_diameter(mpc)
-
-    return {mpc: retrieve_with_sleep(mpc, 1) for mpc in mpc_numbers}
-
-
-
-def get_test_cases(number: int,
-                   gaia_asteroids: GaiaAsteroids,
-                   show_scatter=False) -> list[int]:
-    """Randomly select test-case asteroids for the analyses and plot selection of chosen asteroids"""
-    # Load in gaia-derived orbit data
-    all_data = gaia_asteroids.table
-
-    # Compute orbit accuracy metric
-    all_data = all_data.assign(
-        a=lambda x: np.vstack(x['orbital_elements'])[:,0]
-    )
-    all_data = all_data.assign(
-        sigma_a = lambda x: np.sqrt(
-            np.vstack(x['orbital_elements_var_covar_matrix'])[::6, 0]
-        )
-    )
-    all_data = all_data.assign( # Measure for accuracy (how constrained an orbit is)
-        orbit_accuracy=lambda x: x.sigma_a / x.a
-    )
-    all_data = all_data.dropna()
-
-    test_cases = [] # MPC numbers of selected test-case asteroids
-    rng = np.random.default_rng(42)
-
-    for orbit_class, data in all_data.groupby('orbit_class'):
-        if orbit_class == 'none' or orbit_class == 'unknown':
-            continue
-        # Select candidates per orbit class that are below orbit accuracy threshold (median of orbit class)
-        threshold = np.median(data['orbit_accuracy'])
-        candidate_mpc = data.loc[data['orbit_accuracy'] < threshold, 'number_mp'].to_numpy()
-        n = min(number, len(candidate_mpc))
-
-        test_cases += list(rng.choice(candidate_mpc, size=n, replace=False))
-
-    if show_scatter:
-        fig, ax = plt.subplots()
-        test_case_data = all_data[all_data['number_mp'].isin(test_cases)]
-        ax.scatter(all_data['a'] / ASTRONOMICAL_UNIT, all_data['orbit_accuracy'], label='Gaia FPR data', s=30)
-        ax.scatter(test_case_data['a'] / ASTRONOMICAL_UNIT, test_case_data['orbit_accuracy'], label='Test cases', s=30)
-        ax.set_yscale('log')
-        ax.set_xlabel('a (au)')
-        ax.set_ylabel(r'$\sigma_a$/$a$')
-        ax.grid()
-        ax.legend()
-        plt.show()
-
-    return test_cases
-
-
-
-def _collect_results(output_dir: Path, gaia_asteroids: GaiaAsteroids) -> dict:
-    """Collect results from sensitivity analysis for plotting"""
-    # Find asteroids for which there is data
-    mpc_numbers = list({int(r.name.split('_')[0]) for r in output_dir.iterdir()})
-    orbit_table = gaia_asteroids.table
-
-    results = defaultdict(dict) # Keys are orbit classes, values are dicts with keys mpc numbers and values results
-
-    for mpc_number in mpc_numbers:
-        orbit_class = orbit_table.loc[
-            orbit_table['number_mp'] == mpc_number, 'orbit_class'
-        ].iloc[0]
-        # if orbit_class == 'none':
-        #     continue
-
-        orbit_elements, covariance_kepler, chi2 = [], [], []
-        # Each asteroid estimated with 4 model fidelities for small-body pertubers
-        for model_fidelity in range(4):
-            res = EstimationResults.load(output_dir / f'{mpc_number}_{model_fidelity}')
-            state = res.estimated_parameters
-            epoch = res.metadata['estimation_epoch']
-            orbit_elements.append(state_cart_to_kepler(state, epoch))
-            covariance_kepler.append(covariance_cart_to_kepler(res.parameter_covariance, state, epoch))
-            chi2.append(res.metadata['reduced_chi2'])
-
-        a_diff, sigma_a, mahalanobis = [], [], []
+        # Plot results for this orbit class
         for i in range(3):
-            delta_oe = orbit_elements[i + 1] - orbit_elements[i] # Change from less to more accurate model
-            a_diff.append(abs(delta_oe[0]))
-            sigma_a.append(np.sqrt(covariance_kepler[i + 1][0, 0]))
-            mahalanobis.append(np.sqrt(delta_oe.T @ np.linalg.inv(covariance_kepler[i + 1]) @ delta_oe))
+            ax1[i].scatter(sigma_a_to_plot[i],
+                           a_diff_to_plot[i],
+                           label=orbit_class,
+                           color=color_dict[orbit_class],
+                           s=10)
+            ax2[i].scatter(a_to_plot[i],
+                           mahalanobis_to_plot[i],
+                           label=orbit_class,
+                           color=color_dict[orbit_class],
+                           s=10)
 
-        results[orbit_class][mpc_number] = {
-            'a': orbit_elements[-1][0],
-            'a_diff': a_diff,
-            'sigma_a': sigma_a,
-            'chi2': chi2,
-            'mahalanobis': mahalanobis,
-        }
+    # Plot thresholds
+    for i in range(3):
+        ax1[i].axline((0,0), slope=1, color='red', linestyle='--', label=r'$\sigma_a = a$')
+        ax2[i].axhline(y=3, color='red', linestyle='--', label='MHD = 3')
 
-    return results
-
-
-def plot_sma_differences(results: dict):
-    """Plot semi-major axis difference vs sigma_a per model comparison, coloured by orbit class"""
-    labels = ['16 MBA vs none', '373 Asteroids vs 16 MBA', '373 Asteroids + Ring vs w/o Ring']
-    fig, ax = plt.subplots(1, 3)
+    plot_titles = ['16 MBA | None', '373 A | 16 MBA', '373 A+R | 373 A']
+    for ax in [ax1, ax2]:
+        for i in range(3):
+            ax[i].set_title(plot_titles[i])
 
     for i in range(3):
-        for orbit_class, asteroids in results.items():
-            sigma_a = [a['sigma_a'][i] for a in asteroids.values()]
-            a_diff = [a['a_diff'][i] for a in asteroids.values()]
-            ax[i].scatter(sigma_a, a_diff,  label=orbit_class)
-        ax[i].plot([0, 1e7], [0, 1e7], linestyle='--', color='r', label=r'$\sigma_a$=$\Delta a$')
-        ax[i].set_xscale('log')
-        ax[i].set_yscale('log')
-        ax[i].set_title(labels[i])
-        ax[i].set_xlabel(r'$\sigma_a$ (m)')
-        ax[i].set_ylabel(r'$\Delta a$ (m)')
-        ax[i].grid()
-        ax[i].legend()
+        ax1[i].set_xscale('log')
+        ax1[i].set_yscale('log')
+        ax2[i].set_yscale('log')
+        ax1[i].set_aspect('equal')
+
+    fig1.supxlabel(r'$\sigma_a$ (m)')
+    fig1.supylabel(r'$\Delta_a$ (m)')
+    fig2.supxlabel(r'$a$ (AU)')
+    fig2.supylabel(r'Mahalanobis distance')
+
+    handles, labels = ax1[0].get_legend_handles_labels()
+
+    for fig in [fig1, fig2]:
+        fig.legend(handles, labels,loc='outside upper center', ncol=len(labels) // 2 + 1, fontsize='small')
+
+    if fig_save_dir is not None:
+        for fig, file_name in [(fig1,'sma_deviations.pdf'), (fig2, 'mahalanobis_offsets.pdf')]:
+            fig.savefig(fig_save_dir / file_name)
 
 
-def plot_chi2(results: dict):
-    """Plot reduced chi2 vs model fidelity, one line per asteroid, coloured by orbit class"""
-    fig, ax = plt.subplots()
+def run_analysis():
+    """Code to generate results"""
+    # Set up output directory
+    output_dir = Path.cwd() / 'output' / 'perturber_sensitivity_nominal'
+    output_dir.mkdir(parents=True, exist_ok=False)
 
-    for orbit_class, asteroids in results.items():
-        for data in asteroids.values():
-            ax.plot(range(4), data['chi2'], linestyle='--', )
-            ax.scatter(range(4), data['chi2'],)
-
-    handles = [plt.Line2D([], [], linestyle='--', label=c) for c in results]
-    ax.legend(handles=handles)
-    ax.grid()
-    ax.set_xlabel('Model fidelity')
-    ax.set_ylabel(r'Reduced $\chi^2$')
-
-
-def plot_mahalanobis_offsets(results: dict):
-    """Plot Mahalanobis offset vs a per model comparison, coloured by orbit class"""
-    labels = ['16 MBA vs none', '373 Asteroids vs 16 MBA', '373 Asteroids + Ring vs w/o Ring']
-    fig, ax = plt.subplots(1, 3)
-
-    for i in range(3):
-        for orbit_class, asteroids in results.items():
-            a = [data['a'] / ASTRONOMICAL_UNIT for data in asteroids.values()]
-            offset = [data['mahalanobis'][i] for data in asteroids.values()]
-            ax[i].scatter(a, offset, label=orbit_class)
-        ax[i].axhline(y=3, linestyle='--', color='red', label='MHD = 3')
-        ax[i].set_yscale('log')
-        ax[i].set_title(labels[i])
-        ax[i].set_xlabel('a (au)')
-        ax[i].set_ylabel('Mahalanobis offset')
-        ax[i].grid()
-        ax[i].legend()
-
-
-
-if __name__ == "__main__":
-
-    # Load Gaia reference orbit data
     print('Loading orbit data from Gaia archive...')
     archive_path = Path.cwd() / 'data' / 'SsoSource' / 'gaia_source.parquet'
     gaia_asteroids = GaiaAsteroids.load_from_local_archive(archive_path)
-    #
-    # print('Selecting test cases...')
-    # test_cases = get_test_cases(number = 100, gaia_asteroids=gaia_asteroids, show_scatter=False)
-    #
-    # print('Fetching estimation input data...')
-    # asteroid_data = get_asteroid_data(test_cases, gaia_asteroids)
-    #
-    # inputs = []
-    # for mpc in test_cases:
-    #     for model_fidelity in [0,1,2,3]: # Run estimation for every asteroid with three different models for small-bodies
-    #         inputs += [(
-    #             EstimationConfig(dynamics=DynamicsConfig(small_body_perturbations=model_fidelity,
-    #                                                      small_body_ephemeris_type=1)),
-    #             asteroid_data[mpc],
-    #         )]
-    #
-    # print(f'Number of estimations to run: {len(inputs)}')
-    #
-    # # Set up output directory
-    # output_dir = Path.cwd() / 'output' / 'perturber_sensitivity_analysis100'
-    # output_dir.mkdir(parents=True, exist_ok=True)
-    # dir_not_empty = len([f for f in output_dir.iterdir()]) > 0
-    # if dir_not_empty:
-    #     raise RuntimeError('Output directory contains files')
-    #
-    # num_cores = multiprocessing.cpu_count() - 2
-    #
-    # print('Starting multiprocessing')
-    # start_time = time.time()
-    #
-    # multiprocessing.set_start_method('spawn')
-    # with multiprocessing.Pool(processes=num_cores) as pool:
-    #
-    #     for output in pool.imap_unordered(do_estimation, inputs):
-    #
-    #         results, file_name = output
-    #
-    #         results.save(output_dir / file_name)
-    #
-    # end_time = time.time()
-    # print(f'Total elapsed time {end_time - start_time} seconds')
 
-    results = _collect_results(
-        Path.cwd() / 'output' / 'perturber_sensitivity_analysis100',
+    print('Selecting test cases...')
+    test_cases = get_sample_high_accuracy_data(number_per_class=100, gaia_asteroids=gaia_asteroids, show_scatter=True)
+
+    print('Fetching estimation input data...')
+    estimation_inputs_dict = collect_estimation_input_objects(
+        test_cases,
         gaia_asteroids
     )
 
-    plot_sma_differences(results)
-    plot_mahalanobis_offsets(results)
+    inputs = []
+    for mpc in test_cases:
+        for small_body_model in SmallBodyPerturbations:
+            dynamics_config = DynamicsConfig(small_body_perturbations=small_body_model,
+                                             small_body_ephemeris_type=SmallBodyEphemerisType.INTERPOLATED_SPICE)
+            inputs += [
+                (EstimationConfig(dynamics=dynamics_config),estimation_inputs_dict[mpc])
+            ]
+
+    print(f'Number of estimations to run: {len(inputs)}')
+
+    num_cores = multiprocessing.cpu_count() - 2
+
+    print('Starting multiprocessing')
+    start_time = time.time()
+
+    multiprocessing.set_start_method('spawn')
+    with multiprocessing.Pool(processes=num_cores,
+                              initializer=setup_worker_logging,
+                              initargs=(output_dir / 'errors.log',)) as pool:
+
+        for output in pool.imap_unordered(do_estimation, inputs):
+
+            if output is None:
+                continue
+
+            model_name = output.config['dynamics']['small_body_perturbations'].name.lower()
+            file_name = str(output.metadata['mpc_number']) + '_' + model_name
+
+            output.save(output_dir / file_name)
+
+    end_time = time.time()
+    print(f'Total elapsed time {end_time - start_time} seconds')
+
+def plot_results():
+    """Code to plot results"""
+    results_collection = collect_estimation_result_objects(Path.cwd() / 'output' / 'perturber_sensitivity')
+    gaia_asteroid_archive = GaiaAsteroids.load_from_local_archive(
+        Path.cwd() / 'data' / 'SsoSource' / 'gaia_source.parquet'
+    )
+    plot_state_deviation_wrt_formal_errors(
+        results_collection, gaia_asteroid_archive,
+    )
     plt.show()
+
+if __name__ == "__main__":
+   # run_analysis()
+    plot_results()
 
 
 

@@ -4,7 +4,7 @@ from tudatpy.data.gaia import GaiaAsteroids, GaiaAstrometry
 from pathlib import Path
 from data.damit import DamitModel
 from data.jpl import load_diameter
-from simulations import EstimationInputs
+from simulations import EstimationInputs, EstimationResults
 import matplotlib.pyplot as plt
 from tudatpy.constants import ASTRONOMICAL_UNIT
 from tudatpy.interface import spice
@@ -38,10 +38,29 @@ def heliocentric_to_barycentric(epoch: float,
     return state + sun_state_vector
 
 
+def collect_estimation_result_objects(output_dir: Path) -> dict:
+    """Collect the EstimationResults objects in a dict keyed by MPC number"""
+    results_collection = {}
+
+    for dir in output_dir.iterdir():
+        if not dir.is_dir():
+            continue
+
+        dir_name = dir.name
+        mpc_number, estimation_type = dir_name.split('_', maxsplit=1)
+        results_object = EstimationResults.load(dir)
+
+        results_for_asteroid = results_collection.get(int(mpc_number), {})
+        results_for_asteroid[estimation_type] = results_object
+        results_collection[int(mpc_number)] = results_for_asteroid
+
+    return results_collection
+
+
 def collect_estimation_input_objects(
         mpc_numbers: list,
         gaia_asteroids: GaiaAsteroids,
-        load_shape_models: dict,
+        load_shape_models: dict | None = None,
 ):
     """
     For some list of MPC numbers collect all input objects and store in a dict. This is done so that initial states
@@ -66,7 +85,7 @@ def collect_estimation_input_objects(
         archive_file_path, mpc_numbers
     )
 
-    data_containers = {}
+    inputs_collection = {} # Keys are MPC, value is EstimationInput object
     for mpc in mpc_numbers.copy():
 
         try:
@@ -87,7 +106,7 @@ def collect_estimation_input_objects(
             else:
                 ellipsoid_params = {}
 
-            asteroid_data = EstimationInputs(
+            inputs = EstimationInputs(
                 mpc_number=mpc,
                 astrometry=gaia_astrometry,
                 initial_state=initial_state,
@@ -95,20 +114,22 @@ def collect_estimation_input_objects(
                 diameter=diameter,
                 **ellipsoid_params
             )
-            data_containers[mpc] = asteroid_data
+            inputs_collection[mpc] = inputs
 
         except Exception as e:
             print(f'Could not load data for {mpc}, removing. Reason: {e}')
             mpc_numbers.remove(mpc)
 
-    return data_containers
+    return inputs_collection
 
 
 
-def get_sample_high_accuracy_data(number: int,
+def get_sample_high_accuracy_data(number_per_class: int,
                                   gaia_asteroids: GaiaAsteroids,
                                   show_scatter=False) -> list[int]:
-    """Randomly select test-case asteroids for the analyses and plot selection of chosen asteroids"""
+    """From each major orbit class, choose N asteroids that have a \sigma_a / a below the median of that class.
+    This randomly selects a sample of asteroids which have the most accurate orbit data in the catalog. Returns
+    a list of MPC numbers"""
     # Load in gaia-derived orbit data
     all_data = gaia_asteroids.table
 
@@ -130,14 +151,14 @@ def get_sample_high_accuracy_data(number: int,
     rng = np.random.default_rng(42)
 
     for orbit_class, data in all_data.groupby('orbit_class'):
-        if orbit_class == 'none' or orbit_class == 'unknown':
-            continue
-        # Select candidates per orbit class that are below orbit accuracy threshold (median of orbit class)
-        threshold = np.median(data['orbit_accuracy'])
-        candidate_mpc = data.loc[data['orbit_accuracy'] < threshold, 'number_mp'].to_numpy()
-        n = min(number, len(candidate_mpc))
+        if orbit_class == 'unknown':
+            continue # Skip asteroids which don't belong in any orbit class
 
-        test_cases += list(rng.choice(candidate_mpc, size=n, replace=False))
+        threshold = np.median(data['orbit_accuracy'])
+        candidate_mpc_numbers = data.loc[data['orbit_accuracy'] <= threshold, 'number_mp'].to_numpy()
+        number_per_class_ = min(number_per_class, len(candidate_mpc_numbers))
+
+        test_cases += list(rng.choice(candidate_mpc_numbers, size=number_per_class_, replace=False))
 
     if show_scatter:
         fig, ax = plt.subplots()
@@ -147,7 +168,6 @@ def get_sample_high_accuracy_data(number: int,
         ax.set_yscale('log')
         ax.set_xlabel('a (au)')
         ax.set_ylabel(r'$\sigma_a$/$a$')
-        ax.grid()
         ax.legend()
         plt.show()
 
@@ -170,7 +190,7 @@ def do_estimation(inputs):
     try:
         config, asteroid = inputs
         estimation = Estimation(config, asteroid)
-        results = estimation.run_estimation()
+        results = estimation.run_estimation(raise_on_non_converged_estimation=True)
 
     except Exception as e:
         logging.exception(f'Estimation failed for {inputs[1].mpc_number}: {e}')
@@ -185,7 +205,7 @@ def do_estimation_half_span(inputs):
     Then, the result from the half-arc estimation is used to compute residuals over the full arc, where the second half
     of the arc will be out-of-sample residuals"""
 
-    def estimation(inputs):
+    try:
         config, est_inputs = inputs
 
         # First we do the estimation over half the observation arc. We need to adjust the arc in the configs
@@ -194,7 +214,7 @@ def do_estimation_half_span(inputs):
         config_half_span = replace(config, observation_end=observation_end, estimation_epoch=estimation_epoch)
 
         estimation_half_span = Estimation(config_half_span, est_inputs)
-        results_half_span = estimation_half_span.run_estimation()
+        results_half_span = estimation_half_span.run_estimation(raise_on_non_converged_estimation=True)
         initial_epoch, initial_state = config_half_span.estimation_epoch, results_half_span.estimated_parameters
 
         # Take the estimated state from the half-arc estimation, and use as inputs for the full arc estimation
@@ -204,15 +224,11 @@ def do_estimation_half_span(inputs):
         estimation_full = Estimation(config_full_span_one_iter, est_inputs_full_span_one_iter)
         results_full_span = estimation_full.run_estimation()
 
-        return results_full_span
-
-    try:
-        results = estimation(inputs)
 
     except Exception as e:
         logging.exception(f'Estimation failed for {inputs[1].mpc_number}: {e}')
         return None
 
-    return results
+    return results_full_span
 
 
