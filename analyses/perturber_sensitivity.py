@@ -2,14 +2,16 @@
 from matplotlib import pyplot as plt
 from pathlib import Path
 from tudatpy.data.gaia import GaiaAsteroids
+from tudatpy.interface import spice
+import pandas as pd
 from postprocessing.helpers import state_cart_to_kepler, covariance_cart_to_kepler
 from postprocessing.plotters import prettify_plots
 import time
 from simulations import (EstimationConfig,
                          SmallBodyPerturbations,
-                         SmallBodyEphemerisType, DynamicsConfig, EstimationResults)
+                         SmallBodyEphemerisType, DynamicsConfig, EstimationResults, Propagation)
 from analyses.utils import setup_worker_logging, get_sample_high_accuracy_data, \
-    collect_estimation_input_objects, do_estimation, collect_estimation_result_objects
+    collect_estimation_input_objects, do_estimation, collect_estimation_result_objects, do_estimation_half_span
 import multiprocessing
 import numpy as np
 from tudatpy.constants import ASTRONOMICAL_UNIT
@@ -45,6 +47,9 @@ def plot_state_deviation_wrt_formal_errors(results_collection: dict,
         for mpc_number in orbit_class_asteroids['number_mp']:
 
             results_for_asteroid = results_collection[mpc_number]
+            if len(results_for_asteroid) != 4:
+                continue # If propagation failed for any model, skip this asteroid
+
             orbit_elements_list = []
             orbit_elements_covariance_list = []
             # Collect results per model
@@ -115,10 +120,58 @@ def plot_state_deviation_wrt_formal_errors(results_collection: dict,
             fig.savefig(fig_save_dir / file_name)
 
 
-def run_analysis():
+def plot_distance_to_closest_perturber(results_object: EstimationResults):
+    """Compute and plot the distance from asteroid to closest perturber"""
+    state_history = results_object.state_history
+    perturber_kernel_file = Path.cwd() / 'data' / 'ephemerides' / 'sb441-n373s.bsp'
+    spice.load_kernel('data/ephemerides/de440.bsp')
+    spice.load_kernel(str(perturber_kernel_file))
+    perturber_gm_file = pd.read_csv(Path.cwd()/'data'/'ephemerides'/'sb441gm.txt',
+                                 delimiter=' ',
+                                 names=['designation', 'mpc_number', 'spkid', 'gm'],)
+    perturber_gm_file['gm'] *= ASTRONOMICAL_UNIT ** 3 / 86400 ** 2  # Convert to SI
+    spice_ids = perturber_gm_file['spkid'].to_list()
+
+    # Find perturber that had closest approach to asteroid throughout propagation
+    min_distance = np.inf
+    closest_perturber = ''
+    for epoch, asteroid_state in zip(state_history[:,0], state_history[:,1:4]):
+
+        for spice_id in spice_ids:
+
+            perturber_state = spice.get_body_cartesian_position_at_epoch(
+                str(spice_id), 'SSB','J2000','NONE', epoch
+            )
+            asteroid_perturber_distance = np.linalg.norm(asteroid_state - perturber_state)
+
+            if asteroid_perturber_distance < min_distance:
+                min_distance = asteroid_perturber_distance
+                closest_perturber = spice_id
+
+    closest_perturber_mpc = perturber_gm_file.loc[perturber_gm_file['spkid'] == closest_perturber,'mpc_number'].item()
+    print(f'Closest perturbers MPC number: {closest_perturber_mpc}')
+
+    # Plot distance between asteroid and perturber
+    distance_list = []
+    for epoch, asteroid_state in zip(state_history[:,0], state_history[:,1:4]):
+
+        perturber_state = spice.get_body_cartesian_position_at_epoch(
+            str(closest_perturber), 'SSB', 'J2000','NONE', epoch
+        )
+        distance_list.append(np.linalg.norm(asteroid_state - perturber_state))
+
+    fig, ax = plt.subplots()
+    epoch_in_yrs = lambda epoch: epoch / (365.25 * 86400) + 2000
+    ax.plot(epoch_in_yrs(state_history[:,0]),
+            distance_list,)
+    ax.set_xlabel('Epoch (y)')
+    ax.set_ylabel('Distance (m)')
+
+
+
+def run_analysis(output_dir: Path, estimation_function):
     """Code to generate results"""
     # Set up output directory
-    output_dir = Path.cwd() / 'output' / 'perturber_sensitivity_nominal'
     output_dir.mkdir(parents=True, exist_ok=False)
 
     print('Loading orbit data from Gaia archive...')
@@ -143,7 +196,8 @@ def run_analysis():
                 (EstimationConfig(dynamics=dynamics_config),estimation_inputs_dict[mpc])
             ]
 
-    print(f'Number of estimations to run: {len(inputs)}')
+    number_of_estimations = len(inputs)
+    print(f'Number of estimations to run: {number_of_estimations}')
 
     num_cores = multiprocessing.cpu_count() - 2
 
@@ -151,11 +205,12 @@ def run_analysis():
     start_time = time.time()
 
     multiprocessing.set_start_method('spawn')
+    counter = 0
     with multiprocessing.Pool(processes=num_cores,
                               initializer=setup_worker_logging,
                               initargs=(output_dir / 'errors.log',)) as pool:
 
-        for output in pool.imap_unordered(do_estimation, inputs):
+        for output in pool.imap_unordered(estimation_function, inputs):
 
             if output is None:
                 continue
@@ -164,6 +219,8 @@ def run_analysis():
             file_name = str(output.metadata['mpc_number']) + '_' + model_name
 
             output.save(output_dir / file_name)
+            counter += 1
+            print(f'{counter} / {number_of_estimations}')
 
     end_time = time.time()
     print(f'Total elapsed time {end_time - start_time} seconds')
@@ -178,9 +235,12 @@ def plot_results():
         results_collection, gaia_asteroid_archive,
     )
     plt.show()
+    # plot_distance_to_closest_perturber(results_collection[17206]['all'])
+    # plt.show()
 
 if __name__ == "__main__":
-   # run_analysis()
+    run_analysis(output_dir = Path.cwd() / 'output' / 'perturber_sensitivity_half_span',
+                 estimation_function = do_estimation_half_span)
     plot_results()
 
 
