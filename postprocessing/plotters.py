@@ -5,11 +5,11 @@ import matplotlib.pyplot as plt
 import numpy as np
 from postprocessing.helpers import RAD2MAS
 from tudatpy.astro.frame_conversion import inertial_to_rsw_rotation_matrix
+import matplotlib as mpl
 
-
-# Colorblind-safe categorical colors (Okabe-Ito palette).
-SERIES = ['#0072B2', '#D55E00', '#009E73', '#CC79A7',
-          '#56B4E9', '#E69F00', '#000000', '#F0E442']
+# SERIES = ['#0072B2', '#D55E00', '#009E73', '#CC79A7',
+#           '#56B4E9', '#E69F00', '#000000', '#F0E442']
+SERIES = mpl.color_sequences['okabe_ito']
 RTN_COLORS = SERIES[:3]
 
 # Colors for accepted/rejected observations
