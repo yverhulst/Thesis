@@ -163,8 +163,8 @@ def get_sample_high_accuracy_data(number_per_class: int,
     if show_scatter:
         fig, ax = plt.subplots()
         test_case_data = all_data[all_data['number_mp'].isin(test_cases)]
-        ax.scatter(all_data['a'] / ASTRONOMICAL_UNIT, all_data['orbit_accuracy'], label='Gaia FPR data', s=30)
-        ax.scatter(test_case_data['a'] / ASTRONOMICAL_UNIT, test_case_data['orbit_accuracy'], label='Test cases', s=30)
+        ax.scatter(all_data['a'] / ASTRONOMICAL_UNIT, all_data['orbit_accuracy'], label='Gaia FPR data', s=10)
+        ax.scatter(test_case_data['a'] / ASTRONOMICAL_UNIT, test_case_data['orbit_accuracy'], label='Test cases', s=10)
         ax.set_yscale('log')
         ax.set_xlabel('a (au)')
         ax.set_ylabel(r'$\sigma_a$/$a$')
@@ -185,7 +185,8 @@ def setup_worker_logging(log_file: Path):
 
 def do_estimation(inputs):
     """Function to pass to workers
-    Does a regular estimation using the provided inputs and configuration. Returns the EstimationResults object
+    Does a regular estimation using the provided inputs and configuration. Returns the EstimationResults object.
+    Excludes estimations that fail to converge and logs reason to errors.log.
     """
     try:
         config, asteroid = inputs
@@ -201,34 +202,35 @@ def do_estimation(inputs):
 
 def do_estimation_half_span(inputs):
     """Function to pass to workers
-    Adjusts the observation arc in the config to do the estimation only over the first half of the original span.
-    Then, the result from the half-arc estimation is used to compute residuals over the full arc, where the second half
-    of the arc will be out-of-sample residuals"""
-
+    Does an estimation but explicitly cuts the observation arc in half, to only perform estimation over the first
+    half of observations. Estimation epoch is untouched. Non-converged estimations are thrown away"""
     try:
         config, est_inputs = inputs
-
-        # First we do the estimation over half the observation arc. We need to adjust the arc in the configs
-        observation_end = (config.observation_start + config.observation_end) / 2
-        estimation_epoch = (config.observation_start + observation_end) / 2
-        config_half_span = replace(config, observation_end=observation_end, estimation_epoch=estimation_epoch)
-
-        estimation_half_span = Estimation(config_half_span, est_inputs)
-        results_half_span = estimation_half_span.run_estimation(raise_on_non_converged_estimation=True)
-        initial_epoch, initial_state = config_half_span.estimation_epoch, results_half_span.estimated_parameters
-
-        # Take the estimated state from the half-arc estimation, and use as inputs for the full arc estimation
-        # The inputs must be adjusted for the new initial state, and we do only one iteration (no estimation)
-        config_full_span_one_iter = replace(config, maximum_iterations=1)
-        est_inputs_full_span_one_iter = replace(est_inputs, initial_time=initial_epoch, initial_state=initial_state)
-        estimation_full = Estimation(config_full_span_one_iter, est_inputs_full_span_one_iter)
-        results_full_span = estimation_full.run_estimation()
-
+        adjusted_observation_end = (config.observation_start + config.observation_end) / 2
+        config = replace(config, observation_end=adjusted_observation_end) # Keep estimation epoch the same
+        estimation = Estimation(config, est_inputs)
+        results = estimation.run_estimation(raise_on_non_converged_estimation=True)
 
     except Exception as e:
         logging.exception(f'Estimation failed for {inputs[1].mpc_number}: {e}')
         return None
 
-    return results_full_span
+    return results
+
+def do_pre_fit(inputs):
+    """Function to pass to workers
+    Does an estimation but explicitly sets number of iterations to 1 so that no estimation is done"""
+    try:
+        config, asteroid = inputs
+        config = replace(config, maximum_iterations=1)
+        estimation = Estimation(config, asteroid)
+        results = estimation.run_estimation()
+
+    except Exception as e:
+        logging.exception(f'Propagation failed for {inputs[1].mpc_number}: {e}')
+        return None
+
+    return results
+
 
 
