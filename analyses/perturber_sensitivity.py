@@ -1,17 +1,20 @@
 """Find sensitivity of asteroid orbits to modeling of main belt perturbers"""
+from dataclasses import replace
+
 from matplotlib import pyplot as plt
 from pathlib import Path
 from tudatpy.data.gaia import GaiaAsteroids
 from tudatpy.interface import spice
 import pandas as pd
 from postprocessing.helpers import state_cart_to_kepler, covariance_cart_to_kepler
-from postprocessing.plotters import prettify_plots
+from postprocessing.plotters import prettify_plots, plot_residual_histogram
 import time
 from simulations import (EstimationConfig,
                          SmallBodyPerturbations,
-                         SmallBodyEphemerisType, DynamicsConfig, EstimationResults, Propagation)
+                         SmallBodyEphemerisType, DynamicsConfig, EstimationResults, Propagation, EstimationInputs)
 from analyses.utils import setup_worker_logging, get_sample_high_accuracy_data, \
-    collect_estimation_input_objects, do_estimation, collect_estimation_result_objects, do_estimation_half_span
+    collect_estimation_input_objects, do_estimation, collect_estimation_result_objects, do_estimation_half_span, \
+    do_pre_fit
 import multiprocessing
 import numpy as np
 from tudatpy.constants import ASTRONOMICAL_UNIT
@@ -23,8 +26,9 @@ prettify_plots()
 def plot_state_deviation_wrt_formal_errors(results_collection: dict,
                                            gaia_asteroids: GaiaAsteroids,
                                            fig_save_dir: Path  |None = None,):
-    """Plot semi-major axis difference vs sigma_a per model comparison, coloured by orbit class.
-    GaiaAsteroids needed to get orbit class"""
+    """Plot deviation in state against formal error. Semi-major axis against uncertainty and full Mahalanobis distance
+    between solutions, taking into account full covariance.
+    GaiaAsteroids needed to get orbit class of asteroids"""
     asteroid_table = gaia_asteroids.table
     fig1, ax1 = plt.subplots(1,3, sharey=True) # Semi major axis deviations
     fig2, ax2 = plt.subplots(1,3, sharey=True) # Full state deviations
@@ -48,7 +52,7 @@ def plot_state_deviation_wrt_formal_errors(results_collection: dict,
 
             results_for_asteroid = results_collection[mpc_number]
             if len(results_for_asteroid) != 4:
-                continue # If propagation failed for any model, skip this asteroid
+                continue # If estimation not present for any of the models, skip this asteroid
 
             orbit_elements_list = []
             orbit_elements_covariance_list = []
@@ -168,9 +172,41 @@ def plot_distance_to_closest_perturber(results_object: EstimationResults):
     ax.set_ylabel('Distance (m)')
 
 
+def plot_residual_histograms_in_span_out_of_span(results_collection: dict):
+    """Plot in-span and out-of-span residuals"""
+    fig, ax = plt.subplots(3, 2, figsize=(6.3,5.5))
 
-def run_analysis(output_dir: Path, estimation_function):
-    """Code to generate results"""
+    model_names = [model.name.lower() for model in SmallBodyPerturbations]
+    residuals_in_span = {name: [] for name in model_names}
+    residuals_out_of_span = {name: [] for name in model_names}
+
+    for results_for_asteroid in results_collection.values():
+        if len(results_for_asteroid) != 4:
+            continue
+
+        for model_name in model_names:
+
+            results_object = results_for_asteroid[model_name]
+            residual_array = results_object.residuals_al_ac
+            epochs = residual_array[:,0]
+            span_split = results_object.config['estimation_epoch'] # This may not always be the case!
+            residuals_al_inspan = residual_array[epochs <= span_split, 1]
+            residuals_al_outspan = residual_array[epochs > span_split, 1]
+
+            residuals_in_span[model_name].append(residuals_al_inspan)
+            residuals_out_of_span[model_name].append(residuals_al_outspan)
+
+    for i, model in enumerate(model_names[:-1]):
+        plot_residual_histogram(
+            np.concatenate(residuals_in_span[model]),
+            ax=ax[i, 0])
+        plot_residual_histogram(
+            np.concatenate(residuals_out_of_span[model]),
+        ax=ax[i, 1])
+
+
+def run_estimation_process(output_dir: Path, estimation_function):
+    """Code to run the estimation and store results"""
     # Set up output directory
     output_dir.mkdir(parents=True, exist_ok=False)
 
@@ -225,23 +261,95 @@ def run_analysis(output_dir: Path, estimation_function):
     end_time = time.time()
     print(f'Total elapsed time {end_time - start_time} seconds')
 
+
+def run_prefit_process(output_dir: Path, results_collection: dict):
+    """Code to load in existing results and use those to perform prefit runs"""
+    # Set up output directory
+    output_dir.mkdir(parents=True, exist_ok=False)
+
+    archive_path = Path.cwd() / 'data' / 'SsoSource' / 'gaia_source.parquet'
+    asteroids_with_results = list(results_collection.keys())
+    estimation_inputs_per_mpc = collect_estimation_input_objects(
+        asteroids_with_results,
+        GaiaAsteroids.load_from_local_archive(archive_path)
+    )
+
+    # Adjust initial states of the estimation inputs for all asteroids and models
+    estimation_inputs_per_mpc_per_model = {mpc: {} for mpc in results_collection.keys()}
+
+    for mpc_number, results_for_asteroid in results_collection.items():
+        inputs = estimation_inputs_per_mpc[mpc_number]
+
+        for small_body_model in SmallBodyPerturbations:
+
+            model_name = small_body_model.name.lower()
+            results_object = results_for_asteroid[model_name]
+
+            estimation_inputs_per_mpc_per_model[mpc_number][small_body_model] = replace(
+                inputs,
+                initial_time = results_object.config.estimation_epoch,
+                initial_state = results_object.estimated_parameters
+            )
+
+
+    inputs = []
+    for mpc in asteroids_with_results:
+        for small_body_model in SmallBodyPerturbations:
+            dynamics_config = DynamicsConfig(small_body_perturbations=small_body_model,
+                                             small_body_ephemeris_type=SmallBodyEphemerisType.INTERPOLATED_SPICE)
+            inputs += [
+                (EstimationConfig(dynamics=dynamics_config),
+                 estimation_inputs_per_mpc_per_model[mpc][small_body_model])
+            ]
+
+    number_of_estimations = len(inputs)
+    print(f'Number of estimations to run: {number_of_estimations}')
+
+    num_cores = multiprocessing.cpu_count() - 2
+
+    print('Starting multiprocessing')
+    start_time = time.time()
+
+    multiprocessing.set_start_method('spawn')
+    counter = 0
+    with multiprocessing.Pool(processes=num_cores,
+                              initializer=setup_worker_logging,
+                              initargs=(output_dir / 'errors.log',)) as pool:
+
+        for output in pool.imap_unordered(do_pre_fit, inputs):
+
+            if output is None:
+                continue
+
+            model_name = output.config['dynamics']['small_body_perturbations'].name.lower()
+            file_name = str(output.metadata['mpc_number']) + '_' + model_name
+
+            output.save(output_dir / file_name)
+            counter += 1
+            print(f'{counter} / {number_of_estimations}')
+
+    end_time = time.time()
+    print(f'Total elapsed time {end_time - start_time} seconds')
+
 def plot_results():
     """Code to plot results"""
-    results_collection = collect_estimation_result_objects(Path.cwd() / 'output' / 'perturber_sensitivity')
-    gaia_asteroid_archive = GaiaAsteroids.load_from_local_archive(
-        Path.cwd() / 'data' / 'SsoSource' / 'gaia_source.parquet'
-    )
-    plot_state_deviation_wrt_formal_errors(
-        results_collection, gaia_asteroid_archive,
-    )
+    results_collection = collect_estimation_result_objects(Path.cwd() / 'output' / 'perturber_sensitivity_half_span')
+    # gaia_asteroid_archive = GaiaAsteroids.load_from_local_archive(
+    #     Path.cwd() / 'data' / 'SsoSource' / 'gaia_source.parquet'
+    # )
+    # plot_state_deviation_wrt_formal_errors(
+    #     results_collection, gaia_asteroid_archive,
+    # )
+    # plt.show()
+    plot_residual_histograms_in_span_out_of_span(results_collection)
     plt.show()
     # plot_distance_to_closest_perturber(results_collection[17206]['all'])
     # plt.show()
 
 if __name__ == "__main__":
-    run_analysis(output_dir = Path.cwd() / 'output' / 'perturber_sensitivity_half_span',
-                 estimation_function = do_estimation_half_span)
-    plot_results()
+    run_estimation_process(output_dir =Path.cwd() / 'output' / 'perturber_sensitivity_fpr_span',
+                           estimation_function = do_estimation)
+   # plot_results()
 
 
 
