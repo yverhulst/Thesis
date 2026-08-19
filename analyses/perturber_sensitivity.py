@@ -172,6 +172,68 @@ def plot_distance_to_closest_perturber(results_object: EstimationResults):
     ax.set_ylabel('Distance (m)')
 
 
+def plot_short_arc_long_arc_differences(results_collection_short_arc: dict,
+                                        results_collection_long_arc: dict,):
+    """Plot difference between short and long arc solutions normalized by short arc uncertainty"""
+    fig,ax = plt.subplots(1,2)
+
+    mpc_with_short_arc = set(results_collection_short_arc.keys())
+    mpc_with_long_arc = set(results_collection_long_arc.keys())
+    common_mpc_numbers = list(mpc_with_long_arc & mpc_with_short_arc)
+
+    normalized_a_diff_to_plot = [[],[],[],[]]
+    mahalanobis_to_plot = [[],[],[],[]]
+
+    for mpc_number in common_mpc_numbers:
+
+        results_short_arc_per_model = results_collection_short_arc[mpc_number]
+        results_long_arc_per_model = results_collection_long_arc[mpc_number]
+        if len(results_short_arc_per_model) !=4:
+            continue
+        if sorted(list(results_short_arc_per_model.keys())) != sorted(list(results_long_arc_per_model.keys())):
+            continue
+
+        # Collect results per model
+        for i, model in enumerate(SmallBodyPerturbations):
+            model_name = model.name.lower()
+            results_short_arc = results_short_arc_per_model[model_name]
+            results_long_arc = results_long_arc_per_model[model_name]
+
+            state_short_arc = results_short_arc.estimated_parameters
+            parameter_covariance_short_arc = results_short_arc.parameter_covariance
+            epoch_short_arc = results_short_arc.config['estimation_epoch']
+            orbit_element_covariance_short_arc = covariance_cart_to_kepler(
+                parameter_covariance_short_arc, state_short_arc, epoch_short_arc
+            )
+            assert epoch_short_arc == results_long_arc.config['estimation_epoch']
+
+            state_long_arc = results_long_arc.estimated_parameters
+
+            orbit_elements_short_arc = state_cart_to_kepler(state_short_arc, epoch_short_arc)
+            orbit_elements_long_arc = state_cart_to_kepler(state_long_arc, epoch_short_arc)
+            orbit_element_diff = orbit_elements_short_arc - orbit_elements_long_arc
+            a_diff = orbit_element_diff[0]
+            mahalanobis = np.sqrt(orbit_element_diff.T @ np.linalg.inv(orbit_element_covariance_short_arc) @ orbit_element_diff)
+            sigma_a = np.sqrt(orbit_element_covariance_short_arc[0,0])
+            normalized_a_diff = a_diff / sigma_a
+
+            normalized_a_diff_to_plot[i].append(normalized_a_diff)
+            mahalanobis_to_plot[i].append(mahalanobis)
+
+    for i,model in enumerate(SmallBodyPerturbations):
+        ax[0].hist(normalized_a_diff_to_plot[i], label=model.name.lower(), histtype='step',bins=250,density=True)
+        ax[1].hist(mahalanobis_to_plot[i], label=model.name.lower(), histtype='step',bins=250,density=True)
+
+    x = np.linspace(-10, 10, 500)
+    pdf = (1 / np.sqrt(2 * np.pi)) * np.exp(-0.5 * x ** 2)
+    print(len(normalized_a_diff_to_plot[0]))
+    ax[0].plot(x, pdf, label='N(0,1)', linestyle='--', color='red')
+    ax[0].legend()
+    ax[0].set_xlim(left=-5,right=5)
+    ax[1].legend()
+
+
+
 def plot_residual_histograms_in_span_out_of_span(results_collection: dict):
     """Plot in-span and out-of-span residuals"""
     fig, ax = plt.subplots(3, 2, figsize=(6.3,5.5))
@@ -208,6 +270,7 @@ def plot_residual_histograms_in_span_out_of_span(results_collection: dict):
 def run_estimation_process(output_dir: Path, estimation_function):
     """Code to run the estimation and store results"""
     # Set up output directory
+    assert output_dir != Path.cwd()
     output_dir.mkdir(parents=True, exist_ok=False)
 
     print('Loading orbit data from Gaia archive...')
@@ -333,7 +396,7 @@ def run_prefit_process(output_dir: Path, results_collection: dict):
 
 def plot_results():
     """Code to plot results"""
-    results_collection = collect_estimation_result_objects(Path.cwd() / 'output' / 'perturber_sensitivity_half_span')
+    #results_collection = collect_estimation_result_objects(Path.cwd() / 'output' / 'perturber_sensitivity_half_span')
     # gaia_asteroid_archive = GaiaAsteroids.load_from_local_archive(
     #     Path.cwd() / 'data' / 'SsoSource' / 'gaia_source.parquet'
     # )
@@ -341,15 +404,23 @@ def plot_results():
     #     results_collection, gaia_asteroid_archive,
     # )
     # plt.show()
-    plot_residual_histograms_in_span_out_of_span(results_collection)
-    plt.show()
+    #plot_residual_histograms_in_span_out_of_span(results_collection)
+    #plt.show()
     # plot_distance_to_closest_perturber(results_collection[17206]['all'])
     # plt.show()
+    results_collection_short_arc = collect_estimation_result_objects(
+        Path.cwd() / 'output' / 'perturber_sensitivity_dr3_span'
+    )
+    results_collection_long_arc = collect_estimation_result_objects(
+        Path.cwd() / 'output' / 'perturber_sensitivity_fpr_span'
+    )
+    plot_short_arc_long_arc_differences(results_collection_short_arc, results_collection_long_arc)
+    plt.show()
 
 if __name__ == "__main__":
-    run_estimation_process(output_dir =Path.cwd() / 'output' / 'perturber_sensitivity_fpr_span',
-                           estimation_function = do_estimation)
-   # plot_results()
+    # run_estimation_process(output_dir =Path.cwd() / 'output' / 'perturber_sensitivity_fpr_span',
+    #                        estimation_function = do_estimation)
+    plot_results()
 
 
 
