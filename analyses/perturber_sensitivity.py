@@ -17,6 +17,7 @@ from analyses.utils import setup_worker_logging, get_sample_high_accuracy_data, 
     do_pre_fit
 import multiprocessing
 import numpy as np
+from scipy.stats import chi
 from tudatpy.constants import ASTRONOMICAL_UNIT
 import matplotlib as mpl
 
@@ -56,6 +57,9 @@ def plot_state_deviation_wrt_formal_errors(results_collection: dict,
 
             orbit_elements_list = []
             orbit_elements_covariance_list = []
+            state_elements_list = []
+            state_elements_covariance_list = []
+
             # Collect results per model
             for model in SmallBodyPerturbations:
                 model_name = model.name.lower()
@@ -66,14 +70,20 @@ def plot_state_deviation_wrt_formal_errors(results_collection: dict,
 
                 orbit_elements_list.append(state_cart_to_kepler(state, epoch, ecliptic_frame=True))
                 orbit_elements_covariance_list.append(covariance_cart_to_kepler(parameter_covariance, state, epoch))
+                state_elements_list.append(state)
+                state_elements_covariance_list.append(parameter_covariance)
+
             # Compute state deviations
             for i in range(3):
                 a = orbit_elements_list[i][0]
                 orbit_element_diff = orbit_elements_list[i + 1] - orbit_elements_list[i]
-                a_diff = orbit_element_diff[0]
+                a_diff = abs(orbit_element_diff[0])
                 orbit_element_cov = orbit_elements_covariance_list[i]
                 sigma_a = np.sqrt(orbit_element_cov[0, 0])
-                mahalanobis = np.sqrt(orbit_element_diff.T @ np.linalg.inv(orbit_element_cov) @ orbit_element_diff)
+
+                state_diff = state_elements_list[i+1] - state_elements_list[i]
+                state_covariance = state_elements_covariance_list[i]
+                mahalanobis = np.sqrt(state_diff.T @ np.linalg.inv(state_covariance) @ state_diff)
 
                 a_diff_to_plot[i].append(a_diff)
                 sigma_a_to_plot[i].append(sigma_a)
@@ -213,7 +223,8 @@ def plot_short_arc_long_arc_differences(results_collection_short_arc: dict,
             orbit_elements_long_arc = state_cart_to_kepler(state_long_arc, epoch_short_arc)
             orbit_element_diff = orbit_elements_short_arc - orbit_elements_long_arc
             a_diff = orbit_element_diff[0]
-            mahalanobis = np.sqrt(orbit_element_diff.T @ np.linalg.inv(orbit_element_covariance_short_arc) @ orbit_element_diff)
+            state_diff = state_short_arc - state_long_arc
+            mahalanobis = np.sqrt(state_diff.T @ np.linalg.inv(parameter_covariance_short_arc) @ state_diff)
             sigma_a = np.sqrt(orbit_element_covariance_short_arc[0,0])
             normalized_a_diff = a_diff / sigma_a
 
@@ -221,16 +232,20 @@ def plot_short_arc_long_arc_differences(results_collection_short_arc: dict,
             mahalanobis_to_plot[i].append(mahalanobis)
 
     for i,model in enumerate(SmallBodyPerturbations):
-        ax[0].hist(normalized_a_diff_to_plot[i], label=model.name.lower(), histtype='step',bins=250,density=True)
-        ax[1].hist(mahalanobis_to_plot[i], label=model.name.lower(), histtype='step',bins=250,density=True)
+        ax[0].hist(normalized_a_diff_to_plot[i], label=model.name.lower(), histtype='step',bins=50,density=True, range=(-5,5))
+        ax[1].hist(mahalanobis_to_plot[i], label=model.name.lower(), histtype='step',bins=50,density=True,range=(0,10))
 
     x = np.linspace(-10, 10, 500)
     pdf = (1 / np.sqrt(2 * np.pi)) * np.exp(-0.5 * x ** 2)
-    print(len(normalized_a_diff_to_plot[0]))
     ax[0].plot(x, pdf, label='N(0,1)', linestyle='--', color='red')
     ax[0].legend()
     ax[0].set_xlim(left=-5,right=5)
+
+    r = np.linspace(0, 10, 500)
+    chi_pdf = chi.pdf(r, df=6)
+    ax[1].plot(r, chi_pdf, label=r'$\chi^2$ (6 dof)', linestyle='--', color='red')
     ax[1].legend()
+    ax[1].set_xlim(left=0, right=10)
 
 
 
@@ -396,25 +411,25 @@ def run_prefit_process(output_dir: Path, results_collection: dict):
 
 def plot_results():
     """Code to plot results"""
-    #results_collection = collect_estimation_result_objects(Path.cwd() / 'output' / 'perturber_sensitivity_half_span')
-    # gaia_asteroid_archive = GaiaAsteroids.load_from_local_archive(
-    #     Path.cwd() / 'data' / 'SsoSource' / 'gaia_source.parquet'
-    # )
-    # plot_state_deviation_wrt_formal_errors(
-    #     results_collection, gaia_asteroid_archive,
-    # )
-    # plt.show()
+    results_collection = collect_estimation_result_objects(Path.cwd() / 'output' / 'perturber_sensitivity_fpr_span')
+    gaia_asteroid_archive = GaiaAsteroids.load_from_local_archive(
+        Path.cwd() / 'data' / 'SsoSource' / 'gaia_source.parquet'
+    )
+    plot_state_deviation_wrt_formal_errors(
+        results_collection, gaia_asteroid_archive,
+    )
+    plt.show()
     #plot_residual_histograms_in_span_out_of_span(results_collection)
     #plt.show()
     # plot_distance_to_closest_perturber(results_collection[17206]['all'])
     # plt.show()
-    results_collection_short_arc = collect_estimation_result_objects(
-        Path.cwd() / 'output' / 'perturber_sensitivity_dr3_span'
-    )
-    results_collection_long_arc = collect_estimation_result_objects(
-        Path.cwd() / 'output' / 'perturber_sensitivity_fpr_span'
-    )
-    plot_short_arc_long_arc_differences(results_collection_short_arc, results_collection_long_arc)
+    # results_collection_short_arc = collect_estimation_result_objects(
+    #     Path.cwd() / 'output' / 'perturber_sensitivity_dr3_span'
+    # )
+    # results_collection_long_arc = collect_estimation_result_objects(
+    #     Path.cwd() / 'output' / 'perturber_sensitivity_fpr_span'
+    # )
+    # plot_short_arc_long_arc_differences(results_collection_short_arc, results_collection_long_arc)
     plt.show()
 
 if __name__ == "__main__":
