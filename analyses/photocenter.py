@@ -1,10 +1,9 @@
 import multiprocessing
-from data.damit import DamitModel, find_best_models, MAP_DAMIT_TO_MPC
-from simulations.estimation import Estimation
-from simulations.config import EstimationConfig, DynamicsConfig
+from data.damit import find_best_models, MAP_DAMIT_TO_MPC
+from postprocessing.helpers import covariance_cart_to_kepler, state_cart_to_kepler
+from simulations.config import EstimationConfig, PhotocenterModel
 from pathlib import Path
-from tudatpy.data.gaia import GaiaAstrometry, GaiaAsteroids
-from simulations.results import EstimationResults
+from tudatpy.data.gaia import GaiaAsteroids
 from postprocessing.plotters import plot_residual_histogram
 import matplotlib.pyplot as plt
 import time
@@ -12,9 +11,11 @@ from analyses.utils import (collect_estimation_input_objects,
                             get_sample_high_accuracy_data,
                             do_estimation_half_span,
                             do_estimation,
-                            setup_worker_logging)
+                            setup_worker_logging, collect_estimation_result_objects)
 import numpy as np
+from postprocessing.plotters import prettify_plots
 
+prettify_plots()
 
 def input_asteroids_and_models_best_damit():
     """Load best models from DAMIT"""
@@ -30,7 +31,7 @@ def input_asteroids_and_models_best_gaia_data(
     gaia_asteroids: GaiaAsteroids, ):
     """Load input sample from Best (most accurate) Gaia asteroids"""
     # Select samples of accurate astrometry asteroids
-    samples = get_sample_high_accuracy_data(number = 1000,gaia_asteroids=gaia_asteroids)
+    samples = get_sample_high_accuracy_data(number_per_class= 1000, gaia_asteroids=gaia_asteroids)
 
     # Find which ones are in DAMIT
     damit_models = find_best_models(min_quality_flag=None, has_size_info=False)
@@ -52,128 +53,137 @@ def input_asteroids_and_models_first_1000():
     return mpc_numbers_with_models, models
 
 
-def plot_residual_histograms(
-        output_dir: str | Path = Path.cwd() / 'output' / 'photocenter_analysis',
-        bins: int = 200,
-        residual_range: tuple[float, float] = (-10, 10),
-        only_accepted: bool = False,
-):
-    """Plot AL residual histograms and plot mean/stdeviation
+def plot_residual_histograms_in_span_out_of_span(results_collection: dict):
+    """Plot in-span and out-of-span residuals
+    Results_collection contains the results for the pre-fit run with the short span states loaded"""
+    fig, ax = plt.subplots(3, 2, figsize=(6.3,5.5))
 
-    Parameters
-    ----------
-    output_dir : str | Path
-        Directory with the saved estimation results
-    bins : int
-        Number of histogram bins, spread over residual_range
-    residual_range : tuple[float, float]
-        Residual range (mas) that is binned and shown on the x-axis
-    only_accepted : bool
-        Only use observations that survived outlier rejection
-    """
-    output_dir = Path(output_dir)
-    model_names = ('None', 'spherical', 'ellipsoidal')
-    residuals_by_model = {name: [] for name in model_names}
-    flags_by_model = {name: [] for name in model_names}
+    model_names = [model.name.lower() for model in PhotocenterModel]
+    residuals_in_span = {name: [] for name in model_names}
+    residuals_out_of_span = {name: [] for name in model_names}
 
-    for result_dir in sorted(output_dir.iterdir()):
-        if not result_dir.is_dir():
+    for results_for_asteroid in results_collection.values():
+        if len(results_for_asteroid) != 3:
             continue
 
-        model = result_dir.name.rsplit('_', maxsplit=1)[-1]
-        result = EstimationResults.load(result_dir)
-        # Store AL components
-        residuals_by_model[model].append(np.asarray(result.residuals_al_ac)[:, 1])
-        flags_by_model[model].append(np.asarray(result.outlier_rejection_flags, dtype=bool))
+        for model_name in model_names:
 
-    fig, axes = plt.subplots(
-        nrows=len(model_names),
-        ncols=1,
-        figsize=(8, 12),
-        squeeze=False,
-    )
+            results_object = results_for_asteroid[model_name]
+            residual_array = results_object.residuals_al_ac
+            epochs = residual_array[:,0]
+            span_split = results_object.config['estimation_epoch'] # This may not always be the case!
+            residuals_al_inspan = residual_array[epochs <= span_split, 1]
+            residuals_al_outspan = residual_array[epochs > span_split, 1]
 
-    for row, model in enumerate(model_names):
+            residuals_in_span[model_name].append(residuals_al_inspan)
+            residuals_out_of_span[model_name].append(residuals_al_outspan)
+
+    for i, model in enumerate(model_names):
         plot_residual_histogram(
-            np.concatenate(residuals_by_model[model]),
-            outlier_rejection_flags=np.concatenate(flags_by_model[model]) if only_accepted else None,
-            bins=bins,
-            residual_range=residual_range,
-            title=f'{model} — AL',
-            ax=axes[row, 0],
-        )
-
-    title = 'Photocenter residual distributions'
-    if only_accepted:
-        title += ' (accepted observations only)'
-    fig.suptitle(title, fontsize=14)
-    fig.tight_layout()
-    return fig, axes
+            np.concatenate(residuals_in_span[model]),
+            ax=ax[i, 0])
+        plot_residual_histogram(
+            np.concatenate(residuals_out_of_span[model]),
+        ax=ax[i, 1])
 
 
-def plot_in_span_out_of_span_residuals(
-        output_dir,
-        bins: int = 200,
-        residual_range: tuple[float, float] = (-10, 10),
-):
-    """Function to plot residual histogram of residuals in-span (included in estimation) and residuals out-of-span
-    (not included in estimation)"""
-    output_dir = Path(output_dir)
-    model_names = ('None', 'spherical', 'ellipsoidal')
-    residuals_in_span_by_model = {name: [] for name in model_names}
-    residuals_out_of_span_by_model = {name: [] for name in model_names}
+def plot_photocenter_offset_magnitudes(results_collection: dict):
+    """Plot the magnitudes of the spherical and ellipsoidal photocenter offset corrections"""
+    magnitudes_to_plot = [[],[]]
+    fig, ax = plt.subplots()
 
-    for result_dir in sorted(output_dir.iterdir()):
-        if not result_dir.is_dir():
+    for mpc_number, results_for_asteroid in results_collection.items():
+
+        if len(results_for_asteroid) != 3: # If incomplete estimations
             continue
 
-        model = result_dir.name.rsplit('_', maxsplit=1)[-1]
-        result = EstimationResults.load(result_dir)
-        residuals = result.residuals_al_ac
+        for i,model in enumerate([PhotocenterModel.SPHERICAL, PhotocenterModel.ELLIPSOIDAL]):
 
-        span_split = result.metadata['estimation_epoch'] # This is set as the halfway point in the observation arc
+            results = results_for_asteroid[model.name.lower()]
+            astrometry_table = results.astrometry_table
+            ra_corr = astrometry_table['photocenter_corr_ra']
+            dec_corr = astrometry_table['photocenter_corr_dec']
+            cos_dec = np.cos(astrometry_table['dec'])
+            total_corr = np.sqrt((ra_corr * cos_dec) **2 + dec_corr**2)
 
-        # Store AL components
-        residuals_in_span_by_model[model].append(
-            residuals[residuals[:,0] < span_split, 1]
-        )
-        residuals_out_of_span_by_model[model].append(
-            residuals[residuals[:,0] > span_split, 1]
-        )
+            magnitudes_to_plot[i].append(total_corr)
 
-    fig, axes = plt.subplots(
-        nrows=len(model_names),
-        ncols=2,
-        figsize=(8, 12),
-        squeeze=False,
-    )
+    RAD2MAS = 206264.8 * 1000
+    spherical_corrections = np.concatenate(magnitudes_to_plot[0]) * RAD2MAS
+    ellipsoidal_corrections = np.concatenate(magnitudes_to_plot[1]) * RAD2MAS
+    ax.axline((0,0), slope=1, color='red', linestyle='--',alpha=0.5)
+    ax.scatter(spherical_corrections, ellipsoidal_corrections, s=10,)
+    ax.set_xlabel('Spherical correction (mas)')
+    ax.set_ylabel('Ellipsoidal correction (mas)')
+    ax.set_aspect('equal')
 
-    for row, model in enumerate(model_names):
-        plot_residual_histogram(
-            np.concatenate(residuals_in_span_by_model[model]),
-            bins=bins,
-            residual_range=residual_range,
-            title=f'{model} — AL',
-            ax=axes[row, 0],
-        )
-        plot_residual_histogram(
-            np.concatenate(residuals_out_of_span_by_model[model]),
-            bins=bins,
-            residual_range=residual_range,
-            title=f'{model} -- AL',
-            ax=axes[row, 1],
-        )
 
-    title = 'Photocenter residual distributions in and out of span'
+def plot_short_arc_long_arc_differences(results_collection_short_arc: dict,
+                                        results_collection_long_arc: dict,):
+    """Plot difference between short and long arc solutions normalized by short arc uncertainty"""
+    fig,ax = plt.subplots(1,2)
 
-    fig.suptitle(title, fontsize=14)
-    fig.tight_layout()
-    return fig, axes
+    mpc_with_short_arc = set(results_collection_short_arc.keys())
+    mpc_with_long_arc = set(results_collection_long_arc.keys())
+    common_mpc_numbers = list(mpc_with_long_arc & mpc_with_short_arc)
 
-def run_analysis():
+    normalized_a_diff_to_plot = [[],[],[],[]]
+    mahalanobis_to_plot = [[],[],[],[]]
+
+    for mpc_number in common_mpc_numbers:
+
+        results_short_arc_per_model = results_collection_short_arc[mpc_number]
+        results_long_arc_per_model = results_collection_long_arc[mpc_number]
+        if len(results_short_arc_per_model) != 3:
+            continue
+        if sorted(list(results_short_arc_per_model.keys())) != sorted(list(results_long_arc_per_model.keys())):
+            continue
+
+        # Collect results per model
+        for i, model in enumerate(PhotocenterModel):
+            model_name = model.name.lower()
+            results_short_arc = results_short_arc_per_model[model_name]
+            results_long_arc = results_long_arc_per_model[model_name]
+
+            state_short_arc = results_short_arc.estimated_parameters
+            parameter_covariance_short_arc = results_short_arc.parameter_covariance
+            epoch_short_arc = results_short_arc.config['estimation_epoch']
+            orbit_element_covariance_short_arc = covariance_cart_to_kepler(
+                parameter_covariance_short_arc, state_short_arc, epoch_short_arc
+            )
+            assert epoch_short_arc == results_long_arc.config['estimation_epoch']
+
+            state_long_arc = results_long_arc.estimated_parameters
+
+            orbit_elements_short_arc = state_cart_to_kepler(state_short_arc, epoch_short_arc)
+            orbit_elements_long_arc = state_cart_to_kepler(state_long_arc, epoch_short_arc)
+            orbit_element_diff = orbit_elements_short_arc - orbit_elements_long_arc
+            a_diff = orbit_element_diff[0]
+            mahalanobis = np.sqrt(orbit_element_diff.T @ np.linalg.inv(orbit_element_covariance_short_arc) @ orbit_element_diff)
+            sigma_a = np.sqrt(orbit_element_covariance_short_arc[0,0])
+            normalized_a_diff = a_diff / sigma_a
+
+            normalized_a_diff_to_plot[i].append(normalized_a_diff)
+            mahalanobis_to_plot[i].append(mahalanobis)
+
+    for i,model in enumerate(PhotocenterModel):
+        ax[0].hist(normalized_a_diff_to_plot[i], label=model.name.lower(), histtype='step',bins=120,density=True)
+        ax[1].hist(mahalanobis_to_plot[i], label=model.name.lower(), histtype='step',bins=120,density=True)
+
+    # Plot normal distribution
+    x = np.linspace(-10, 10, 500)
+    pdf = (1 / np.sqrt(2 * np.pi)) * np.exp(-0.5 * x ** 2)
+
+    ax[0].plot(x, pdf, label='N(0,1)', linestyle='--', color='red')
+    ax[0].legend()
+    ax[0].set_xlim(left=-10,right=10)
+    ax[1].legend()
+
+def run_analysis(output_dir: Path,
+                 estimation_function):
     """Run the multiprocessing analysis"""
     # Set up output directory
-    output_dir = Path.cwd() / 'output' / 'photocenter_analysis_half_span_'
+    assert output_dir != Path.cwd()
     output_dir.mkdir(parents=True, exist_ok=False)
 
     print('Loading orbit data from Gaia archive...')
@@ -195,7 +205,7 @@ def run_analysis():
     inputs = []
     for mpc in test_cases:
 
-        for photocenter_model in [None, 'spherical', 'ellipsoidal']:
+        for photocenter_model in PhotocenterModel:
             inputs += [(
                 EstimationConfig(photocenter_model=photocenter_model),
                 estimation_inputs_dict[mpc],
@@ -207,20 +217,23 @@ def run_analysis():
 
     print('Starting multiprocessing')
     start_time = time.time()
-
+    counter = 0
     multiprocessing.set_start_method('spawn')
     with multiprocessing.Pool(processes=num_cores,
                               initializer=setup_worker_logging,
                               initargs=(output_dir / 'errors.log',)) as pool:
 
-        for output in pool.imap_unordered(do_estimation_half_span, inputs):
+        for output in pool.imap_unordered(estimation_function, inputs):
 
-            if output is None:
+            if output is None: # Estimation failed
                 continue
 
-            file_name = str(output.metadata['mpc_number']) + '_' + str(output.config['photocenter_model'])
+            model_name = output.config['photocenter_model'].name.lower()
+            file_name = str(output.metadata['mpc_number']) + '_' + model_name
 
             output.save(output_dir / file_name)
+            print(counter)
+            counter += 1
 
     end_time = time.time()
     print(f'Total elapsed time {end_time - start_time} seconds')
@@ -228,12 +241,21 @@ def run_analysis():
 
 def plot_results():
 
-    #plot_residual_histograms('output/photocenter_analysis_1000', only_accepted=False)
-    plot_in_span_out_of_span_residuals(Path('output/photocenter_analysis_half_span'))
+    #plot_residual_histograms('output/photocenter_analysis', only_accepted=False)
+    results_collection_long_arc = collect_estimation_result_objects(
+        Path.cwd() / 'output' / 'photocenter_fpr_span_first_1000',
+    )
+    results_collection_short_arc = collect_estimation_result_objects(
+        Path.cwd() / 'output' / 'photocenter_dr3_span_first_1000',
+    )
+    # plot_photocenter_offset_magnitudes(results_collection)
+    plot_short_arc_long_arc_differences(results_collection_short_arc, results_collection_long_arc)
+    #plot_in_span_out_of_span_residuals(Path('output/photocenter_analysis_half_span'))
     plt.show()
 
 
 if __name__ == "__main__":
+    # output_dir = Path.cwd() / 'output' / 'photocenter_dr3_span_first_1000'
+    # run_analysis(output_dir, do_estimation_half_span)
+    plot_results()
 
-    run_analysis()
-    # plot_results()
