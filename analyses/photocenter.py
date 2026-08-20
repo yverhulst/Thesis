@@ -3,7 +3,7 @@ from data.damit import find_best_models, MAP_DAMIT_TO_MPC
 from postprocessing.helpers import covariance_cart_to_kepler, state_cart_to_kepler
 from simulations.config import EstimationConfig, PhotocenterModel
 from pathlib import Path
-from tudatpy.data.gaia import GaiaAsteroids
+from data.gaia import GaiaAsteroids
 from postprocessing.plotters import plot_residual_histogram
 import matplotlib.pyplot as plt
 import time

@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 import copy
 from pathlib import Path
-from tudatpy.data.gaia import GaiaAstrometry, GaiaAsteroids
+from data.gaia import GaiaAstrometry, GaiaAsteroids
 from data.jpl import load_diameter
 import numpy as np
 from tudatpy.interface import spice

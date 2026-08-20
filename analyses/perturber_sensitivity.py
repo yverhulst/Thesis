@@ -3,7 +3,7 @@ from dataclasses import replace
 
 from matplotlib import pyplot as plt
 from pathlib import Path
-from tudatpy.data.gaia import GaiaAsteroids
+from data.gaia import GaiaAsteroids
 from tudatpy.interface import spice
 import pandas as pd
 from postprocessing.helpers import state_cart_to_kepler, covariance_cart_to_kepler
@@ -20,6 +20,7 @@ import numpy as np
 from scipy.stats import chi
 from tudatpy.constants import ASTRONOMICAL_UNIT
 import matplotlib as mpl
+from data.plots import plot_gaia_orbits_by_uncertainty
 
 prettify_plots()
 
@@ -96,12 +97,14 @@ def plot_state_deviation_wrt_formal_errors(results_collection: dict,
                            a_diff_to_plot[i],
                            label=orbit_class,
                            color=color_dict[orbit_class],
-                           s=10)
+                           s=5,
+                           rasterized=True)
             ax2[i].scatter(a_to_plot[i],
                            mahalanobis_to_plot[i],
                            label=orbit_class,
                            color=color_dict[orbit_class],
-                           s=10)
+                           s=5,
+                           rasterized=True)
 
     # Plot thresholds
     for i in range(3):
@@ -117,6 +120,7 @@ def plot_state_deviation_wrt_formal_errors(results_collection: dict,
         ax1[i].set_xscale('log')
         ax1[i].set_yscale('log')
         ax2[i].set_yscale('log')
+        ax2[i].set_xscale('log')
         ax1[i].set_aspect('equal')
 
     fig1.supxlabel(r'$\sigma_a$ (m)')
@@ -346,26 +350,27 @@ def run_prefit_process(output_dir: Path, results_collection: dict):
     output_dir.mkdir(parents=True, exist_ok=False)
 
     archive_path = Path.cwd() / 'data' / 'SsoSource' / 'gaia_source.parquet'
-    asteroids_with_results = list(results_collection.keys())
+    asteroids_with_results = [mpc for mpc, res in results_collection.items() if len(res) == 4]
     estimation_inputs_per_mpc = collect_estimation_input_objects(
         asteroids_with_results,
         GaiaAsteroids.load_from_local_archive(archive_path)
     )
 
     # Adjust initial states of the estimation inputs for all asteroids and models
-    estimation_inputs_per_mpc_per_model = {mpc: {} for mpc in results_collection.keys()}
+    estimation_inputs_per_mpc_per_model = {mpc: {} for mpc in estimation_inputs_per_mpc.keys()}
 
-    for mpc_number, results_for_asteroid in results_collection.items():
+    for mpc_number in asteroids_with_results:
         inputs = estimation_inputs_per_mpc[mpc_number]
 
+        # Adjust the initial state to correspond to the estimated parameters for each model
         for small_body_model in SmallBodyPerturbations:
 
             model_name = small_body_model.name.lower()
-            results_object = results_for_asteroid[model_name]
+            results_object = results_collection[mpc_number][model_name]
 
             estimation_inputs_per_mpc_per_model[mpc_number][small_body_model] = replace(
                 inputs,
-                initial_time = results_object.config.estimation_epoch,
+                initial_time = results_object.config['estimation_epoch'],
                 initial_state = results_object.estimated_parameters
             )
 
@@ -411,14 +416,14 @@ def run_prefit_process(output_dir: Path, results_collection: dict):
 
 def plot_results():
     """Code to plot results"""
-    results_collection = collect_estimation_result_objects(Path.cwd() / 'output' / 'perturber_sensitivity_fpr_span')
-    gaia_asteroid_archive = GaiaAsteroids.load_from_local_archive(
-        Path.cwd() / 'data' / 'SsoSource' / 'gaia_source.parquet'
-    )
-    plot_state_deviation_wrt_formal_errors(
-        results_collection, gaia_asteroid_archive,
-    )
-    plt.show()
+    # results_collection = collect_estimation_result_objects(Path.cwd() / 'output' / 'perturber_sensitivity_fpr_span')
+    # gaia_asteroid_archive = GaiaAsteroids.load_from_local_archive(
+    #     Path.cwd() / 'data' / 'SsoSource' / 'gaia_source.parquet'
+    # )
+    # plot_state_deviation_wrt_formal_errors(
+    #     results_collection, gaia_asteroid_archive,
+    # )
+    # plt.show()
     #plot_residual_histograms_in_span_out_of_span(results_collection)
     #plt.show()
     # plot_distance_to_closest_perturber(results_collection[17206]['all'])
@@ -430,11 +435,19 @@ def plot_results():
     #     Path.cwd() / 'output' / 'perturber_sensitivity_fpr_span'
     # )
     # plot_short_arc_long_arc_differences(results_collection_short_arc, results_collection_long_arc)
+    # plot_gaia_orbits_by_uncertainty()
+    # plt.show()
+    results_collection = collect_estimation_result_objects(Path.cwd() / 'output' / 'perturber_sensitivity_prefit')
+    plot_residual_histograms_in_span_out_of_span(
+        results_collection,
+    )
     plt.show()
 
 if __name__ == "__main__":
-    # run_estimation_process(output_dir =Path.cwd() / 'output' / 'perturber_sensitivity_fpr_span',
+    # run_estimation_process(output_dir =Path.cwd() / 'output' / 'perturber_sensitivity_fpr_span2',
     #                        estimation_function = do_estimation)
+    # results_collection = collect_estimation_result_objects(Path.cwd() / 'output'/'perturber_sensitivity_dr3_span')
+    # run_prefit_process(Path.cwd()/'output'/'perturber_sensitivity_prefit',results_collection)
     plot_results()
 
 

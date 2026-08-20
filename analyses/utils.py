@@ -1,6 +1,6 @@
 import logging
 import numpy as np
-from tudatpy.data.gaia import GaiaAsteroids, GaiaAstrometry
+from data.gaia import GaiaAsteroids, GaiaAstrometry
 from pathlib import Path
 from data.damit import DamitModel
 from data.jpl import load_diameter
@@ -163,9 +163,12 @@ def get_sample_high_accuracy_data(number_per_class: int,
     if show_scatter:
         fig, ax = plt.subplots()
         test_case_data = all_data[all_data['number_mp'].isin(test_cases)]
-        ax.scatter(all_data['a'] / ASTRONOMICAL_UNIT, all_data['orbit_accuracy'], label='Gaia FPR data', s=10)
-        ax.scatter(test_case_data['a'] / ASTRONOMICAL_UNIT, test_case_data['orbit_accuracy'], label='Test cases', s=10)
+        ax.scatter(all_data['a'] / ASTRONOMICAL_UNIT, all_data['orbit_accuracy'], label='Gaia FPR data', s=5,alpha=.2,
+                   rasterized=True)
+        ax.scatter(test_case_data['a'] / ASTRONOMICAL_UNIT, test_case_data['orbit_accuracy'], label='Test cases', s=5,
+                   rasterized=True)
         ax.set_yscale('log')
+        ax.set_xscale('log')
         ax.set_xlabel('a (au)')
         ax.set_ylabel(r'$\sigma_a$/$a$')
         ax.legend()

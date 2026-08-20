@@ -2,7 +2,7 @@
 Select integrator
 """
 import pickle
-from tudatpy.data.gaia import GaiaAsteroids
+from data.gaia import GaiaAsteroids
 from simulations import Estimation, EstimationConfig, FixedRKF, DynamicsConfig, Propagation, VariableRKF, ABM
 from tudatpy.dynamics.propagation_setup.integrator import CoefficientSets
 from postprocessing.helpers import interpolate_state_history, interpolate_state_history_arrays
