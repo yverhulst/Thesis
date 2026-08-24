@@ -13,9 +13,7 @@ from analyses.utils import (collect_estimation_input_objects,
                             do_estimation,
                             setup_worker_logging, collect_estimation_result_objects)
 import numpy as np
-from postprocessing.plotters import prettify_plots
 
-prettify_plots()
 
 def input_asteroids_and_models_best_damit():
     """Load best models from DAMIT"""
@@ -258,4 +256,3 @@ if __name__ == "__main__":
     # output_dir = Path.cwd() / 'output' / 'photocenter_dr3_span_first_1000'
     # run_analysis(output_dir, do_estimation_half_span)
     plot_results()
-

@@ -7,7 +7,7 @@ from data.gaia import GaiaAsteroids
 from tudatpy.interface import spice
 import pandas as pd
 from postprocessing.helpers import state_cart_to_kepler, covariance_cart_to_kepler
-from postprocessing.plotters import prettify_plots, plot_residual_histogram
+from postprocessing.plotters import plot_residual_histogram
 import time
 from simulations import (EstimationConfig,
                          SmallBodyPerturbations,
@@ -19,10 +19,10 @@ import multiprocessing
 import numpy as np
 from scipy.stats import chi
 from tudatpy.constants import ASTRONOMICAL_UNIT
-import matplotlib as mpl
-from data.plots import plot_gaia_orbits_by_uncertainty
+import seaborn as sns
 
-prettify_plots()
+sns.set_theme(context='paper',style='whitegrid')
+
 
 
 def plot_state_deviation_wrt_formal_errors(results_collection: dict,
@@ -252,10 +252,35 @@ def plot_short_arc_long_arc_differences(results_collection_short_arc: dict,
     ax[1].set_xlim(left=0, right=10)
 
 
+def plot_residual_histograms_full_span(results_collection:dict):
+    """Plot residuals for a full-span estimation"""
+    fig, ax  = plt.subplots(1, 3, sharey=True, figsize=(6.4,3))
+    model_names = [model.name.lower() for model in SmallBodyPerturbations]
+    residuals = {name: [] for name in model_names}
+
+
+    for results_for_asteroid in results_collection.values():
+        if len(results_for_asteroid) != 4:
+            continue
+
+        for model_name in model_names:
+
+            results_object = results_for_asteroid[model_name]
+            residual_array = results_object.residuals_al_ac
+            residuals[model_name].append(residual_array[:,1])
+
+    titles = ['None', '16 MBA', '373 A']
+    for i, model in enumerate(model_names[:-1]):
+        plot_residual_histogram(
+            np.concatenate(residuals[model]),ax=ax[i])
+        ax[i].set_title(titles[i])
+
+    fig.supxlabel('Residual (mas)')
+    fig.supylabel('Probability density')
 
 def plot_residual_histograms_in_span_out_of_span(results_collection: dict):
     """Plot in-span and out-of-span residuals"""
-    fig, ax = plt.subplots(3, 2, figsize=(6.3,5.5))
+    fig, ax = plt.subplots(3, 2, figsize=(6.4,5.5), sharex=True)
 
     model_names = [model.name.lower() for model in SmallBodyPerturbations]
     residuals_in_span = {name: [] for name in model_names}
@@ -277,6 +302,7 @@ def plot_residual_histograms_in_span_out_of_span(results_collection: dict):
             residuals_in_span[model_name].append(residuals_al_inspan)
             residuals_out_of_span[model_name].append(residuals_al_outspan)
 
+    titles = ['None', '16 MBA', '373 A']
     for i, model in enumerate(model_names[:-1]):
         plot_residual_histogram(
             np.concatenate(residuals_in_span[model]),
@@ -284,6 +310,14 @@ def plot_residual_histograms_in_span_out_of_span(results_collection: dict):
         plot_residual_histogram(
             np.concatenate(residuals_out_of_span[model]),
         ax=ax[i, 1])
+        ax[i,0].set_title(titles[i])
+        ax[i,1].set_title(titles[i])
+
+    ax[2,0].set_xlabel('Residual in-span (mas)')
+    ax[2,1].set_xlabel('Residual out-of-span (mas)')
+    fig.supylabel('Probability density')
+    fig.tight_layout()
+
 
 
 def run_estimation_process(output_dir: Path, estimation_function):
@@ -441,6 +475,9 @@ def plot_results():
     plot_residual_histograms_in_span_out_of_span(
         results_collection,
     )
+
+    results_collection = collect_estimation_result_objects(Path.cwd()/'output'/'perturber_sensitivity_fpr_span')
+    plot_residual_histograms_full_span(results_collection)
     plt.show()
 
 if __name__ == "__main__":
@@ -449,7 +486,6 @@ if __name__ == "__main__":
     # results_collection = collect_estimation_result_objects(Path.cwd() / 'output'/'perturber_sensitivity_dr3_span')
     # run_prefit_process(Path.cwd()/'output'/'perturber_sensitivity_prefit',results_collection)
     plot_results()
-
 
 
 

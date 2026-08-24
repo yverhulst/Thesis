@@ -3,11 +3,11 @@ from data.gaia import GaiaAsteroids
 from pathlib import Path
 import numpy as np
 from scipy.stats import gaussian_kde
-from postprocessing.plotters import prettify_plots
+from postprocessing.plotters import format_plots
 from tudatpy.constants import ASTRONOMICAL_UNIT as au
 
 GAIA_ASTEROID_ARCHIVE = Path(__file__).parent / 'SsoSource'/'gaia_source.parquet'
-prettify_plots()
+format_plots()
 
 def plot_gaia_orbits_by_uncertainty(fig_save_dir: Path):
     """Plot Gaia asteroid orbits by semi major axis relative uncertainty"""

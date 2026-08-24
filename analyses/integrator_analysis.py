@@ -6,7 +6,6 @@ from data.gaia import GaiaAsteroids
 from simulations import Estimation, EstimationConfig, FixedRKF, DynamicsConfig, Propagation, VariableRKF, ABM
 from tudatpy.dynamics.propagation_setup.integrator import CoefficientSets
 from postprocessing.helpers import interpolate_state_history, interpolate_state_history_arrays
-from postprocessing.plotters import prettify_plots
 from tudatpy.util import result2array
 from tudatpy.data.horizons import HorizonsQuery
 from tudatpy.dynamics.propagation_setup.integrator import OrderToIntegrate
@@ -16,7 +15,6 @@ from tudatpy.astro.time_representation import DateTime
 import numpy as np
 import matplotlib.pyplot as plt
 
-prettify_plots()
 FIG_SAVE_DIR = Path.cwd() / 'output' / 'figures' /'integrator_selection'
 
 TEST_CASES = (7092, 673, '2020 LV')
