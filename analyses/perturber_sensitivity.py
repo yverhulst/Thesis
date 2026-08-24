@@ -3,10 +3,10 @@ from dataclasses import replace
 
 from matplotlib import pyplot as plt
 from pathlib import Path
-from data.gaia import GaiaAsteroids
+from data.gaia import GaiaAsteroids, GaiaAstrometry
 from tudatpy.interface import spice
 import pandas as pd
-from postprocessing.helpers import state_cart_to_kepler, covariance_cart_to_kepler
+from postprocessing.helpers import state_cart_to_kepler, covariance_cart_to_kepler, normalize_residuals
 from postprocessing.plotters import plot_residual_histogram
 import time
 from simulations import (EstimationConfig,
@@ -20,9 +20,11 @@ import numpy as np
 from scipy.stats import chi
 from tudatpy.constants import ASTRONOMICAL_UNIT
 import seaborn as sns
+import matplotlib as mpl
 
 sns.set_theme(context='paper',style='whitegrid')
-
+FIG_SAVE_DIR = Path.cwd() / 'output' / 'figures' / 'perturber_sensitivity'
+FIG_SAVE_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def plot_state_deviation_wrt_formal_errors(results_collection: dict,
@@ -32,8 +34,8 @@ def plot_state_deviation_wrt_formal_errors(results_collection: dict,
     between solutions, taking into account full covariance.
     GaiaAsteroids needed to get orbit class of asteroids"""
     asteroid_table = gaia_asteroids.table
-    fig1, ax1 = plt.subplots(1,3, sharey=True) # Semi major axis deviations
-    fig2, ax2 = plt.subplots(1,3, sharey=True) # Full state deviations
+    fig1, ax1 = plt.subplots(1,3, sharey=True, constrained_layout=True) # Semi major axis deviations
+    fig2, ax2 = plt.subplots(1,3, sharey=True,constrained_layout=True) # Full state deviations
     colors = mpl.color_sequences['tab20']
     orbit_classes = ['Atira', 'Aten', 'Apollo', 'Amor', 'MCA',
                   'IMB', 'MB', 'OMB', 'Trojan', 'Centaur', 'TNO']
@@ -189,7 +191,7 @@ def plot_distance_to_closest_perturber(results_object: EstimationResults):
 def plot_short_arc_long_arc_differences(results_collection_short_arc: dict,
                                         results_collection_long_arc: dict,):
     """Plot difference between short and long arc solutions normalized by short arc uncertainty"""
-    fig,ax = plt.subplots(1,2)
+    fig,ax = plt.subplots(1,2, constrained_layout=True)
 
     mpc_with_short_arc = set(results_collection_short_arc.keys())
     mpc_with_long_arc = set(results_collection_long_arc.keys())
@@ -252,35 +254,70 @@ def plot_short_arc_long_arc_differences(results_collection_short_arc: dict,
     ax[1].set_xlim(left=0, right=10)
 
 
-def plot_residual_histograms_full_span(results_collection:dict):
+def plot_residual_histograms_full_span(results_collection:dict,
+                                       normalized: bool = False,
+                                       fig_save_dir: Path | None = FIG_SAVE_DIR):
     """Plot residuals for a full-span estimation"""
-    fig, ax  = plt.subplots(1, 3, sharey=True, figsize=(6.4,3))
+    fig, ax  = plt.subplots(2, 2, sharex= True,sharey=True, constrained_layout=True)
     model_names = [model.name.lower() for model in SmallBodyPerturbations]
     residuals = {name: [] for name in model_names}
 
-
+    # Collect residuals per model
     for results_for_asteroid in results_collection.values():
-        if len(results_for_asteroid) != 4:
+        if len(results_for_asteroid) != 4: # If any of the 4 models did not converge, skip the asteroid
             continue
 
         for model_name in model_names:
-
             results_object = results_for_asteroid[model_name]
             residual_array = results_object.residuals_al_ac
-            residuals[model_name].append(residual_array[:,1])
+            outlier_rejection_flags = results_object.outlier_rejection_flags
 
-    titles = ['None', '16 MBA', '373 A']
-    for i, model in enumerate(model_names[:-1]):
+            # Normalize by uncertainty
+            if normalized:
+                residual_array = normalize_residuals(residual_array, results_object.astrometry_table)
+
+            # Filter out rejected outliers
+            residual_array = residual_array[outlier_rejection_flags]
+
+            residuals[model_name].append(residual_array[:,1]) # Select only along-scan residuals
+
+    # Plot histogram
+    x_normal = np.linspace(-10,10, 100)
+    y_normal = (1 / np.sqrt(2 * np.pi)) * np.exp(-0.5 * x_normal**2)
+
+    titles = ['None', '16 MBA', '373 A', '373 A+R']
+    subplot_locations = [(0,0), (0,1), (1,0), (1,1)]
+    for i, model in enumerate(model_names):
+        ax_handle = ax[subplot_locations[i]]
+        residuals_to_plot = np.concatenate(residuals[model])
         plot_residual_histogram(
-            np.concatenate(residuals[model]),ax=ax[i])
-        ax[i].set_title(titles[i])
+            residuals_to_plot,
+            ax=ax_handle,
+            normalized=normalized,
+            show_stats=True,
+            range=(-10,10),
+            density=True,
+            label='Data',
+            bins=50)
+        ax_handle.set_title(titles[i])
+        ax_handle.set_xlim(left=-10,right=10)
+
+        if normalized:
+            ax_handle.plot(x_normal, y_normal, label='N(0,1)', color='red')
 
     fig.supxlabel('Residual (mas)')
     fig.supylabel('Probability density')
+    handles, labels = ax[0,0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc='outside upper center', ncol=2)
 
-def plot_residual_histograms_in_span_out_of_span(results_collection: dict):
+    if fig_save_dir is not None:
+        fig.savefig(fig_save_dir / 'residual_histogram.pdf')
+
+
+def plot_residual_histograms_in_span_out_of_span(results_collection: dict,
+                                                 normalize: bool = False):
     """Plot in-span and out-of-span residuals"""
-    fig, ax = plt.subplots(3, 2, figsize=(6.4,5.5), sharex=True)
+    fig, ax = plt.subplots(3, 2, sharex=True, constrained_layout=True)
 
     model_names = [model.name.lower() for model in SmallBodyPerturbations]
     residuals_in_span = {name: [] for name in model_names}
@@ -291,9 +328,11 @@ def plot_residual_histograms_in_span_out_of_span(results_collection: dict):
             continue
 
         for model_name in model_names:
-
             results_object = results_for_asteroid[model_name]
             residual_array = results_object.residuals_al_ac
+            if normalize:
+                residual_array = normalize_residuals(residual_array, results_object.astrometry_table)
+
             epochs = residual_array[:,0]
             span_split = results_object.config['estimation_epoch'] # This may not always be the case!
             residuals_al_inspan = residual_array[epochs <= span_split, 1]
@@ -305,18 +344,27 @@ def plot_residual_histograms_in_span_out_of_span(results_collection: dict):
     titles = ['None', '16 MBA', '373 A']
     for i, model in enumerate(model_names[:-1]):
         plot_residual_histogram(
-            np.concatenate(residuals_in_span[model]),
-            ax=ax[i, 0])
+            residuals_to_plot=np.concatenate(residuals_in_span[model]),
+            ax=ax[i, 0],
+            normalized=normalize,
+            range=(-10,10),
+            bins=50,
+            density=True,
+            show_stats=True,)
         plot_residual_histogram(
-            np.concatenate(residuals_out_of_span[model]),
-        ax=ax[i, 1])
+            residuals_to_plot=np.concatenate(residuals_out_of_span[model]),
+            ax=ax[i, 1],
+            normalized=normalize,
+            range=(-10, 10),
+            bins=50,
+            density=True,
+            show_stats=True, )
         ax[i,0].set_title(titles[i])
         ax[i,1].set_title(titles[i])
 
     ax[2,0].set_xlabel('Residual in-span (mas)')
     ax[2,1].set_xlabel('Residual out-of-span (mas)')
     fig.supylabel('Probability density')
-    fig.tight_layout()
 
 
 
@@ -477,7 +525,7 @@ def plot_results():
     )
 
     results_collection = collect_estimation_result_objects(Path.cwd()/'output'/'perturber_sensitivity_fpr_span')
-    plot_residual_histograms_full_span(results_collection)
+    plot_residual_histograms_full_span(results_collection,True)
     plt.show()
 
 if __name__ == "__main__":
