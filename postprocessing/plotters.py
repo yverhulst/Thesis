@@ -1,156 +1,224 @@
 """
 Functionality for plotting
 """
+import matplotlib
 import matplotlib.pyplot as plt
 import numpy as np
-from postprocessing.helpers import RAD2MAS
+from postprocessing.helpers import RAD2MAS, normalize_residuals
 from tudatpy.astro.frame_conversion import inertial_to_rsw_rotation_matrix
-
-def plot_residuals_over_time(residuals_array,
-                             outlier_rejection_flags: np.ndarray,
-                             al_ac = True,
-                             axs = None):
-    """
-    Plot residual values over time
-
-    Args:
-        residuals_array (np.ndarray): Array of residuals to plot as [t, r1, r2] where r1 r2 are ra/dec or al/ac
-        outlier_rejection_flags (np.ndarray): Flags indicating if observation is accepted or rejected by outlier rejection
-        al_ac (bool): If residuals are of type AL/AC (true) or RA/Dec (false)
-    """
-    # Select accepted and rejected observations
-    residuals_accepted = residuals_array[outlier_rejection_flags]
-    residuals_rejected = residuals_array[~outlier_rejection_flags]
-
-    epoch_in_yrs = lambda epoch: epoch / (365.25*86400) + 2000
-
-    if axs is None:
-        fig, axs = plt.subplots(1,2)
-
-    axs[0].scatter(
-        epoch_in_yrs(residuals_accepted[:, 0]),
-        residuals_accepted[:, 1] * RAD2MAS,
-        marker = 'o',
-        color = 'green',
-        label = 'Accepted',
-        facecolors='none'
-    )
-    axs[1].scatter(
-        epoch_in_yrs(residuals_accepted[:, 0]),
-        residuals_accepted[:, 2] * RAD2MAS,
-        marker = 'o',
-        color = 'green',
-        label='Accepted',
-        facecolors='none'
-    )
-    if len(residuals_rejected) > 0:
-        axs[0].scatter(
-            epoch_in_yrs(residuals_rejected[:, 0]),
-            residuals_rejected[:, 1] * RAD2MAS,
-            marker = 'x',
-            color = 'red',
-            label = 'Rejected'
-        )
-        axs[1].scatter(
-            epoch_in_yrs(residuals_rejected[:, 0]),
-            residuals_rejected[:, 2] * RAD2MAS,
-            marker = 'x',
-            color = 'red',
-            label = 'Rejected'
-        )
-
-    for ax in axs:
-        ax.set_xlabel('Epoch (yr)')
-        ax.set_ylabel('Residual (mas)')
-        ax.legend()
-
-    axs[0].set_title('Along-scan (AL)' if al_ac else 'Right ascension')
-    axs[1].set_title('Across-scan (AC)' if al_ac else 'Declination')
-
-    # Print mean and standard dev.
-    # mean_al = np.mean(residuals_accepted[:,1])
-    # mean_ac = np.mean(residuals_accepted[:,2])
-    # std_al = np.std(residuals_accepted[:,1])
-    # std_ac = np.std(residuals_accepted[:,2])
-    # axs[0].text(0.75,0.85,f"Mean (acc.) {round(mean_al, 3)}",transform=axs[0].transAxes)
-    # axs[0].text(0.75,0.75,f'Std (acc.) {round(std_al,3)}',transform=axs[0].transAxes)
-    # axs[1].text(0.75,0.85,f"Mean (acc.) {round(mean_ac, 3)}",transform=axs[1].transAxes)
-    # axs[1].text(0.75,0.75,f'Std (acc.) {round(std_ac, 3)}',transform=axs[1].transAxes)
-
-    return axs
+from simulations import EstimationResults
 
 
-
-def plot_residual_scatter(residuals_array,
-                          outlier_rejection_flags: np.ndarray,
-                          al_ac = True,
-                          axs = None):
-    """
-    Scatter residuals in AL/AC or RA/DEC
-
-    Args:
-        residuals_array (np.ndarray): Array of residuals as [time, r1, r2]
-        outlier_rejection_flags (np.ndarray): Flags of outlier rejection
-        al_ac (bool): If residual array is of type AL/AC (true) or RA/Dec (false)
-
-    """
-    if axs is None:
-        fig, axs = plt.subplots()
-
-    residuals_accepted = residuals_array[outlier_rejection_flags] * RAD2MAS
-    residuals_rejected = residuals_array[~outlier_rejection_flags] * RAD2MAS
-
-    axs.scatter(
-        residuals_accepted[:,1],
-        residuals_accepted[:,2],
-        marker = 'o',
-        color = 'green',
-        label = 'Accepted',
-        facecolors='none'
-    )
-    if len(residuals_rejected) > 0:
-        axs.scatter(
-            residuals_rejected[:,1] ,
-            residuals_rejected[:,2],
-            marker = 'x',
-            color = 'red',
-            label = 'Rejected',
-        )
-    axs.set_xlabel('Residual AL (mas)' if al_ac else 'Residual RA (mas)')
-    axs.set_ylabel('Residual AC (mas)' if al_ac else 'Residual DEC (mas)')
-    axs.legend()
-    #ax.set_aspect('equal')
-
-    return axs
-
-def plot_residual_histogram(residuals: np.ndarray,
-                            outlier_rejection_flags: np.ndarray = None,
-                            bins: int = 50,
-                            residual_range: tuple[float, float] = (-10, 10),
-                            ax = None):
-    """
-    Plot histogram of residuals. If outlier rejection flags is provided, only the accepted residuals are used in the plot
-    """
-    residuals = np.asarray(residuals)
-    if outlier_rejection_flags is not None:
-        residuals = residuals[np.asarray(outlier_rejection_flags, dtype=bool)]
-    residuals = residuals * RAD2MAS
-
-    if ax is None:
-        fig, ax = plt.subplots()
-
-    ax.hist(residuals, bins=bins, range=residual_range, density=True)
+def _show_stats(ax: matplotlib.axes.Axes,
+               mean: float,
+               std: float,
+               units: str = '',):
+    """Show mean/standard deviation"""
+    stats = f'Mean: {mean:.3f} {units}\nStd: {std:.3f} {units}'
     ax.text(
         0.97,
         0.97,
-        f'Mean: {np.mean(residuals):.3f} mas\n'
-        f'Std: {np.std(residuals):.3f} mas',
+        stats,
         transform=ax.transAxes,
         ha='right',
         va='top',
         bbox=dict(boxstyle='round', facecolor='white', alpha=0.8),
+        fontsize='x-small'
     )
-    ax.set_xlim(residual_range)
+
+
+def scatter_residuals_over_time(epochs: np.ndarray,
+                             residuals_to_plot: np.ndarray,
+                             normalized: bool = False,
+                             show_stats: bool = False,
+                             ax = None,
+                             *plot_args,
+                             **plot_kwargs):
+    """Plot residuals over time with epochs in years and residuals in mas
+
+    Parameters
+    ----------
+    normalized : bool
+        If the residuals are normalized or not
+    epochs : np.ndarray
+        Array of epochs in s since j2000
+    residuals_to_plot : np.ndarray
+        Residuals to plot in radians
+    ax : matplotlib.axes.Axes
+        Axes to plot on
+        """
+    if len(epochs) != len(residuals_to_plot):
+        raise ValueError('Lengths of epochs and residuals_to_plot do not match')
+
+    if ax is None:
+        fig, ax = plt.subplots(constrained_layout=True)
+
+    epoch_in_years = lambda epoch: epoch / (365.25*86400) + 2000
+
+    ax.scatter(
+        epoch_in_years(epochs), # Convert to year
+        residuals_to_plot if normalized else residuals_to_plot * RAD2MAS,
+        *plot_args,
+        **plot_kwargs
+    )
+
+    if show_stats:
+        mean, std = np.mean(residuals_to_plot), np.std(residuals_to_plot)
+        units = ''
+        if not normalized:
+            mean *= RAD2MAS
+            std *= RAD2MAS
+            units = 'mas'
+        _show_stats(ax, mean, std, units)
+
+    return ax
+
+
+def scatter_residuals_over_time_from_result(results_object: EstimationResults,
+                                            normalize: bool = False,
+                                            al_ac = True,):
+    """
+    From an estimation result object, plot the residual scatter over time
+    """
+    if not al_ac and normalize:
+        raise NotImplementedError('Normalization on RA/DEC residuals not possible')
+
+    if al_ac:
+        residuals_array = results_object.residuals_al_ac
+    else:
+        residuals_array = results_object.residuals_ra_dec
+
+    if normalize:
+        residuals_array = normalize_residuals(residuals_array, results_object.astrometry_table)
+
+    # Select accepted and rejected observations
+    outlier_rejection_flags = results_object.outlier_rejection_flags
+    residuals_accepted = residuals_array[outlier_rejection_flags]
+    residuals_rejected = residuals_array[~outlier_rejection_flags]
+
+    fig, ax = plt.subplots(1, 2, constrained_layout=True)
+
+    scatter_residuals_over_time(
+        residuals_accepted[:,0],
+        residuals_accepted[:,1],
+        normalized=normalize,
+        marker = 'o',
+        color = 'green',
+        label = 'Accepted',
+        facecolors='none',
+        show_stats=True,
+        ax=ax[0]
+    )
+    scatter_residuals_over_time(
+        residuals_accepted[:,0],
+        residuals_accepted[:,2],
+        normalized=normalize,
+        marker = 'o',
+        color = 'green',
+        label='Accepted',
+        facecolors='none',
+        show_stats=True,
+        ax=ax[1]
+    )
+    if len(residuals_rejected) > 0:
+        scatter_residuals_over_time(
+            residuals_rejected[:,0],
+            residuals_rejected[:, 1],
+            normalized=normalize,
+            marker = 'x',
+            color = 'red',
+            label = 'Rejected',
+            ax=ax[0]
+        )
+        scatter_residuals_over_time(
+            residuals_rejected[:,0],
+            residuals_rejected[:, 2],
+            normalized=normalize,
+            marker = 'x',
+            color = 'red',
+            label = 'Rejected',
+            ax=ax[1]
+        )
+
+    for i, ax_ in enumerate(ax):
+        ax_.set_xlabel('Epoch (yr)')
+        if not normalize:
+            ax_.set_ylabel('Residual (mas)')
+        else:
+            ax_.set_ylabel('Normalized residual')
+        ax_.legend()
+
+    ax[0].set_title('Along-scan (AL)' if al_ac else 'Right ascension')
+    ax[1].set_title('Across-scan (AC)' if al_ac else 'Declination')
+
+    return ax
+
+# def plot_residual_scatter(residuals_array,
+#                           outlier_rejection_flags: np.ndarray,
+#                           al_ac = True,
+#                           axs = None):
+#     """
+#     Scatter residuals in AL/AC or RA/DEC
+#
+#     Args:
+#         residuals_array (np.ndarray): Array of residuals as [time, r1, r2]
+#         outlier_rejection_flags (np.ndarray): Flags of outlier rejection
+#         al_ac (bool): If residual array is of type AL/AC (true) or RA/Dec (false)
+#
+#     """
+#     if axs is None:
+#         fig, axs = plt.subplots()
+#
+#     residuals_accepted = residuals_array[outlier_rejection_flags] * RAD2MAS
+#     residuals_rejected = residuals_array[~outlier_rejection_flags] * RAD2MAS
+#
+#     axs.scatter(
+#         residuals_accepted[:,1],
+#         residuals_accepted[:,2],
+#         marker = 'o',
+#         color = 'green',
+#         label = 'Accepted',
+#         facecolors='none'
+#     )
+#     if len(residuals_rejected) > 0:
+#         axs.scatter(
+#             residuals_rejected[:,1] ,
+#             residuals_rejected[:,2],
+#             marker = 'x',
+#             color = 'red',
+#             label = 'Rejected',
+#         )
+#     axs.set_xlabel('Residual AL (mas)' if al_ac else 'Residual RA (mas)')
+#     axs.set_ylabel('Residual AC (mas)' if al_ac else 'Residual DEC (mas)')
+#     axs.legend()
+#     #ax.set_aspect('equal')
+#
+#     return axs
+
+def plot_residual_histogram(residuals_to_plot: np.ndarray,
+                            normalized: bool = False,
+                            show_stats: bool = False,
+                            ax = None,
+                            *hist_args,
+                            **hist_kwargs):
+    """
+    Plot histogram of residuals.
+    """
+    if ax is None:
+        fig, ax = plt.subplots(constrained_layout=True)
+
+    ax.hist(residuals_to_plot if normalized else residuals_to_plot * RAD2MAS,
+            *hist_args,
+            **hist_kwargs)
+
+    if show_stats:
+        mean, std = np.mean(residuals_to_plot), np.std(residuals_to_plot)
+        _show_stats(
+            ax,
+            mean if normalized else mean * RAD2MAS,
+            std if normalized else std * RAD2MAS,
+            units = '' if normalized else 'mas',
+        )
 
     return ax
 
