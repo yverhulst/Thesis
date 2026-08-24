@@ -14,6 +14,9 @@ from pathlib import Path
 from tudatpy.astro.time_representation import DateTime
 import numpy as np
 import matplotlib.pyplot as plt
+import seaborn as sns
+
+sns.set_theme(context='paper', style='whitegrid')
 
 FIG_SAVE_DIR = Path.cwd() / 'output' / 'figures' /'integrator_selection'
 
@@ -68,7 +71,7 @@ def plot_benchmark_comparison(asteroid_ids: list,
                               fig_save_dir: Path | None = FIG_SAVE_DIR) -> dict:
     """Compare RK5 integrators with different timesteps
     """
-    fig, axes = plt.subplots(1, len(asteroid_ids), sharey=True)
+    fig, axes = plt.subplots(1, len(asteroid_ids), sharey=True, constrained_layout=True)
 
     for id, ax in zip(asteroid_ids, axes):
         initial_state = get_initial_state(id)
@@ -113,8 +116,8 @@ def plot_integrator_comparison(
 
     Initial states retrieved from Horizons
     """
-    fig1, axs1 = plt.subplots(1, len(asteroid_ids), sharey=True)
-    fig2, axs2 = plt.subplots(1, len(asteroid_ids), sharey=True)
+    fig1, axs1 = plt.subplots(1, len(asteroid_ids), sharey=True, constrained_layout=True)
+    fig2, axs2 = plt.subplots(1, len(asteroid_ids), sharey=True, constrained_layout=True)
 
     for i, id in enumerate(asteroid_ids):
 
@@ -196,7 +199,7 @@ def plot_step_size_over_time(
     """
     time_step_array = lambda sh: np.diff(list(sh.keys()))
 
-    fig, axes = plt.subplots(1, len(asteroid_ids), sharey=True)
+    fig, axes = plt.subplots(1, len(asteroid_ids), sharey=True, constrained_layout=True)
 
     for ax, id_ in zip(axes, asteroid_ids):
         initial_state = get_initial_state(id_)
@@ -249,38 +252,38 @@ def accuracy_threshold_selection(archive_path: Path):
 
 if __name__ == '__main__':
 
-   # accuracy_threshold_selection(Path.cwd() / 'data' / 'SsoSource' / 'gaia_source.parquet')
-
+    # accuracy_threshold_selection(Path.cwd() / 'data' / 'SsoSource' / 'gaia_source.parquet')
+    #
     # step_sizes = [5000 * 2 ** i for i in range(7)]
     #
     # benchmark_results = plot_benchmark_comparison(TEST_CASES, step_sizes)
     #
     # plt.show()
-
-    benchmark_integrator_settings = {
-        TEST_CASES[0] : FixedRKF(10000, CoefficientSets.rkf_56),
-        TEST_CASES[1] : FixedRKF(80000, CoefficientSets.rkf_56),
-        TEST_CASES[2] : FixedRKF(10000, CoefficientSets.rkf_56),
-    }
-    min_step = 3600 # Necessary for ABM
-    initial_step = 3600
-    max_step = 365*86400 # Large
-    tolerances = [1e-15,1e-14, 1e-13, 1e-12, 1e-11, 1e-10]
-    integrator_options = {
-        'RKF12(10)': [VariableRKF(CoefficientSets.rkf_1210, t, t, min_step, min_step,max_step) for t in tolerances],
-        'RKF7(8)': [VariableRKF(CoefficientSets.rkf_78, t, t, initial_step, 0, max_step) for t in tolerances],
-        'RKF5(6)': [VariableRKF(CoefficientSets.rkf_56, t, t, initial_step, 0, max_step) for t in tolerances],
-        'DP8(7)': [VariableRKF(CoefficientSets.rkdp_87, t, t, initial_step, 0, max_step) for t in tolerances[1:]], # Cant handle 1e-15
-        'ABM': [ ABM(t, t, initial_step, min_step, max_step) for t in tolerances[1:]],
-    }
-
-    plot_integrator_comparison(TEST_CASES, benchmark_integrator_settings, integrator_options, )
-    plt.show()
-
-    # integrators_for_timesteps = {
-    #     'DP8(7) (tol. 1e-14)': VariableRKF(CoefficientSets.rkdp_87, 1e-14, 1e-14, 3600, 1e-15, 365*86400),
-    #     'ABM (tol. 1e-12)': ABM(1e-12, 1e-12, 3600, 3600, 365*86400),
-    #     'RK5(6) (tol. 1e-15)': VariableRKF(CoefficientSets.rkf_56, 1e-15, 1e-15, 3600, 1e-15, 365*86400),
+    #
+    # benchmark_integrator_settings = {
+    #     TEST_CASES[0] : FixedRKF(10000, CoefficientSets.rkf_56),
+    #     TEST_CASES[1] : FixedRKF(80000, CoefficientSets.rkf_56),
+    #     TEST_CASES[2] : FixedRKF(10000, CoefficientSets.rkf_56),
     # }
-    # plot_step_size_over_time(TEST_CASES,integrators_for_timesteps,)
+    # min_step = 3600 # Necessary for ABM
+    # initial_step = 3600
+    # max_step = 365*86400 # Large
+    # tolerances = [1e-15,1e-14, 1e-13, 1e-12, 1e-11, 1e-10]
+    # integrator_options = {
+    #     'RKF12(10)': [VariableRKF(CoefficientSets.rkf_1210, t, t, min_step, min_step,max_step) for t in tolerances],
+    #     'RKF7(8)': [VariableRKF(CoefficientSets.rkf_78, t, t, initial_step, 0, max_step) for t in tolerances],
+    #     'RKF5(6)': [VariableRKF(CoefficientSets.rkf_56, t, t, initial_step, 0, max_step) for t in tolerances],
+    #     'DP8(7)': [VariableRKF(CoefficientSets.rkdp_87, t, t, initial_step, 0, max_step) for t in tolerances[1:]], # Cant handle 1e-15
+    #     'ABM': [ ABM(t, t, initial_step, min_step, max_step) for t in tolerances[1:]],
+    # }
+    #
+    # plot_integrator_comparison(TEST_CASES, benchmark_integrator_settings, integrator_options, )
     # plt.show()
+
+    integrators_for_timesteps = {
+        'DP8(7) (tol. 1e-14)': VariableRKF(CoefficientSets.rkdp_87, 1e-14, 1e-14, 3600, 1e-15, 365*86400),
+        'ABM (tol. 1e-12)': ABM(1e-12, 1e-12, 3600, 3600, 365*86400),
+        'RK5(6) (tol. 1e-15)': VariableRKF(CoefficientSets.rkf_56, 1e-15, 1e-15, 3600, 1e-15, 365*86400),
+    }
+    plot_step_size_over_time(TEST_CASES,integrators_for_timesteps,)
+    plt.show()
