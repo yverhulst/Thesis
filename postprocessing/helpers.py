@@ -7,6 +7,8 @@ from tudatpy.interface import spice
 from tudatpy.util import result2array
 from tudatpy.astro.element_conversion import j2000_to_eclipj2000
 
+from data.gaia import GaiaAstrometry
+
 #Constants
 RAD2MAS = 206264.8 * 1000
 MU = 1.32712440042e20  # Gravitational parameter of the sun
@@ -50,16 +52,14 @@ def residuals_radec_to_alac(residuals_array,
     return np.column_stack((epochs, residuals_alac))
 
 
-def normalize_residuals(residuals_array,
-                        observation_table,
-                        measurement_covariance) ->np.ndarray:
+def normalize_residuals(residuals_array : np.ndarray,
+                        astrometry_table : pd.DataFrame,) ->np.ndarray:
     """
     Normalize set of AL/AC residuals by uncertainty
 
     Args:
         residuals_array (np.ndarray): Nx3 array of time + AL,AC residuals
-        observation_table (pd.DataFrame): Table that contains observations and associated position angles
-        measurement_covariance (np.ndarray): Covariance matrix of measurements
+        astrometry_table (pd.DataFrame): Table that contains observations, scan angles and uncertainty
 
     Returns:
         np.ndarray: New Nx3 of [time, dAL/sig_AL, dAC/sig_AC]
@@ -67,26 +67,35 @@ def normalize_residuals(residuals_array,
     # Check inputs
     if not residuals_array.shape[1] == 3:
         raise ValueError('Residuals array must have 3 columns')
-    if not np.array_equal(residuals_array[:,0], observation_table.epoch.values):
-        raise ValueError('Observation table entries must match residuals')
+    if not np.array_equal(residuals_array[:,0], astrometry_table.epoch.values):
+        raise ValueError('Astrometry table rows do not align with residual array')
 
-    decs, ps_angles = observation_table.dec.values, observation_table.position_angle_scan.values
     sigma_array = [] # Nx2 with AL/AC sigmas
-
-    for i, res in enumerate(residuals_array):
+    for i in range(len(astrometry_table)):
         # Extract covariance for current observation
-        idx = np.array([2 * i, 2 * i + 1])
-        cov_radec = measurement_covariance[np.ix_(idx, idx)]
+        to_cov = lambda ra, dec, corr: np.array([[ra**2, ra*dec*corr],[ra*dec*corr, dec**2]])
+        astrometry_table_row = astrometry_table.iloc[i]
+        cov_radec = to_cov( # Random component
+            astrometry_table_row['ra_error_random'],
+            astrometry_table_row['dec_error_random'],
+            astrometry_table_row['ra_dec_correlation_random']
+        ) + to_cov( # Systematic component
+            astrometry_table_row['ra_error_systematic'],
+            astrometry_table_row['dec_error_systematic'],
+            astrometry_table_row['ra_dec_correlation_systematic']
+        )
 
         # Get jacobian and rotate covariance
-        jac = radec_to_alac(ps_angles[i], decs[i])
+        jac = radec_to_alac(astrometry_table_row['position_angle_scan'],
+                            astrometry_table_row['dec'])
         cov_alac = jac @ cov_radec @ jac.T
 
+        # Save along/across scan uncertainties
         sigma_array.append(
             np.sqrt(np.diag(cov_alac)))
 
     residuals_normalized = residuals_array.copy()
-    residuals_normalized[:,1:] /= sigma_array
+    residuals_normalized[:,1:] /= np.array(sigma_array)
     return residuals_normalized
 
 def state_cart_to_kepler(
