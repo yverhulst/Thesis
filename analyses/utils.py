@@ -30,7 +30,6 @@ def heliocentric_to_barycentric(epoch: float,
     np.ndarray
         State vector (barycentric J2000)
     """
-    spice.load_kernel(str(kernel_file_path))
     sun_state_vector = spice.get_body_cartesian_state_at_epoch(
         'Sun', 'SSB', 'J2000', 'NONE', epoch
     )
@@ -79,6 +78,8 @@ def collect_estimation_input_objects(
     -------
     dict
     """
+    spice.load_kernel(str(kernel_file_path)) # To convert states to heliocentric
+
     # Gaia astrometry load upfront
     gaia_astrometry_all = GaiaAstrometry.load_from_local_archive(
         archive_file_path, mpc_numbers
