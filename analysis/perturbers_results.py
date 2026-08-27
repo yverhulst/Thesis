@@ -13,6 +13,7 @@ from collections import defaultdict
 from tudatpy.constants import ASTRONOMICAL_UNIT
 import seaborn as sns
 import matplotlib as mpl
+from analysis.utils import collect_estimation_result_objects
 
 # Constants / load upfront
 sns.set_theme(context='paper',style='whitegrid')
@@ -141,9 +142,9 @@ def plot_state_biases(results_collection: dict,
             fig.savefig(fig_save_dir / file_name, dpi=300)
 
 
-def plot_short_arc_long_arc_differences(results_collection_short_arc: dict,
-                                        results_collection_long_arc: dict,
-                                        fig_save_dir: Path | None = FIG_SAVE_DIR,):
+def plot_formal_error_consistency(results_collection_short_arc: dict,
+                                  results_collection_long_arc: dict,
+                                  fig_save_dir: Path | None = FIG_SAVE_DIR, ):
     """Plot difference between short and long arc solutions normalized by short arc uncertainty"""
     fig,ax = plt.subplots(constrained_layout=True, figsize=(4,2.5))
 
@@ -385,4 +386,15 @@ def plot_propagation_rmse(results_collection: dict, ):
     ax.legend()
 
 if __name__ == '__main__':
-    pass
+    plot_state_biases(
+        results_collection=collect_estimation_result_objects(
+            OUTPUT_DIR / 'perturber_sensitivity_fpr_span'
+        )
+    )
+    plot_normalized_residual_histograms(
+        results_collection=collect_estimation_result_objects(
+            OUTPUT_DIR / 'perturber_sensitivity_fpr_span'
+        )
+    )
+
+    plt.show()

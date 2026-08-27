@@ -6,7 +6,7 @@ import time
 from simulations import (EstimationConfig,
                          SmallBodyPerturbations,
                          SmallBodyEphemerisType, DynamicsConfig, EstimationResults, Propagation, EstimationInputs)
-from analyses.utils import setup_worker_logging, get_sample_high_accuracy_data, \
+from analysis.utils import setup_worker_logging, get_sample_high_accuracy_data, \
     collect_estimation_input_objects, do_estimation, collect_estimation_result_objects, do_estimation_half_span, \
     do_pre_fit
 import multiprocessing
