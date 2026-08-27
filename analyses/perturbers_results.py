@@ -1,6 +1,5 @@
 """Find sensitivity of asteroid orbits to modeling of main belt perturbers"""
 from dataclasses import replace
-
 from matplotlib import pyplot as plt
 from pathlib import Path
 from data.gaia import GaiaAsteroids, GaiaAstrometry
@@ -8,16 +7,8 @@ from tudatpy.interface import spice
 import pandas as pd
 from postprocessing.helpers import state_cart_to_kepler, covariance_cart_to_kepler, normalize_residuals
 from postprocessing.plotters import plot_residual_histogram, RAD2MAS, scatter_residuals_over_time
-import time
-from simulations import (EstimationConfig,
-                         SmallBodyPerturbations,
-                         SmallBodyEphemerisType, DynamicsConfig, EstimationResults, Propagation, EstimationInputs)
-from analyses.utils import setup_worker_logging, get_sample_high_accuracy_data, \
-    collect_estimation_input_objects, do_estimation, collect_estimation_result_objects, do_estimation_half_span, \
-    do_pre_fit
-import multiprocessing
+from simulations import SmallBodyPerturbations
 import numpy as np
-from scipy.stats import chi
 from collections import defaultdict
 from tudatpy.constants import ASTRONOMICAL_UNIT
 import seaborn as sns
@@ -32,8 +23,8 @@ OUTPUT_DIR = Path.cwd() / 'output'
 
 gaia_catalog = GaiaAsteroids.load_from_local_archive( # Catalog containing asteroid info
     Path.cwd() / 'data' / 'SsoSource' / 'gaia_source.parquet'
-).table
-minor_orbit_group_lookup = gaia_catalog.set_index('number_mp')['orbit_class'].to_dict() # Keyed by MPC number
+)
+minor_orbit_group_lookup = gaia_catalog.table.set_index('number_mp')['orbit_class'].to_dict() # Keyed by MPC number
 major_orbit_groups = {
     'NEO': ['Atira', 'Aten', 'Amor', 'Apollo'],
     'MCA': ['MCA'],
@@ -49,11 +40,12 @@ major_orbit_group_lookup = { # Keyed by minor orbit group
 small_body_model_names = ('None', '16 MBA', '373 A', '373 A+R')
 model_comparisons = ('16 MBA | None', '373 A | 16 MBA', '373 A+R | 373 A')
 
+
 def plot_state_biases(results_collection: dict,
                       fig_save_dir: Path | None = FIG_SAVE_DIR,):
     """Plot deviation in state against formal error. Semi-major axis against uncertainty and full Mahalanobis distance
     between solutions, taking into account full covariance."""
-    fig1, ax1 = plt.subplots(1,3, sharey=True,constrained_layout=True, figsize=(6,3.5)) # Semi major axis deviations
+    fig1, ax1 = plt.subplots(1,3, sharey=True,constrained_layout=True, figsize=(6,3)) # Semi major axis deviations
     fig2, ax2 = plt.subplots(1,3, sharey=True,constrained_layout=True, figsize=(6,3)) # Full state deviations
 
     bias_to_plot = defaultdict(list) # Points to plot
@@ -274,7 +266,7 @@ def plot_normalized_residual_histograms(results_collection:dict,
 
         ax_.set_title(model_name)
         ax_.set_xlim(left=-5,right=5)
-        ax_.plot(x_normal, y_normal, label='N(0,1)', color='red', linewidth=1)
+        ax_.plot(x_normal, y_normal, label='N(0,1)', color='red', linewidth=.5)
 
     fig.supxlabel('Normalized residuals')
     fig.supylabel('Probability density')
@@ -357,199 +349,40 @@ def plot_worst_asteroid_distance_to_perturbers(results_collection: dict,
     if fig_save_dir is not None:
         fig.savefig(fig_save_dir/'worst_asteroid_perturber_distance.pdf')
 
-def plot_propagation_accuracy(results_collection: dict,):
-    """Compute out-of-span RMSE of residuals"""
-    fig, ax = plt.subplots(1,3, sharey=True, constrained_layout=True)
+def plot_propagation_rmse(results_collection: dict, ):
+    """Plot a histogram of RMSE per model"""
+    fig, ax = plt.subplots( sharey=True, constrained_layout=True)
 
-    model_names = [model.name.lower() for model in SmallBodyPerturbations]
-    residuals_rms_out_of_span = {name: [] for name in model_names}
+    rmse_to_plot = defaultdict(list)
 
-    for results_for_asteroid in results_collection.values():
-        if len(results_for_asteroid) != 4:
-            continue
+    for mpc_number, results_for_asteroid in results_collection.items():
 
-        for model_name in model_names:
-            results_object = results_for_asteroid[model_name]
-            residual_array = results_object.residuals_al_ac
+        best_model_results = results_for_asteroid['all_and_ring']
+        epochs, residuals_al = best_model_results.residuals_al_ac[:, 0], best_model_results.residuals_al_ac[:, 1]
+        span_split = best_model_results.config['estimation_epoch']
+        residuals_al_out_of_span = residuals_al[epochs > span_split]
+        rmse_best_model = np.sqrt(np.mean(np.square(residuals_al_out_of_span)))
 
-            epochs = residual_array[:,0]
-            span_split = results_object.config['estimation_epoch'] # This may not always be the case!
-            residuals_al_out_of_span = residual_array[epochs > span_split, 1]
-            rms_residual_out_of_span = np.sqrt(np.mean(np.square(residuals_al_out_of_span)))
-            residuals_rms_out_of_span[model_name].append(rms_residual_out_of_span * RAD2MAS)
+        for model, model_name in zip(SmallBodyPerturbations, small_body_model_names):
 
-    titles = ['None', '16 MBA', '373 A']
-    for i, model in enumerate(model_names[:-1]):
-        ax[i].hist(residuals_rms_out_of_span[model],
-                   density=True,
-                   range=(0,200),
-                   bins=50)
+            results_object = results_for_asteroid[model.name.lower()]
+            epochs, residuals_al = results_object.residuals_al_ac[:,0] , results_object.residuals_al_ac[:,1]
+            span_split = results_object.config['estimation_epoch']
+            residuals_al_out_of_span = residuals_al[epochs > span_split]
 
+            rmse = np.sqrt(np.mean(np.square(residuals_al_out_of_span)))
+            rmse_to_plot[model_name].append(rmse / rmse_best_model)
 
+    for model_name in small_body_model_names:
 
-
-def run_estimation_process(output_dir: Path, estimation_function):
-    """Code to run the estimation and store results"""
-    # Set up output directory
-    assert output_dir != Path.cwd()
-    output_dir.mkdir(parents=True, exist_ok=False)
-
-    print('Loading orbit data from Gaia archive...')
-    archive_path = Path.cwd() / 'data' / 'SsoSource' / 'gaia_source.parquet'
-    gaia_asteroids = GaiaAsteroids.load_from_local_archive(archive_path)
-
-    print('Selecting test cases...')
-    test_cases = get_sample_high_accuracy_data(number_per_class=100, gaia_asteroids=gaia_asteroids, show_scatter=True)
-
-    print('Fetching estimation input data...')
-    estimation_inputs_dict = collect_estimation_input_objects(
-        test_cases,
-        gaia_asteroids
-    )
-
-    inputs = []
-    for mpc in test_cases:
-        for small_body_model in SmallBodyPerturbations:
-            dynamics_config = DynamicsConfig(small_body_perturbations=small_body_model,
-                                             small_body_ephemeris_type=SmallBodyEphemerisType.INTERPOLATED_SPICE)
-            inputs += [
-                (EstimationConfig(dynamics=dynamics_config),estimation_inputs_dict[mpc])
-            ]
-
-    number_of_estimations = len(inputs)
-    print(f'Number of estimations to run: {number_of_estimations}')
-
-    num_cores = multiprocessing.cpu_count() - 2
-
-    print('Starting multiprocessing')
-    start_time = time.time()
-
-    multiprocessing.set_start_method('spawn')
-    counter = 0
-    with multiprocessing.Pool(processes=num_cores,
-                              initializer=setup_worker_logging,
-                              initargs=(output_dir / 'errors.log',)) as pool:
-
-        for output in pool.imap_unordered(estimation_function, inputs):
-
-            if output is None:
-                continue
-
-            model_name = output.config['dynamics']['small_body_perturbations'].name.lower()
-            file_name = str(output.metadata['mpc_number']) + '_' + model_name
-
-            output.save(output_dir / file_name)
-            counter += 1
-            print(f'{counter} / {number_of_estimations}')
-
-    end_time = time.time()
-    print(f'Total elapsed time {end_time - start_time} seconds')
+        rmse_ = rmse_to_plot[model_name]
+        ax.hist(rmse_,
+                histtype='step',
+                bins='auto',
+                label=model_name,)
 
 
-def run_prefit_process(output_dir: Path, results_collection: dict):
-    """Code to load in existing results and use those to perform prefit runs"""
-    # Set up output directory
-    output_dir.mkdir(parents=True, exist_ok=False)
+    ax.legend()
 
-    archive_path = Path.cwd() / 'data' / 'SsoSource' / 'gaia_source.parquet'
-    asteroids_with_results = [mpc for mpc, res in results_collection.items() if len(res) == 4]
-    estimation_inputs_per_mpc = collect_estimation_input_objects(
-        asteroids_with_results,
-        GaiaAsteroids.load_from_local_archive(archive_path)
-    )
-
-    # Adjust initial states of the estimation inputs for all asteroids and models
-    estimation_inputs_per_mpc_per_model = {mpc: {} for mpc in estimation_inputs_per_mpc.keys()}
-
-    for mpc_number in asteroids_with_results:
-        inputs = estimation_inputs_per_mpc[mpc_number]
-
-        # Adjust the initial state to correspond to the estimated parameters for each model
-        for small_body_model in SmallBodyPerturbations:
-
-            model_name = small_body_model.name.lower()
-            results_object = results_collection[mpc_number][model_name]
-
-            estimation_inputs_per_mpc_per_model[mpc_number][small_body_model] = replace(
-                inputs,
-                initial_time = results_object.config['estimation_epoch'],
-                initial_state = results_object.estimated_parameters
-            )
-
-
-    inputs = []
-    for mpc in asteroids_with_results:
-        for small_body_model in SmallBodyPerturbations:
-            dynamics_config = DynamicsConfig(small_body_perturbations=small_body_model,
-                                             small_body_ephemeris_type=SmallBodyEphemerisType.INTERPOLATED_SPICE)
-            inputs += [
-                (EstimationConfig(dynamics=dynamics_config),
-                 estimation_inputs_per_mpc_per_model[mpc][small_body_model])
-            ]
-
-    number_of_estimations = len(inputs)
-    print(f'Number of estimations to run: {number_of_estimations}')
-
-    num_cores = multiprocessing.cpu_count() - 2
-
-    print('Starting multiprocessing')
-    start_time = time.time()
-
-    multiprocessing.set_start_method('spawn')
-    counter = 0
-    with multiprocessing.Pool(processes=num_cores,
-                              initializer=setup_worker_logging,
-                              initargs=(output_dir / 'errors.log',)) as pool:
-
-        for output in pool.imap_unordered(do_pre_fit, inputs):
-
-            if output is None:
-                continue
-
-            model_name = output.config['dynamics']['small_body_perturbations'].name.lower()
-            file_name = str(output.metadata['mpc_number']) + '_' + model_name
-
-            output.save(output_dir / file_name)
-            counter += 1
-            print(f'{counter} / {number_of_estimations}')
-
-    end_time = time.time()
-    print(f'Total elapsed time {end_time - start_time} seconds')
-
-def plot_results():
-    """Code to plot results"""
-    # plot_state_deviation_wrt_formal_errors(
-    #     results_collection=collect_estimation_result_objects(OUTPUT_DIR / 'perturber_sensitivity_fpr_span')
-    # )
-
-    plot_state_biases(
-        results_collection=collect_estimation_result_objects(
-            OUTPUT_DIR / 'perturber_sensitivity_fpr_span'
-        )
-    )
-    plot_normalized_residual_histograms(
-        results_collection=collect_estimation_result_objects(
-            OUTPUT_DIR/'perturber_sensitivity_fpr_span')
-    )
-
-    plot_short_arc_long_arc_differences(
-        results_collection_long_arc=collect_estimation_result_objects(
-            OUTPUT_DIR/'perturber_sensitivity_fpr_span'
-        ),
-        results_collection_short_arc=collect_estimation_result_objects(
-            OUTPUT_DIR/'perturber_sensitivity_dr3_span'
-        )
-    )
-
-    plt.show()
-
-
-if __name__ == "__main__":
-    # run_estimation_process(output_dir =Path.cwd() / 'output' / 'perturber_sensitivity_fpr_span2',
-    #                        estimation_function = do_estimation)
-    # results_collection = collect_estimation_result_objects(Path.cwd() / 'output'/'perturber_sensitivity_dr3_span')
-    # run_prefit_process(Path.cwd()/'output'/'perturber_sensitivity_prefit',results_collection)
-    plot_results()
-
-
-
+if __name__ == '__main__':
+    pass
