@@ -13,7 +13,7 @@ from simulations.estimation import Estimation
 
 archive_file_path = Path.cwd()/'data'/'SsoObservation'/'gaia_astrometry_archive.parquet'
 kernel_file_path = Path.cwd()/'data'/'ephemerides'/'de440.bsp'
-
+spice.load_kernel(str(kernel_file_path))
 
 def heliocentric_to_barycentric(epoch: float,
                                 state: np.ndarray) -> np.ndarray:
@@ -31,7 +31,6 @@ def heliocentric_to_barycentric(epoch: float,
     np.ndarray
         State vector (barycentric J2000)
     """
-    spice.load_kernel(str(kernel_file_path))
     sun_state_vector = spice.get_body_cartesian_state_at_epoch(
         'Sun', 'SSB', 'J2000', 'NONE', epoch
     )

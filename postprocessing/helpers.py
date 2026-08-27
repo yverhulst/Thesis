@@ -6,12 +6,12 @@ BoundaryInterpolationType, LagrangeInterpolatorBoundaryHandling)
 from tudatpy.interface import spice
 from tudatpy.util import result2array
 from tudatpy.astro.element_conversion import j2000_to_eclipj2000
-
 from data.gaia import GaiaAstrometry
 
 #Constants
 RAD2MAS = 206264.8 * 1000
 MU = 1.32712440042e20  # Gravitational parameter of the sun
+spice.load_kernel('data/ephemerides/de440.bsp')
 
 def radec_to_alac(position_angle_scan: float,
                   declination: float,) -> np.ndarray:
@@ -104,8 +104,6 @@ def state_cart_to_kepler(
         ecliptic_frame: bool = True) -> np.ndarray:
     """Convert a SSB cartesian state vector to Heliocentric Kepler elements (in the ecliptic frame)"""
     # Translate state to sun
-    spice.clear_kernels()
-    spice.load_kernel('data/ephemerides/de440.bsp')
     sun_state = spice.get_body_cartesian_state_at_epoch(
         'Sun',
         'SSB',
@@ -226,9 +224,6 @@ def translate_state_history(state_history, body):
     Returns:
         np.ndarray: Translated state history
     """
-    # Load spice kernel to get body ephemeris
-    spice.load_kernel('data/ephemerides/de440.bsp')
-
     # Retrieve body ephemeris and translate state history
     epochs = state_history[:, 0]
     body_ephemeris = np.array([spice.get_body_cartesian_state_at_epoch(body,'SSB','J2000','NONE',t) for t in epochs])
