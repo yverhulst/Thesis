@@ -195,11 +195,11 @@ class DynamicsSetup:
                 # Use interpolated ephemerides
                 else:
                     # Valid for large timespan around Gaia observation span
-                    initial_time = DateTime(2013, 1, 1, 0, 0, 0).epoch()
-                    final_time = DateTime(2023, 1, 1, 0, 0, 0).epoch()
+                    initial_time = DateTime(2005, 1, 1, 0, 0, 0).epoch()
+                    final_time = DateTime(2030, 1, 1, 0, 0, 0).epoch()
                     step_size = 86400 # 1 day
                     interpolator_settings = lagrange_interpolation(
-                        number_of_points=10,
+                        number_of_points=8,
                         boundary_interpolation=BoundaryInterpolationType.throw_exception_at_boundary,
                         lagrange_boundary_handling=LagrangeInterpolatorBoundaryHandling.lagrange_no_boundary_interpolation
                     )
@@ -477,10 +477,10 @@ class EstimationSetup:
             self.config.estimation_epoch)
 
         termination_forward = propagation_setup.propagator.time_termination(
-            self.config.propagation_end
+            self.config.propagation_end, terminate_exactly_on_final_condition=True
         )
         termination_backward = propagation_setup.propagator.time_termination(
-            self.config.propagation_start
+            self.config.propagation_start, terminate_exactly_on_final_condition=True
         )
         termination_condition = propagation_setup.propagator.non_sequential_termination(
             termination_forward, termination_backward
