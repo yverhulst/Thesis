@@ -1,6 +1,7 @@
 """
 Functionality to interact with DAMIT database and files
 """
+from functools import cache
 from pathlib import Path
 import numpy as np
 import matplotlib.pyplot as plt
@@ -12,16 +13,23 @@ import trimesh
 # Constants
 _DAMIT_PATH = Path.cwd() / 'data' / 'asteroid_shapes'
 
-ASTEROID_TABLE = pd.read_csv(
-    _DAMIT_PATH / 'tables' / 'asteroids.csv',
-    dtype={'number': 'Int64'}
-)
-ASTEROID_MODEL_TABLE = pd.read_csv(
-    _DAMIT_PATH / 'tables' / 'asteroid_models.csv',
-)
 
-MAP_MPC_TO_DAMIT_ID = dict(zip(ASTEROID_TABLE['number'], ASTEROID_TABLE['id']))
-MAP_DAMIT_TO_MPC = {val: key for key, val in MAP_MPC_TO_DAMIT_ID.items()}
+@cache
+def damit_catalog() -> pd.DataFrame:
+    """Table of all DAMIT models, with the MPC number and name of their asteroid attached"""
+    asteroids = pd.read_csv(
+        _DAMIT_PATH / 'tables' / 'asteroids.csv',
+        dtype={'number': 'Int64'}
+    )
+    models = pd.read_csv(_DAMIT_PATH / 'tables' / 'asteroid_models.csv')
+
+    return models.merge(
+        asteroids[['id', 'number', 'name']].rename(columns={'number': 'mpc_number'}),
+        how='left',
+        left_on='asteroid_id',
+        right_on='id',
+        suffixes=('', '_asteroid')
+    ).drop(columns='id_asteroid')
 
 
 def find_best_models(min_quality_flag: float | None = 3,
@@ -31,13 +39,13 @@ def find_best_models(min_quality_flag: float | None = 3,
         if not 0 <= min_quality_flag <= 5:
             raise ValueError('min_quality_flag must be between 0 and 5')
 
+    catalog = damit_catalog()
+
     # Filter models by quality flag
     if min_quality_flag is not None:
-        models_filtered = ASTEROID_MODEL_TABLE[
-            ASTEROID_MODEL_TABLE['quality_flag'] >= min_quality_flag
-        ]
+        models_filtered = catalog[catalog['quality_flag'] >= min_quality_flag]
     else:
-        models_filtered = ASTEROID_MODEL_TABLE
+        models_filtered = catalog
 
     # Select models which have a diameter or are calibrated (ie don't rely on external data for size)
     if has_size_info:
@@ -76,8 +84,8 @@ class DamitModel:
         self.mpc_number = mpc_number
 
         # Find the models available for the asteroid corresponding to this MPC number
-        asteroid_id = MAP_MPC_TO_DAMIT_ID[mpc_number]
-        available_models = ASTEROID_MODEL_TABLE[ASTEROID_MODEL_TABLE['asteroid_id'] == asteroid_id]
+        catalog = damit_catalog()
+        available_models = catalog[catalog['mpc_number'] == mpc_number]
 
         if available_models.empty:
             raise LookupError(f'No models available for asteroid {mpc_number}')
@@ -230,7 +238,7 @@ class DamitModel:
         ax.set_xlabel('x (km)')
         ax.set_ylabel('y (km)')
         ax.set_zlabel('z (km)')
-        name = ASTEROID_TABLE.loc[ASTEROID_TABLE['number'] == self.mpc_number, 'name'].item()
+        name = self.model['name']
         ax.set_title(f"({self.mpc_number}) {name}\nDAMIT model {self.model['id']}")
         ax.legend()
 

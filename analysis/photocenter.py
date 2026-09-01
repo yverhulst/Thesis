@@ -1,5 +1,5 @@
 from dataclasses import replace
-from data.damit import find_best_models, MAP_DAMIT_TO_MPC
+from data.damit import find_best_models
 from postprocessing.helpers import covariance_cart_to_kepler, state_cart_to_kepler, RAD2MAS
 from simulations.config import EstimationConfig, PhotocenterModel
 from pathlib import Path
@@ -20,7 +20,7 @@ OUTPUT_DIR = Path.cwd() / 'output'
 def input_asteroids_and_models_best_damit():
     """Load best models from DAMIT"""
     best_models = find_best_models()
-    mpc_numbers = [MAP_DAMIT_TO_MPC[id_] for id_ in best_models.asteroid_id]
+    mpc_numbers = list(best_models.mpc_number)
 
     model_ids = {mpc: model_id for mpc, model_id in zip(mpc_numbers, best_models.id)}
 
@@ -34,7 +34,7 @@ def input_asteroids_and_models_best_gaia_data():
 
     # Find which ones are in DAMIT
     damit_models = find_best_models(min_quality_flag=None, has_size_info=False)
-    damit_mpc_numbers = [MAP_DAMIT_TO_MPC[id_] for id_ in damit_models.asteroid_id]
+    damit_mpc_numbers = list(damit_models.mpc_number)
 
     mpc_numbers_with_models = list(set(samples) & set(damit_mpc_numbers))
     models = {mpc: id_ for mpc, id_ in zip(damit_mpc_numbers, damit_models.id) if mpc in mpc_numbers_with_models}
@@ -44,7 +44,7 @@ def input_asteroids_and_models_best_gaia_data():
 def input_asteroids_and_models_first_1000():
     """Get samples for asteroid numbered 1 to 1000, for which DAMIT model is available"""
     damit_models = find_best_models(min_quality_flag=None, has_size_info=False)
-    damit_mpc_numbers = [MAP_DAMIT_TO_MPC[id_] for id_ in damit_models.asteroid_id]
+    damit_mpc_numbers = list(damit_models.mpc_number)
 
     mpc_numbers_with_models = list(set(range(1, 1000)) & set(damit_mpc_numbers))
     models = {mpc: id_ for mpc, id_ in zip(damit_mpc_numbers, damit_models.id) if mpc in mpc_numbers_with_models}
