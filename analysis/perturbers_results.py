@@ -1,8 +1,6 @@
 """Find sensitivity of asteroid orbits to modeling of main belt perturbers"""
-from dataclasses import replace
 from matplotlib import pyplot as plt
 from pathlib import Path
-from data.gaia import GaiaAsteroids, GaiaAstrometry
 from tudatpy.interface import spice
 import pandas as pd
 from postprocessing.helpers import state_cart_to_kepler, covariance_cart_to_kepler, normalize_residuals
@@ -13,7 +11,8 @@ from collections import defaultdict
 from tudatpy.constants import ASTRONOMICAL_UNIT
 import seaborn as sns
 import matplotlib as mpl
-from analysis.utils import collect_estimation_result_objects
+from analysis.utils import (collect_estimation_result_objects, load_results_batch, get_orbit_group,
+                           MAJOR_ORBIT_GROUPS)
 
 # Constants / load upfront
 sns.set_theme(context='paper',style='whitegrid')
@@ -22,27 +21,11 @@ FIG_SAVE_DIR = Path.cwd() / 'output' / 'figures' / 'perturber_sensitivity'
 FIG_SAVE_DIR.mkdir(parents=True, exist_ok=True)
 OUTPUT_DIR = Path.cwd() / 'output'
 
-gaia_catalog = GaiaAsteroids.load_from_local_archive( # Catalog containing asteroid info
-    Path.cwd() / 'data' / 'SsoSource' / 'gaia_source.parquet'
-)
-minor_orbit_group_lookup = gaia_catalog.table.set_index('number_mp')['orbit_class'].to_dict() # Keyed by MPC number
-major_orbit_groups = {
-    'NEO': ['Atira', 'Aten', 'Amor', 'Apollo'],
-    'MCA': ['MCA'],
-    'Main-belt': ['IMB','MB','OMB'],
-    'Trojan': ['Trojan'],
-    'Outer Solar System': ['Centaur', 'TNO']
-}
-major_orbit_group_lookup = { # Keyed by minor orbit group
-    minor: major
-    for major, minors in major_orbit_groups.items()
-    for minor in minors
-}
 small_body_model_names = ('None', '16 MBA', '373 A', '373 A+R')
 model_comparisons = ('16 MBA | None', '373 A | 16 MBA', '373 A+R | 373 A')
 
 
-def plot_state_biases(results_collection: dict,
+def plot_state_biases(results_batch: dict,
                       save_sma_deviations_as: str = "sma_deviations.pdf",
                       save_mahalanobis_offsets_as: str = "mahalanobis_offsets.pdf",):
     """Plot deviation in state against formal error. Semi-major axis against uncertainty and full Mahalanobis distance
@@ -52,13 +35,9 @@ def plot_state_biases(results_collection: dict,
 
     bias_to_plot = defaultdict(list) # Points to plot
 
-    for mpc_number, results_for_asteroid in results_collection.items():
+    for mpc_number, results_for_asteroid in results_batch.items():
 
-        if len(results_for_asteroid) != 4:
-            continue # If estimation not present for any of the models, skip this asteroid
-
-        minor_orbit_group = minor_orbit_group_lookup[mpc_number]
-        orbit_group = major_orbit_group_lookup[minor_orbit_group]
+        orbit_group = get_orbit_group(mpc_number)
 
         orbit_elements_list = []
         orbit_elements_covariance_list = []
@@ -96,7 +75,7 @@ def plot_state_biases(results_collection: dict,
     # Plot results for this orbit class
     for i, model_comparison in enumerate(model_comparisons):
 
-        for orbit_group in major_orbit_groups.keys():
+        for orbit_group in MAJOR_ORBIT_GROUPS:
 
             bias_ = bias_to_plot[(model_comparison, orbit_group)]
             a_diff_, sigma_a_, a_, mahalanobis_ = np.array(bias_).T
@@ -125,8 +104,8 @@ def plot_state_biases(results_collection: dict,
         #ax2[i].set_xlim(left=0, right=6)
         ax2[i].set_xscale('log')
         ax1[i].set_aspect('equal')
-        ax1[i].set_title(model_comparison)
-        ax2[i].set_title(model_comparison)
+        ax1[i].set_title(model_comparisons[i])
+        ax2[i].set_title(model_comparisons[i])
 
     fig1.supxlabel(r'$\sigma_a$ (m)')
     fig1.supylabel(r'$\Delta a$ (m)')
@@ -141,23 +120,23 @@ def plot_state_biases(results_collection: dict,
         fig.savefig(FIG_SAVE_DIR / file_name, dpi=300)
 
 
-def plot_formal_error_consistency(results_collection_short_arc: dict,
-                                  results_collection_long_arc: dict,
+def plot_formal_error_consistency(results_batch_short_arc: dict,
+                                  results_batch_long_arc: dict,
                                   save_as:str = "formal_error_consistency.pdf" ):
     """Plot difference between short and long arc solutions normalized by short arc uncertainty"""
     fig,ax = plt.subplots(constrained_layout=True, figsize=(4,2.5))
 
     # Make sure asteroid has both a short and long arc solution
-    mpc_with_short_arc = set(results_collection_short_arc.keys())
-    mpc_with_long_arc = set(results_collection_long_arc.keys())
+    mpc_with_short_arc = set(results_batch_short_arc.keys())
+    mpc_with_long_arc = set(results_batch_long_arc.keys())
     common_mpc_numbers = list(mpc_with_long_arc & mpc_with_short_arc)
 
     normalized_a_diff_to_plot = defaultdict(list) # Points to plot
 
     for mpc_number in common_mpc_numbers:
 
-        results_short_arc_per_model = results_collection_short_arc[mpc_number]
-        results_long_arc_per_model = results_collection_long_arc[mpc_number]
+        results_short_arc_per_model = results_batch_short_arc[mpc_number]
+        results_long_arc_per_model = results_batch_long_arc[mpc_number]
         if len(results_short_arc_per_model) !=4:
             continue
         if sorted(list(results_short_arc_per_model.keys())) != sorted(list(results_long_arc_per_model.keys())):
@@ -214,21 +193,16 @@ def plot_formal_error_consistency(results_collection_short_arc: dict,
     fig.savefig(FIG_SAVE_DIR/save_as)
 
 
-def plot_normalized_residual_histograms(results_collection:dict,
+def plot_normalized_residual_histograms(results_batch:dict,
                                         save_as: str = 'normalized_residuals.pdf',):
     """Plot normalized residuals of the fits"""
     fig, ax = plt.subplots(2, 2, sharex= True,sharey=True, constrained_layout=True, figsize=(6,4))
     residuals_to_plot = defaultdict(list)
 
     # Collect residuals per model
-    for mpc_number, results_for_asteroid in results_collection.items():
+    for mpc_number, results_for_asteroid in results_batch.items():
 
-        if len(results_for_asteroid) != 4: # If any of the 4 models did not converge, skip the asteroid
-            continue
-
-        # Get orbit group of asteroid
-        minor_orbit_group = minor_orbit_group_lookup[mpc_number]
-        major_orbit_group = major_orbit_group_lookup[minor_orbit_group]
+        major_orbit_group = get_orbit_group(mpc_number)
 
         for model, model_name in zip(SmallBodyPerturbations, small_body_model_names):
             results_object = results_for_asteroid[model.name.lower()]
@@ -250,7 +224,7 @@ def plot_normalized_residual_histograms(results_collection:dict,
 
     for ax_, model_name in zip(ax.flatten(), small_body_model_names):
 
-        for group in major_orbit_groups.keys():
+        for group in MAJOR_ORBIT_GROUPS:
             residuals = np.concatenate(residuals_to_plot[(model_name, group)])
             plot_residual_histogram(
                 residuals,
@@ -274,7 +248,7 @@ def plot_normalized_residual_histograms(results_collection:dict,
     fig.savefig(FIG_SAVE_DIR / save_as)
 
 
-def plot_residual_rms_changes(results_collection:dict,
+def plot_residual_rms_changes(results_batch:dict,
                               save_as: str = 'residual_rms_changes.pdf',):
     """Plot the RMS of change in residual per asteroid with each model"""
     fig, ax = plt.subplots(1, 3, sharey=True, constrained_layout=True, figsize=(6,3))
@@ -282,12 +256,10 @@ def plot_residual_rms_changes(results_collection:dict,
     rms_changes_to_plot = defaultdict(list) # Keyed by (model_comparison, orbit_group)
 
     # Loop over asteroids in results
-    for mpc_number, results_for_asteroid in results_collection.items():
+    for mpc_number, results_for_asteroid in results_batch.items():
 
-        minor_orbit_group = minor_orbit_group_lookup[mpc_number]
-        major_orbit_group = major_orbit_group_lookup[minor_orbit_group]
+        major_orbit_group = get_orbit_group(mpc_number)
 
-        if len(results_for_asteroid) != 4: continue
         results_per_model = [results_for_asteroid[model.name.lower()] for model in SmallBodyPerturbations]
 
         for i, model_comparison in enumerate(model_comparisons):
@@ -306,7 +278,7 @@ def plot_residual_rms_changes(results_collection:dict,
 
     for ax_, model_comparison in zip(ax, model_comparisons):
 
-        for orbit_group in major_orbit_groups.keys():
+        for orbit_group in MAJOR_ORBIT_GROUPS:
             ax_.ecdf(
                 rms_changes_to_plot[(model_comparison, orbit_group)],
                 label=orbit_group,
@@ -323,14 +295,14 @@ def plot_residual_rms_changes(results_collection:dict,
     fig.savefig(FIG_SAVE_DIR / save_as)
 
 
-def plot_worst_asteroid_residuals_over_time(results_collection: dict,
+def plot_worst_asteroid_residuals_over_time(results_batch: dict,
                                             save_as: str = 'worst_asteroid_residuals.pdf'):
     """Plot the residuals over time of the most affected asteroid"""
     worst_asteroid = 50669 # Has highest residual RMS change between 0 -> 16 MBA (about 10 mas)
     fig, ax = plt.subplots(constrained_layout=True, figsize=(4.5,2.5))
 
     # Plot residuals
-    results_per_model = results_collection[worst_asteroid]
+    results_per_model = results_batch[worst_asteroid]
     model_names = ('none', 'most_massive_16')
     label_names = ('None', '16 MBA')
     for model_name, label_name in zip(model_names, label_names):
@@ -352,10 +324,10 @@ def plot_worst_asteroid_residuals_over_time(results_collection: dict,
 
     fig.savefig(FIG_SAVE_DIR/save_as)
 
-def plot_worst_asteroid_distance_to_perturbers(results_collection: dict,
+def plot_worst_asteroid_distance_to_perturbers(results_batch: dict,
                                                save_as: str = 'worst_asteroid_perturber_distance.pdf'):
     worst_asteroid = 50669
-    results_per_model = results_collection[worst_asteroid]
+    results_per_model = results_batch[worst_asteroid]
 
     # Plot distance to perturbers
     perturber_kernel_file = Path.cwd() / 'data' / 'ephemerides' / 'sb441-n373s.bsp'
@@ -393,19 +365,17 @@ def plot_worst_asteroid_distance_to_perturbers(results_collection: dict,
 
     fig.savefig(FIG_SAVE_DIR/save_as)
 
-def plot_out_of_sample_rmse(results_collection: dict,
+def plot_out_of_sample_rmse(results_batch: dict,
                             save_as: str = 'out_of_sample_rmse.pdf'):
     """Plot a boxplots of out-of-sample RMSEs"""
     fig, ax = plt.subplots(1,3, sharey=True,constrained_layout=True, figsize=(6, 3.5))
 
     rmse_to_plot = defaultdict(list)
 
-    for mpc_number, results_for_asteroid in results_collection.items():
+    for mpc_number, results_for_asteroid in results_batch.items():
 
-        if len(results_for_asteroid) != 4:
-            continue # Skip if one estimation failed
+        orbit_group = get_orbit_group(mpc_number)
 
-        orbit_group = major_orbit_group_lookup[minor_orbit_group_lookup[mpc_number]]
         rmse_per_model = []
 
         for model in SmallBodyPerturbations:
@@ -425,8 +395,8 @@ def plot_out_of_sample_rmse(results_collection: dict,
             )
 
     for i, comparison in enumerate(model_comparisons):
-        rmse_to_plot_ = [rmse_to_plot[(comparison, g)] for g in major_orbit_groups.keys()]
-        labels = list(major_orbit_groups.keys())
+        rmse_to_plot_ = [rmse_to_plot[(comparison, g)] for g in MAJOR_ORBIT_GROUPS]
+        labels = list(MAJOR_ORBIT_GROUPS)
         labels[-1] = 'OSS'
         ax[i].boxplot(
             rmse_to_plot_,
@@ -442,34 +412,25 @@ def plot_out_of_sample_rmse(results_collection: dict,
 
 if __name__ == '__main__':
 
-    # plot_residual_rms_changes(
-    #     results_collection=collect_estimation_result_objects(
-    #         OUTPUT_DIR / 'perturber_sensitivity_fpr_span'
-    #     )
-    # )
+    plot_residual_rms_changes(
+        results_batch=load_results_batch(OUTPUT_DIR / 'perturber_sensitivity_fpr_span')
+    )
     # plot_state_biases(
-    #     results_collection=collect_estimation_result_objects(
-    #         OUTPUT_DIR / 'perturber_sensitivity_fpr_span'
-    #     )
+    #     results_batch=load_results_batch(OUTPUT_DIR / 'perturber_sensitivity_fpr_span')
     # )
     # plot_normalized_residual_histograms(
-    #     results_collection=collect_estimation_result_objects(
-    #         OUTPUT_DIR / 'perturber_sensitivity_fpr_span'
-    #     )
+    #     results_batch=load_results_batch(OUTPUT_DIR / 'perturber_sensitivity_fpr_span')
     # )
     # plot_formal_error_consistency(
-    #     results_collection_long_arc=collect_estimation_result_objects(
-    #         OUTPUT_DIR / 'perturber_sensitivity_fpr_span'
-    #     ),
-    #     results_collection_short_arc=collect_estimation_result_objects(
-    #         OUTPUT_DIR / 'perturber_sensitivity_dr3_span'
+    #     results_batch_long_arc=load_results_batch(OUTPUT_DIR / 'perturber_sensitivity_fpr_span'),
+    #     results_batch_short_arc=load_results_batch(OUTPUT_DIR / 'perturber_sensitivity_dr3_span'),
+    # )
+
+    # plot_out_of_sample_rmse(
+    #     results_batch=collect_estimation_result_objects(
+    #         OUTPUT_DIR / 'perturber_sensitivity_prefit'
     #     )
     # )
 
-    plot_out_of_sample_rmse(
-        results_collection=collect_estimation_result_objects(
-            OUTPUT_DIR / 'perturber_sensitivity_prefit'
-        )
-    )
-
+   # collect_estimation_result_objects(OUTPUT_DIR / 'perturber_sensitivity_fpr_span', 4, True)
     plt.show()

@@ -1,17 +1,15 @@
-import multiprocessing
+from dataclasses import replace
 from data.damit import find_best_models, MAP_DAMIT_TO_MPC
-from postprocessing.helpers import covariance_cart_to_kepler, state_cart_to_kepler
+from postprocessing.helpers import covariance_cart_to_kepler, state_cart_to_kepler, RAD2MAS
 from simulations.config import EstimationConfig, PhotocenterModel
 from pathlib import Path
-from data.gaia import GaiaAsteroids
 import seaborn as sns
 import matplotlib.pyplot as plt
-import time
+from analysis.runner import EstimationJob
+from analysis.perturbers import sample_constrained_orbits
 from analysis.utils import (collect_estimation_input_objects,
-                            get_sample_high_accuracy_data,
-                            do_estimation_half_span,
-                            do_estimation,
-                            setup_worker_logging, collect_estimation_result_objects)
+                            collect_estimation_result_objects,
+                            load_results_batch)
 import numpy as np
 
 sns.set_theme(context='paper', style='whitegrid')
@@ -29,11 +27,10 @@ def input_asteroids_and_models_best_damit():
     return mpc_numbers, model_ids
 
 
-def input_asteroids_and_models_best_gaia_data(
-    gaia_asteroids: GaiaAsteroids, ):
+def input_asteroids_and_models_best_gaia_data():
     """Load input sample from Best (most accurate) Gaia asteroids"""
     # Select samples of accurate astrometry asteroids
-    samples = get_sample_high_accuracy_data(number_per_class= 1000, gaia_asteroids=gaia_asteroids)
+    samples = sample_constrained_orbits(number_per_class=1000)
 
     # Find which ones are in DAMIT
     damit_models = find_best_models(min_quality_flag=None, has_size_info=False)
@@ -55,16 +52,48 @@ def input_asteroids_and_models_first_1000():
     return mpc_numbers_with_models, models
 
 
-# def plot_residual_histograms_in_span_out_of_span(results_collection: dict):
+def create_jobs_photocenter_analysis_nominal() -> list[EstimationJob]:
+    """One estimation per photocenter model, over the full observation arc"""
+    print('Selecting test cases...')
+    test_cases, damit_models = input_asteroids_and_models_first_1000()
+    print(f'N.o. test cases: {len(test_cases)}')
+
+    print('Fetching estimation input data...')
+    estimation_inputs = collect_estimation_input_objects(test_cases, load_shape_models=damit_models)
+
+    jobs = []
+    for mpc in test_cases:
+        for photocenter_model in PhotocenterModel:
+            jobs.append(EstimationJob(
+                config=EstimationConfig(photocenter_model=photocenter_model),
+                inputs=estimation_inputs[mpc],
+                save_as=f'{mpc}_{photocenter_model.name.lower()}',
+            ))
+
+    return jobs
+
+
+def create_jobs_photocenter_analysis_short_span() -> list[EstimationJob]:
+    """As the nominal analysis, but estimating over the first half of the observation arc only. The estimation
+    epoch is untouched"""
+    jobs = create_jobs_photocenter_analysis_nominal()
+
+    for job in jobs:
+        job.config = replace(job.config, observation_end=job.config.estimation_epoch)
+
+    return jobs
+
+
+# def plot_residual_histograms_in_span_out_of_span(results_batch: dict):
 #     """Plot in-span and out-of-span residuals
-#     Results_collection contains the results for the pre-fit run with the short span states loaded"""
+#     Results_batch contains the results for the pre-fit run with the short span states loaded"""
 #     fig, ax = plt.subplots(3, 2, figsize=(6.3,5.5))
 #
 #     model_names = [model.name.lower() for model in PhotocenterModel]
 #     residuals_in_span = {name: [] for name in model_names}
 #     residuals_out_of_span = {name: [] for name in model_names}
 #
-#     for results_for_asteroid in results_collection.values():
+#     for results_for_asteroid in results_batch.values():
 #         if len(results_for_asteroid) != 3:
 #             continue
 #
@@ -89,13 +118,13 @@ def input_asteroids_and_models_first_1000():
 #         ax=ax[i, 1])
 
 
-def plot_photocenter_offset_magnitudes(results_collection: dict,
+def plot_photocenter_offset_magnitudes(results_batch: dict,
                                        fig_save_dir: Path | None = FIG_SAVE_DIR):
     """Plot the magnitudes of the spherical and ellipsoidal photocenter offset corrections"""
     magnitudes_to_plot = [[],[]]
     fig, ax = plt.subplots(figsize=(4,2.5), constrained_layout=True)
 
-    for mpc_number, results_for_asteroid in results_collection.items():
+    for mpc_number, results_for_asteroid in results_batch.items():
 
         if len(results_for_asteroid) != 3: # If incomplete estimations
             continue
@@ -111,7 +140,6 @@ def plot_photocenter_offset_magnitudes(results_collection: dict,
 
             magnitudes_to_plot[i].append(total_corr)
 
-    RAD2MAS = 206264.8 * 1000
     spherical_corrections = np.concatenate(magnitudes_to_plot[0]) * RAD2MAS
     ellipsoidal_corrections = np.concatenate(magnitudes_to_plot[1]) * RAD2MAS
     ax.axline((0,0), slope=1, color='red', linestyle='--',alpha=0.5)
@@ -124,21 +152,21 @@ def plot_photocenter_offset_magnitudes(results_collection: dict,
         fig.savefig(fig_save_dir / 'correction_magnitudes.pdf', dpi=300, bbox_inches='tight')
 
 
-def plot_short_arc_long_arc_differences(results_collection_short_arc: dict,
-                                        results_collection_long_arc: dict,):
+def plot_short_arc_long_arc_differences(results_batch_short_arc: dict,
+                                        results_batch_long_arc: dict,):
     """Plot difference between short and long arc solutions normalized by short arc uncertainty"""
     fig,ax = plt.subplots(figsize=(4,2.5), constrained_layout=True)
 
-    mpc_with_short_arc = set(results_collection_short_arc.keys())
-    mpc_with_long_arc = set(results_collection_long_arc.keys())
+    mpc_with_short_arc = set(results_batch_short_arc.keys())
+    mpc_with_long_arc = set(results_batch_long_arc.keys())
     common_mpc_numbers = list(mpc_with_long_arc & mpc_with_short_arc)
 
     normalized_a_diff_to_plot = [[],[],[],[]]
 
     for mpc_number in common_mpc_numbers:
 
-        results_short_arc_per_model = results_collection_short_arc[mpc_number]
-        results_long_arc_per_model = results_collection_long_arc[mpc_number]
+        results_short_arc_per_model = results_batch_short_arc[mpc_number]
+        results_long_arc_per_model = results_batch_long_arc[mpc_number]
         if len(results_short_arc_per_model) != 3:
             continue
         if sorted(list(results_short_arc_per_model.keys())) != sorted(list(results_long_arc_per_model.keys())):
@@ -190,85 +218,17 @@ def plot_short_arc_long_arc_differences(results_collection_short_arc: dict,
     ax.set_xlabel(r'$(a_{short} - a_{long}) / \sigma_{a,short}$')
     ax.set_ylabel('Probability density')
 
-def run_analysis(output_dir: Path,
-                 estimation_function):
-    """Run the multiprocessing analysis"""
-    # Set up output directory
-    assert output_dir != Path.cwd()
-    output_dir.mkdir(parents=True, exist_ok=False)
-
-    print('Loading orbit data from Gaia archive...')
-    archive_path = Path.cwd() / 'data' / 'SsoSource' / 'gaia_source.parquet'
-    gaia_asteroids = GaiaAsteroids.load_from_local_archive(archive_path)
-
-    print('Selecting test cases...')
-
-    test_cases, damit_models = input_asteroids_and_models_first_1000()
-    print(f'N.o. test cases: {len(test_cases)}')
-
-    print('Fetching estimation input data...')
-    estimation_inputs_dict = collect_estimation_input_objects(
-        test_cases,
-        gaia_asteroids,
-        load_shape_models=damit_models
-    )
-
-    inputs = []
-    for mpc in test_cases:
-
-        for photocenter_model in PhotocenterModel:
-            inputs += [(
-                EstimationConfig(photocenter_model=photocenter_model),
-                estimation_inputs_dict[mpc],
-            )]
-
-    print(f'Number of estimations to run: {len(inputs)}')
-
-    num_cores = multiprocessing.cpu_count() - 2
-
-    print('Starting multiprocessing')
-    start_time = time.time()
-    counter = 0
-    multiprocessing.set_start_method('spawn')
-    with multiprocessing.Pool(processes=num_cores,
-                              initializer=setup_worker_logging,
-                              initargs=(output_dir / 'errors.log',)) as pool:
-
-        for output in pool.imap_unordered(estimation_function, inputs):
-
-            if output is None: # Estimation failed
-                continue
-
-            model_name = output.config['photocenter_model'].name.lower()
-            file_name = str(output.metadata['mpc_number']) + '_' + model_name
-
-            output.save(output_dir / file_name)
-            print(counter)
-            counter += 1
-
-    end_time = time.time()
-    print(f'Total elapsed time {end_time - start_time} seconds')
-
-
 def plot_results():
 
-    #plot_residual_histograms('output/photocenter_analysis', only_accepted=False)
-    # results_collection_long_arc = collect_estimation_result_objects(
-    #     Path.cwd() / 'output' / 'photocenter_fpr_span_first_1000',
-    # )
-    # results_collection_short_arc = collect_estimation_result_objects(
-    #     Path.cwd() / 'output' / 'photocenter_dr3_span_first_1000',
-    # )
-    results_collection = collect_estimation_result_objects(
-        Path.cwd()/'output'/'photocenter_fpr_span_first_1000'
+    # results_batch_long_arc = load_results_batch(OUTPUT_DIR / 'photocenter_fpr_span_first_1000')
+    # results_batch_short_arc = load_results_batch(OUTPUT_DIR / 'photocenter_dr3_span_first_1000')
+    results_batch = collect_estimation_result_objects(
+        OUTPUT_DIR / 'photocenter_fpr_span_first_1000'
     )
-    plot_photocenter_offset_magnitudes(results_collection)
-    #plot_short_arc_long_arc_differences(results_collection_short_arc, results_collection_long_arc)
-    #plot_in_span_out_of_span_residuals(Path('output/photocenter_analysis_half_span'))
+    plot_photocenter_offset_magnitudes(results_batch)
+    #plot_short_arc_long_arc_differences(results_batch_short_arc, results_batch_long_arc)
     plt.show()
 
 
 if __name__ == "__main__":
-    # output_dir = Path.cwd() / 'output' / 'photocenter_dr3_span_first_1000'
-    # run_analysis(output_dir, do_estimation_half_span)
     plot_results()

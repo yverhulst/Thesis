@@ -1,63 +1,85 @@
 import logging
-import numpy as np
+import pickle
+from functools import cache
 from data.gaia import GaiaAsteroids, GaiaAstrometry
 from pathlib import Path
 from data.damit import DamitModel
 from data.jpl import load_diameter
 from simulations import EstimationInputs, EstimationResults
-import matplotlib.pyplot as plt
-from tudatpy.constants import ASTRONOMICAL_UNIT
 from tudatpy.interface import spice
-from dataclasses import replace
-from simulations.estimation import Estimation
+import pandas as pd
+from collections import defaultdict
+
 
 archive_file_path = Path.cwd()/'data'/'SsoObservation'/'gaia_astrometry_archive.parquet'
 kernel_file_path = Path.cwd()/'data'/'ephemerides'/'de440.bsp'
+catalog_file_path = Path.cwd()/'data'/'SsoSource'/'gaia_source.parquet'
 
-def heliocentric_to_barycentric(epoch: float,
-                                state: np.ndarray) -> np.ndarray:
-    """Shift a heliocentric state vector (J2000), as given by the Gaia archive, to the barycentric frame
-
-    Parameters
-    ----------
-    epoch : float
-        Epoch of the state vector (s since J2000 TDB)
-    state : np.ndarray
-        State vector (heliocentric J2000)
-
-    Returns
-    -------
-    np.ndarray
-        State vector (barycentric J2000)
-    """
-    sun_state_vector = spice.get_body_cartesian_state_at_epoch(
-        'Sun', 'SSB', 'J2000', 'NONE', epoch
-    )
-    return state + sun_state_vector
+MAJOR_ORBIT_GROUPS = { # Keyed by major orbit group, values are the minor groups it contains
+    'NEO': ['Atira', 'Aten', 'Amor', 'Apollo'],
+    'MCA': ['MCA'],
+    'Main-belt': ['IMB','MB','OMB'],
+    'Trojan': ['Trojan'],
+    'Outer Solar System': ['Centaur', 'TNO']
+}
 
 
-def collect_estimation_result_objects(output_dir: Path) -> dict:
-    """Collect the EstimationResults objects in a dict keyed by MPC number"""
-    results_collection = {}
+@cache
+def gaia_catalog() -> GaiaAsteroids:
+    """Gaia catalog with asteroid orbit data, loaded once and cached"""
+    return GaiaAsteroids.load_from_local_archive(catalog_file_path)
 
+
+@cache
+def gaia_table() -> pd.DataFrame:
+    """Table attribute of gaia_catalog, indexed by MPC number and with the major orbit group added, cached"""
+    minor_to_major = {minor: major for major, minors in MAJOR_ORBIT_GROUPS.items() for minor in minors}
+    table = gaia_catalog().table.set_index('number_mp')
+
+    return table.assign(major_orbit_group=table['orbit_class'].map(minor_to_major))
+
+
+def get_orbit_group(mpc_number: int) -> str:
+    """Retrieve the orbit group of an asteroid queried by MPC"""
+    return gaia_table()['major_orbit_group'].get(mpc_number)
+
+
+
+def collect_estimation_result_objects(output_dir: Path,
+                                      number_of_model_variations: int | None = None,
+                                      to_pickle: bool = False) -> dict[int, dict[str, EstimationResults]]:
+    """Collect the EstimationResults objects in a dict keyed by MPC number. It is assumed directories
+    are named as <mpc_number>_<model_variation>"""
+    results_batch = defaultdict(dict)
+
+    # Collect results
     for dir in output_dir.iterdir():
         if not dir.is_dir():
             continue
 
         dir_name = dir.name
-        mpc_number, estimation_type = dir_name.split('_', maxsplit=1)
+        mpc_number, model_variation = dir_name.split('_', maxsplit=1)
         results_object = EstimationResults.load(dir)
 
-        results_for_asteroid = results_collection.get(int(mpc_number), {})
-        results_for_asteroid[estimation_type] = results_object
-        results_collection[int(mpc_number)] = results_for_asteroid
+        results_batch[int(mpc_number)][str(model_variation)] = results_object
 
-    return results_collection
+    # Remove asteroids which have missing runs (e.g. failed estimation), as they can't be used for comparison
+    if number_of_model_variations:
+        results_batch = {k: v for k, v in results_batch.items() if len(v) == number_of_model_variations}
+
+    if to_pickle:
+        (output_dir / 'results_batch.pkl').write_bytes(pickle.dumps(results_batch))
+
+    return dict(results_batch)
+
+
+def load_results_batch(output_dir: Path) -> dict[int, dict[str, EstimationResults]]:
+    """Load a results batch that was pickled by collect_estimation_result_objects"""
+    return pickle.loads((output_dir / 'results_batch.pkl').read_bytes())
 
 
 def collect_estimation_input_objects(
         mpc_numbers: list,
-        gaia_asteroids: GaiaAsteroids,
         load_shape_models: dict | None = None,
 ):
     """
@@ -69,8 +91,6 @@ def collect_estimation_input_objects(
     ----------
     mpc_numbers : list
         MPC numbers of asteroids
-    gaia_asteroids : GaiaAsteroids
-        GaiaAsteroids object with all data loaded
     load_shape_models : dict
         dict as {mpc: model_id} to load ellipsoid parameters into the asteroid data
 
@@ -93,8 +113,10 @@ def collect_estimation_input_objects(
             gaia_astrometry = gaia_astrometry_all.copy_for_mpc(mpc)
 
             # Initial state from the Gaia-derived orbit
-            initial_time, initial_state = gaia_asteroids.get_state_for_mpc(mpc)
-            initial_state = heliocentric_to_barycentric(initial_time, initial_state)
+            initial_time, initial_state = gaia_catalog().get_state_for_mpc(mpc)
+            initial_state = initial_state + spice.get_body_cartesian_state_at_epoch(
+                'Sun', 'SSB', 'J2000', 'NONE', initial_time # Translate to barycentric
+            )
 
             # Diameter from JPL
             diameter = load_diameter(mpc)
@@ -124,59 +146,6 @@ def collect_estimation_input_objects(
 
 
 
-def get_sample_high_accuracy_data(number_per_class: int,
-                                  gaia_asteroids: GaiaAsteroids,
-                                  show_scatter=False) -> list[int]:
-    """From each major orbit class, choose N asteroids that have a \sigma_a / a below the median of that class.
-    This randomly selects a sample of asteroids which have the most accurate orbit data in the catalog. Returns
-    a list of MPC numbers"""
-    # Load in gaia-derived orbit data
-    all_data = gaia_asteroids.table
-
-    # Compute orbit accuracy metric
-    all_data = all_data.assign(
-        a=lambda x: np.vstack(x['orbital_elements'])[:,0]
-    )
-    all_data = all_data.assign(
-        sigma_a = lambda x: np.sqrt(
-            np.vstack(x['orbital_elements_var_covar_matrix'])[::6, 0]
-        )
-    )
-    all_data = all_data.assign( # Measure for accuracy (how constrained an orbit is)
-        orbit_accuracy=lambda x: x.sigma_a / x.a
-    )
-    all_data = all_data.dropna()
-
-    test_cases = [] # MPC numbers of selected test-case asteroids
-    rng = np.random.default_rng(42)
-
-    for orbit_class, data in all_data.groupby('orbit_class'):
-        if orbit_class == 'unknown':
-            continue # Skip asteroids which don't belong in any orbit class
-
-        threshold = np.median(data['orbit_accuracy'])
-        candidate_mpc_numbers = data.loc[data['orbit_accuracy'] <= threshold, 'number_mp'].to_numpy()
-        number_per_class_ = min(number_per_class, len(candidate_mpc_numbers))
-
-        test_cases += list(rng.choice(candidate_mpc_numbers, size=number_per_class_, replace=False))
-
-    if show_scatter:
-        fig, ax = plt.subplots()
-        test_case_data = all_data[all_data['number_mp'].isin(test_cases)]
-        ax.scatter(all_data['a'] / ASTRONOMICAL_UNIT, all_data['orbit_accuracy'], label='Gaia FPR data', s=5,alpha=.2,
-                   rasterized=True)
-        ax.scatter(test_case_data['a'] / ASTRONOMICAL_UNIT, test_case_data['orbit_accuracy'], label='Test cases', s=5,
-                   rasterized=True)
-        ax.set_yscale('log')
-        ax.set_xscale('log')
-        ax.set_xlabel('a (au)')
-        ax.set_ylabel(r'$\sigma_a$/$a$')
-        ax.legend()
-        plt.show()
-
-    return test_cases
-
-
 def setup_worker_logging(log_file: Path):
     """Pool initializer, makes each worker write its log messages to the given file"""
     logging.basicConfig(
@@ -184,56 +153,3 @@ def setup_worker_logging(log_file: Path):
         level=logging.ERROR,
         format='%(asctime)s [pid %(process)d] %(message)s',
     )
-
-
-def do_estimation(inputs):
-    """Function to pass to workers
-    Does a regular estimation using the provided inputs and configuration. Returns the EstimationResults object.
-    Excludes estimations that fail to converge and logs reason to errors.log.
-    """
-    try:
-        config, asteroid = inputs
-        estimation = Estimation(config, asteroid)
-        results = estimation.run_estimation(raise_on_non_converged_estimation=True)
-
-    except Exception as e:
-        logging.exception(f'Estimation failed for {inputs[1].mpc_number}: {e}')
-        return None
-
-    return results
-
-
-def do_estimation_half_span(inputs):
-    """Function to pass to workers
-    Does an estimation but explicitly cuts the observation arc in half, to only perform estimation over the first
-    half of observations. Estimation epoch is untouched. Non-converged estimations are thrown away"""
-    try:
-        config, est_inputs = inputs
-        adjusted_observation_end = (config.observation_start + config.observation_end) / 2
-        config = replace(config, observation_end=adjusted_observation_end) # Keep estimation epoch the same
-        estimation = Estimation(config, est_inputs)
-        results = estimation.run_estimation(raise_on_non_converged_estimation=True)
-
-    except Exception as e:
-        logging.exception(f'Estimation failed for {inputs[1].mpc_number}: {e}')
-        return None
-
-    return results
-
-def do_pre_fit(inputs):
-    """Function to pass to workers
-    Does an estimation but explicitly sets number of iterations to 1 so that no estimation is done"""
-    try:
-        config, asteroid = inputs
-        config = replace(config, maximum_iterations=1)
-        estimation = Estimation(config, asteroid)
-        results = estimation.run_estimation()
-
-    except Exception as e:
-        logging.exception(f'Propagation failed for {inputs[1].mpc_number}: {e}')
-        return None
-
-    return results
-
-
-

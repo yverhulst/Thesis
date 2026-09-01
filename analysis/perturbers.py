@@ -1,150 +1,124 @@
 """Find sensitivity of asteroid orbits to modeling of main belt perturbers"""
 from dataclasses import replace
-from pathlib import Path
-from data.gaia import GaiaAsteroids
-import time
+import numpy as np
+from analysis.runner import EstimationJob
+from analysis.utils import collect_estimation_input_objects, gaia_catalog
+from tudatpy.constants import ASTRONOMICAL_UNIT
+from matplotlib import pyplot as plt
 from simulations import (EstimationConfig,
                          SmallBodyPerturbations,
-                         SmallBodyEphemerisType, DynamicsConfig, EstimationResults, Propagation, EstimationInputs)
-from analysis.utils import setup_worker_logging, get_sample_high_accuracy_data, \
-    collect_estimation_input_objects, do_estimation, collect_estimation_result_objects, do_estimation_half_span, \
-    do_pre_fit
-import multiprocessing
+                         SmallBodyEphemerisType,
+                         DynamicsConfig)
 
 
-def run_estimation_process(output_dir: Path, estimation_function):
-    """Code to run the estimation and store results"""
-    # Set up output directory
-    assert output_dir != Path.cwd()
-    output_dir.mkdir(parents=True, exist_ok=False)
+def sample_constrained_orbits(number_per_class: int,
+                              show_scatter=False) -> list[int]:
+    """From each major orbit class, choose N asteroids that have a \sigma_a / a below the median of that class.
+    This randomly selects a sample of asteroids which have the most accurate orbit data in the catalog. Returns
+    a list of MPC numbers"""
+    # Load in gaia-derived orbit data
+    all_data = gaia_catalog().table
 
-    print('Loading orbit data from Gaia archive...')
-    archive_path = Path.cwd() / 'data' / 'SsoSource' / 'gaia_source.parquet'
-    gaia_asteroids = GaiaAsteroids.load_from_local_archive(archive_path)
+    # Compute orbit accuracy metric
+    all_data = all_data.assign(
+        a=lambda x: np.vstack(x['orbital_elements'])[:,0]
+    )
+    all_data = all_data.assign(
+        sigma_a = lambda x: np.sqrt(
+            np.vstack(x['orbital_elements_var_covar_matrix'])[::6, 0]
+        )
+    )
+    all_data = all_data.assign( # Measure for accuracy (how constrained an orbit is)
+        orbit_accuracy=lambda x: x.sigma_a / x.a
+    )
+    all_data = all_data.dropna()
 
+    test_cases = [] # MPC numbers of selected test-case asteroids
+    rng = np.random.default_rng(42)
+
+    for orbit_class, data in all_data.groupby('orbit_class'):
+        if orbit_class == 'unknown':
+            continue # Skip asteroids which don't belong in any orbit class
+
+        threshold = np.median(data['orbit_accuracy'])
+        candidate_mpc_numbers = data.loc[data['orbit_accuracy'] <= threshold, 'number_mp'].to_numpy()
+        number_per_class_ = min(number_per_class, len(candidate_mpc_numbers))
+
+        test_cases += list(rng.choice(candidate_mpc_numbers, size=number_per_class_, replace=False))
+
+    if show_scatter:
+        fig, ax = plt.subplots()
+        test_case_data = all_data[all_data['number_mp'].isin(test_cases)]
+        ax.scatter(all_data['a'] / ASTRONOMICAL_UNIT, all_data['orbit_accuracy'], label='Gaia FPR data', s=5,alpha=.2,
+                   rasterized=True)
+        ax.scatter(test_case_data['a'] / ASTRONOMICAL_UNIT, test_case_data['orbit_accuracy'], label='Test cases', s=5,
+                   rasterized=True)
+        ax.set_yscale('log')
+        ax.set_xscale('log')
+        ax.set_xlabel('a (au)')
+        ax.set_ylabel(r'$\sigma_a$/$a$')
+        ax.legend()
+        plt.show()
+
+    return test_cases
+
+
+def create_jobs_perturber_analysis_nominal() -> list[EstimationJob]:
+    """One estimation per small body perturbation model, over the full observation arc"""
     print('Selecting test cases...')
-    test_cases = get_sample_high_accuracy_data(number_per_class=100, gaia_asteroids=gaia_asteroids, show_scatter=True)
+    test_cases = sample_constrained_orbits(number_per_class=100, show_scatter=True)
 
     print('Fetching estimation input data...')
-    estimation_inputs_dict = collect_estimation_input_objects(
-        test_cases,
-        gaia_asteroids
-    )
+    estimation_inputs = collect_estimation_input_objects(test_cases)
 
-    inputs = []
+    jobs = []
     for mpc in test_cases:
         for small_body_model in SmallBodyPerturbations:
             dynamics_config = DynamicsConfig(small_body_perturbations=small_body_model,
                                              small_body_ephemeris_type=SmallBodyEphemerisType.INTERPOLATED_SPICE)
-            inputs += [
-                (EstimationConfig(dynamics=dynamics_config),estimation_inputs_dict[mpc])
-            ]
+            jobs.append(EstimationJob(
+                config=EstimationConfig(dynamics=dynamics_config),
+                inputs=estimation_inputs[mpc],
+                save_as=f'{mpc}_{small_body_model.name.lower()}',
+            ))
 
-    number_of_estimations = len(inputs)
-    print(f'Number of estimations to run: {number_of_estimations}')
-
-    num_cores = multiprocessing.cpu_count() - 2
-
-    print('Starting multiprocessing')
-    start_time = time.time()
-
-    multiprocessing.set_start_method('spawn')
-    counter = 0
-    with multiprocessing.Pool(processes=num_cores,
-                              initializer=setup_worker_logging,
-                              initargs=(output_dir / 'errors.log',)) as pool:
-
-        for output in pool.imap_unordered(estimation_function, inputs):
-
-            if output is None:
-                continue
-
-            model_name = output.config['dynamics']['small_body_perturbations'].name.lower()
-            file_name = str(output.metadata['mpc_number']) + '_' + model_name
-
-            output.save(output_dir / file_name)
-            counter += 1
-            print(f'{counter} / {number_of_estimations}')
-
-    end_time = time.time()
-    print(f'Total elapsed time {end_time - start_time} seconds')
+    return jobs
 
 
-def run_prefit_process(output_dir: Path, results_collection: dict):
-    """Code to load in existing results and use those to perform prefit runs"""
-    # Set up output directory
-    output_dir.mkdir(parents=True, exist_ok=False)
+def create_jobs_perturber_analysis_short_span() -> list[EstimationJob]:
+    """As the nominal analysis, but estimating over the first half of the observation arc only. The estimation
+    epoch is untouched"""
+    jobs = create_jobs_perturber_analysis_nominal()
 
-    archive_path = Path.cwd() / 'data' / 'SsoSource' / 'gaia_source.parquet'
-    asteroids_with_results = [mpc for mpc, res in results_collection.items() if len(res) == 4]
-    estimation_inputs_per_mpc = collect_estimation_input_objects(
-        asteroids_with_results,
-        GaiaAsteroids.load_from_local_archive(archive_path)
-    )
+    for job in jobs:
+        job.config = replace(job.config, observation_end=job.config.estimation_epoch)
 
-    # Adjust initial states of the estimation inputs for all asteroids and models
-    estimation_inputs_per_mpc_per_model = {mpc: {} for mpc in estimation_inputs_per_mpc.keys()}
-
-    for mpc_number in asteroids_with_results:
-        inputs = estimation_inputs_per_mpc[mpc_number]
-
-        # Adjust the initial state to correspond to the estimated parameters for each model
-        for small_body_model in SmallBodyPerturbations:
-
-            model_name = small_body_model.name.lower()
-            results_object = results_collection[mpc_number][model_name]
-
-            estimation_inputs_per_mpc_per_model[mpc_number][small_body_model] = replace(
-                inputs,
-                initial_time = results_object.config['estimation_epoch'],
-                initial_state = results_object.estimated_parameters
-            )
+    return jobs
 
 
-    inputs = []
+def create_jobs_perturber_analysis_prefit(results_batch: dict) -> list[EstimationJob]:
+    """Propagate the states estimated in an earlier batch over the full arc, without estimating"""
+    asteroids_with_results = [mpc for mpc, results in results_batch.items() if len(results) == 4]
+    estimation_inputs = collect_estimation_input_objects(asteroids_with_results)
+
+    jobs = []
     for mpc in asteroids_with_results:
         for small_body_model in SmallBodyPerturbations:
+            model_name = small_body_model.name.lower()
+            results_object = results_batch[mpc][model_name]
             dynamics_config = DynamicsConfig(small_body_perturbations=small_body_model,
                                              small_body_ephemeris_type=SmallBodyEphemerisType.INTERPOLATED_SPICE)
-            inputs += [
-                (EstimationConfig(dynamics=dynamics_config),
-                 estimation_inputs_per_mpc_per_model[mpc][small_body_model])
-            ]
+            jobs.append(EstimationJob(
+                config=EstimationConfig(dynamics=dynamics_config, maximum_iterations=1),
+                inputs=replace(estimation_inputs[mpc],
+                               initial_time=results_object.config['estimation_epoch'],
+                               initial_state=results_object.estimated_parameters),
+                save_as=f'{mpc}_{model_name}',
+                exclude_non_converged=False,
+            ))
 
-    number_of_estimations = len(inputs)
-    print(f'Number of estimations to run: {number_of_estimations}')
-
-    num_cores = multiprocessing.cpu_count() - 2
-
-    print('Starting multiprocessing')
-    start_time = time.time()
-
-    multiprocessing.set_start_method('spawn')
-    counter = 0
-    with multiprocessing.Pool(processes=num_cores,
-                              initializer=setup_worker_logging,
-                              initargs=(output_dir / 'errors.log',)) as pool:
-
-        for output in pool.imap_unordered(do_pre_fit, inputs):
-
-            if output is None:
-                continue
-
-            model_name = output.config['dynamics']['small_body_perturbations'].name.lower()
-            file_name = str(output.metadata['mpc_number']) + '_' + model_name
-
-            output.save(output_dir / file_name)
-            counter += 1
-            print(f'{counter} / {number_of_estimations}')
-
-    end_time = time.time()
-    print(f'Total elapsed time {end_time - start_time} seconds')
-
-
+    return jobs
 
 
 if __name__ == "__main__":
     pass
-
-
-
