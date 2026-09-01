@@ -45,37 +45,38 @@ def get_orbit_group(mpc_number: int) -> str:
 
 
 
-def collect_estimation_result_objects(output_dir: Path,
-                                      number_of_model_variations: int | None = None,
-                                      to_pickle: bool = False) -> dict[int, dict[str, EstimationResults]]:
+def collect_estimation_result_objects(output_dir: Path,) -> dict[int, dict[str, EstimationResults]]:
     """Collect the EstimationResults objects in a dict keyed by MPC number. It is assumed directories
-    are named as <mpc_number>_<model_variation>"""
-    results_batch = defaultdict(dict)
+    are named as <mpc_number>_<model_variation>. Removes entries which have fewer results in output_dir than the others"""
+    # Try loading cached result
+    cached_path = output_dir / 'results_batch.pkl'
+    if cached_path.exists():
+        with open(cached_path, 'rb') as f:
+            results_batch = pickle.load(f)
 
-    # Collect results
-    for dir in output_dir.iterdir():
-        if not dir.is_dir():
-            continue
+    # Collect everything into one dict
+    else:
+        results_batch = defaultdict(dict)
 
-        dir_name = dir.name
-        mpc_number, model_variation = dir_name.split('_', maxsplit=1)
-        results_object = EstimationResults.load(dir)
+        # Collect results
+        for dir in output_dir.iterdir():
+            if not dir.is_dir():
+                continue
 
-        results_batch[int(mpc_number)][str(model_variation)] = results_object
+            mpc_number, model_variation = dir.name.split('_', maxsplit=1)
+            results_object = EstimationResults.load(dir)
 
-    # Remove asteroids which have missing runs (e.g. failed estimation), as they can't be used for comparison
-    if number_of_model_variations:
+            results_batch[int(mpc_number)][str(model_variation)] = results_object
+
+        # If an object has less results than the others, some estimation has failed, and it cant be used for comparisons
+        number_of_model_variations = max(len(v) for v in results_batch.values())
         results_batch = {k: v for k, v in results_batch.items() if len(v) == number_of_model_variations}
 
-    if to_pickle:
-        (output_dir / 'results_batch.pkl').write_bytes(pickle.dumps(results_batch))
+        # Cache to pkl
+        with open(cached_path, 'wb') as f:
+            pickle.dump(results_batch, f)
 
-    return dict(results_batch)
-
-
-def load_results_batch(output_dir: Path) -> dict[int, dict[str, EstimationResults]]:
-    """Load a results batch that was pickled by collect_estimation_result_objects"""
-    return pickle.loads((output_dir / 'results_batch.pkl').read_bytes())
+    return results_batch
 
 
 def collect_estimation_input_objects(

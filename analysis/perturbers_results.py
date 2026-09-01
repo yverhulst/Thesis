@@ -11,7 +11,7 @@ from collections import defaultdict
 from tudatpy.constants import ASTRONOMICAL_UNIT
 import seaborn as sns
 import matplotlib as mpl
-from analysis.utils import (collect_estimation_result_objects, load_results_batch, get_orbit_group,
+from analysis.utils import (collect_estimation_result_objects, get_orbit_group,
                            MAJOR_ORBIT_GROUPS)
 
 # Constants / load upfront
@@ -497,9 +497,8 @@ if __name__ == '__main__':
     #     )
     # )
 
-   # collect_estimation_result_objects(OUTPUT_DIR / 'perturber_sensitivity_10_yr',4,True)
     plot_propagation_difference_after_5_yr(
-        results_batch = load_results_batch(OUTPUT_DIR / 'perturber_sensitivity_10yr')
+        results_batch = collect_estimation_result_objects(OUTPUT_DIR / 'perturber_sensitivity_10yr')
     )
    # collect_estimation_result_objects(OUTPUT_DIR / 'perturber_sensitivity_fpr_span', 4, True)
     plt.show()
