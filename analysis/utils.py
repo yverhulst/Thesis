@@ -144,13 +144,3 @@ def collect_estimation_input_objects(
             mpc_numbers.remove(mpc)
 
     return inputs_collection
-
-
-
-def setup_worker_logging(log_file: Path):
-    """Pool initializer, makes each worker write its log messages to the given file"""
-    logging.basicConfig(
-        filename=log_file,
-        level=logging.ERROR,
-        format='%(asctime)s [pid %(process)d] %(message)s',
-    )

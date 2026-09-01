@@ -1,44 +1,59 @@
 from dataclasses import replace
 from data.damit import find_best_models
 from simulations.config import EstimationConfig, PhotocenterModel
+from analysis.runner import EstimationJob, run_jobs
+import numpy as np
+from analysis.utils import gaia_catalog, gaia_table, collect_estimation_input_objects
+from data.jpl import load_diameter
 from pathlib import Path
-from analysis.runner import EstimationJob
-from analysis.perturbers import sample_constrained_orbits
-from analysis.utils import collect_estimation_input_objects
 
-OUTPUT_DIR = Path.cwd() / 'output'
+def sample_photocenter_analysis(number_per_group: int = 200) -> dict:
+    """Generate a sample of asteroids for the photocenter analysis.
+    200 in each group:
+    0-10 km
+    10-50 km
+    50-100+ km
+    All in main-belt so angular sizes are similar"""
+    # Find asteroids with existing DAMIT models
+    available_damit_models = find_best_models(min_quality_flag=None, has_size_info=False)
+    mpc_numbers_with_models = available_damit_models['mpc_number']
 
-def input_asteroids_and_models_best_damit():
-    """Load best models from DAMIT"""
-    best_models = find_best_models()
-    mpc_numbers = list(best_models.mpc_number)
+    # Find asteroids with Gaia astrometry in main-belt
+    table_ =  gaia_catalog().table
+    main_belt_classes = ['IMB', 'MB', 'OMB']
+    mpc_numbers_with_astrometry = table_.loc[table_['orbit_class'].isin(main_belt_classes), 'number_mp']
+    candidate_mpc_numbers = np.intersect1d(mpc_numbers_with_models, mpc_numbers_with_astrometry)
 
-    model_ids = {mpc: model_id for mpc, model_id in zip(mpc_numbers, best_models.id)}
+    # Get diameter for each
+    diameters = np.array([load_diameter(mpc) for mpc in candidate_mpc_numbers])
+    small_group = candidate_mpc_numbers[diameters <= 1e4]
+    medium_group = candidate_mpc_numbers[(diameters > 1e4) & (diameters <= 5e4)]
+    large_group = candidate_mpc_numbers[diameters >= 5e4]
 
-    return mpc_numbers, model_ids
+    rng = np.random.default_rng(42)
+    sample = []
+    for group in (small_group, medium_group, large_group):
+        sample += list(
+            rng.choice(group, size=min(number_per_group, len(group)), replace=False)
+        )
 
-def input_asteroids_and_models_first_1000():
-    """Get samples for asteroid numbered 1 to 1000, for which DAMIT model is available"""
-    damit_models = find_best_models(min_quality_flag=None, has_size_info=False)
-    damit_mpc_numbers = list(damit_models.mpc_number)
-
-    mpc_numbers_with_models = list(set(range(1, 1000)) & set(damit_mpc_numbers))
-    models = {mpc: id_ for mpc, id_ in zip(damit_mpc_numbers, damit_models.id) if mpc in mpc_numbers_with_models}
-
-    return mpc_numbers_with_models, models
+    models_for_sample = available_damit_models[available_damit_models['mpc_number'].isin(sample)]
+    return dict(zip(models_for_sample['mpc_number'], models_for_sample['id']))
 
 
 def create_jobs_photocenter_analysis_nominal() -> list[EstimationJob]:
     """One estimation per photocenter model, over the full observation arc"""
     print('Selecting test cases...')
-    test_cases, damit_models = input_asteroids_and_models_first_1000()
-    print(f'N.o. test cases: {len(test_cases)}')
+    sample = sample_photocenter_analysis()
+    sample_mpcs = list(sample.keys())
+    print(f'N.o. test cases: {len(sample)}')
 
     print('Fetching estimation input data...')
-    estimation_inputs = collect_estimation_input_objects(test_cases, load_shape_models=damit_models)
+    estimation_inputs = collect_estimation_input_objects(
+        sample_mpcs, load_shape_models=sample)
 
     jobs = []
-    for mpc in test_cases:
+    for mpc in sample_mpcs:
         for photocenter_model in PhotocenterModel:
             jobs.append(EstimationJob(
                 config=EstimationConfig(photocenter_model=photocenter_model),
@@ -48,19 +63,20 @@ def create_jobs_photocenter_analysis_nominal() -> list[EstimationJob]:
 
     return jobs
 
-
-def create_jobs_photocenter_analysis_short_span() -> list[EstimationJob]:
-    """As the nominal analysis, but estimating over the first half of the observation arc only. The estimation
-    epoch is untouched"""
-    jobs = create_jobs_photocenter_analysis_nominal()
-
-    for job in jobs:
-        job.config = replace(job.config, observation_end=job.config.estimation_epoch)
-
-    return jobs
-
-
+#
+# def create_jobs_photocenter_analysis_short_span() -> list[EstimationJob]:
+#     """As the nominal analysis, but estimating over the first half of the observation arc only. The estimation
+#     epoch is untouched"""
+#     jobs = create_jobs_photocenter_analysis_nominal()
+#
+#     for job in jobs:
+#         job.config = replace(job.config, observation_end=job.config.estimation_epoch)
+#
+#     return jobs
 
 
 if __name__ == "__main__":
+    jobs_list = create_jobs_photocenter_analysis_nominal()
+    run_jobs(jobs_list, Path.cwd() / 'output' / 'photocenter_analysis_nominal')
+
     pass
