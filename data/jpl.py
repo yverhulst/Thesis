@@ -1,12 +1,18 @@
 from tudatpy.data.sbdb import SBDBquery
 from tudatpy.data.horizons import HorizonsQuery
+from functools import cache
 import numpy as np
 #import requests
 import pandas as pd
 from pathlib import Path
 
-# Local copy of SBDB
-SBDB = pd.read_csv(Path(__file__).parent / 'sbdb.csv')
+
+@cache
+def sbdb_local() -> pd.DataFrame:
+    """Local copy of the JPL SBDB catalog"""
+    df = pd.read_csv(Path(__file__).parent / 'sbdb.csv')
+    return df.set_index('pdes', drop=False)
+
 
 # OLD: USES LIVE CONNECTION
 def __load_asteroid_diameter(mpc_number,
@@ -114,10 +120,10 @@ def load_diameter(mpc_number : int,
     float
         Diameter in meters
     """
-    diameter = SBDB.loc[SBDB['pdes'] == mpc_number, 'diameter'].item() # in KM
+    diameter = sbdb_local().loc[mpc_number, 'diameter'].item() # in KM
 
     if np.isnan(diameter) and magnitude_fallback:
-        abs_magnitude = SBDB.loc[SBDB['pdes'] == mpc_number, 'H'].item()
+        abs_magnitude = sbdb_local().loc[mpc_number, 'H'].item()
         diameter = 1329 / np.sqrt(0.125) * 10 ** (-0.2 * abs_magnitude)  # KM
 
     if np.isnan(diameter) and raise_on_missing_data:
