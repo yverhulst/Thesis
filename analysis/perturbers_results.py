@@ -410,17 +410,82 @@ def plot_out_of_sample_rmse(results_batch: dict,
     fig.supylabel(r'$RMSE_{higher} / RMSE_{lower}$')
     fig.savefig(FIG_SAVE_DIR/save_as)
 
+
+
+def plot_propagation_difference_after_5_yr(results_batch: dict,
+                                           save_as: str = 'propagation_diff_after_5_yr.pdf'):
+    """Plot the difference in propagation after 5 yrs, per orbit group
+    ECDF of absolute position changes after 5 yrs per group + Mahalanobis distance between two solutions"""
+    position_changes_to_plot = defaultdict(list)
+    mahalanobis_to_plot = defaultdict(list)
+    fig1, ax1 = plt.subplots(1,3, sharey=True,constrained_layout=True, figsize=(6, 3.5))
+    fig2, ax2 = plt.subplots(1,3, sharey=True,constrained_layout=True, figsize=(6, 3.5))
+
+    for mpc_number, results_for_asteroid in results_batch.items():
+
+        orbit_group = get_orbit_group(mpc_number)
+        covariance_per_model = []
+        state_per_model = [] # epoch + state vector
+
+        for model in SmallBodyPerturbations:
+            results = results_for_asteroid[model.name.lower()]
+            state_history = results.state_history
+            propagated_covariance = results.parameter_covariance_over_time
+
+            # Save final components
+            state_per_model.append(state_history[-1])
+            covariance_per_model.append(propagated_covariance[-6:, :])
+
+        for i, comparison in enumerate(model_comparisons):
+
+            assert state_per_model[i+1][0] == state_per_model[i][0], 'Epoch mismatch'
+
+            state_diff = (state_per_model[i+1] - state_per_model[i])[1:]
+            position_changes_to_plot[(comparison, orbit_group)].append(
+                np.linalg.norm(state_diff[:3],)
+            )
+            kepler_elements = state_cart_to_kepler(cartesian_state=state_per_model[i+1][1:],
+                                                   epoch = state_per_model[i+1][0],
+                                                   ecliptic_frame=True)
+            a = kepler_elements[0]
+            mahalanobis_distance = np.sqrt(state_diff.T @ np.linalg.inv(covariance_per_model[i+1]) @ state_diff)
+            mahalanobis_to_plot[(comparison, orbit_group)].append(
+                (a, mahalanobis_distance)
+            )
+
+    for i, comparison in enumerate(model_comparisons):
+        for orbit_group in MAJOR_ORBIT_GROUPS:
+            ax1[i].ecdf(
+                position_changes_to_plot[(comparison, orbit_group)],
+                label=orbit_group,
+            )
+            a, mahalanobis =np.array(mahalanobis_to_plot[(comparison, orbit_group)]).T
+            ax2[i].scatter(
+                a,
+                mahalanobis,
+                label=orbit_group,
+                s=3
+            )
+
+        ax1[i].legend()
+        ax1[i].set_xscale('log')
+        ax2[i].set_yscale('log')
+        ax2[i].legend()
+
 if __name__ == '__main__':
 
-    plot_residual_rms_changes(
-        results_batch=load_results_batch(OUTPUT_DIR / 'perturber_sensitivity_fpr_span')
-    )
+    # plot_residual_rms_changes(
+    #     results_batch=load_results_batch(OUTPUT_DIR / 'perturber_sensitivity_fpr_span')
+    # )
+
     # plot_state_biases(
     #     results_batch=load_results_batch(OUTPUT_DIR / 'perturber_sensitivity_fpr_span')
     # )
+
     # plot_normalized_residual_histograms(
     #     results_batch=load_results_batch(OUTPUT_DIR / 'perturber_sensitivity_fpr_span')
     # )
+
     # plot_formal_error_consistency(
     #     results_batch_long_arc=load_results_batch(OUTPUT_DIR / 'perturber_sensitivity_fpr_span'),
     #     results_batch_short_arc=load_results_batch(OUTPUT_DIR / 'perturber_sensitivity_dr3_span'),
@@ -432,5 +497,9 @@ if __name__ == '__main__':
     #     )
     # )
 
+   # collect_estimation_result_objects(OUTPUT_DIR / 'perturber_sensitivity_10_yr',4,True)
+    plot_propagation_difference_after_5_yr(
+        results_batch = load_results_batch(OUTPUT_DIR / 'perturber_sensitivity_10yr')
+    )
    # collect_estimation_result_objects(OUTPUT_DIR / 'perturber_sensitivity_fpr_span', 4, True)
     plt.show()
