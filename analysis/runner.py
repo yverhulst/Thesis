@@ -4,9 +4,20 @@ import multiprocessing
 import time
 from dataclasses import dataclass
 from pathlib import Path
-
-from analysis.utils import setup_worker_logging
 from simulations import Estimation, EstimationConfig, EstimationInputs
+
+_output_dir: Path | None = None
+
+def setup_workers(output_dir: Path):
+    """Pool initializer, makes each worker write its log messages to the given file"""
+    global _output_dir
+    _output_dir = output_dir
+
+    logging.basicConfig(
+        filename=output_dir/'errors.log',
+        level=logging.ERROR,
+        format='%(asctime)s [pid %(process)d] %(message)s',
+    )
 
 
 @dataclass
@@ -19,19 +30,24 @@ class EstimationJob:
     exclude_non_converged: bool = True
 
 
-def _run_job(job: EstimationJob):
-    """Function to pass to workers. Returns (save_as, results), or None if the estimation failed"""
+def _run_job(job: EstimationJob) -> bool:
+    """Function to pass to workers. Returns boolean flag of job success"""
+    success = False
+
     try:
         estimation = Estimation(job.config, job.inputs)
         results = estimation.run_estimation(
+            verbose=False,
             propagate_covariance=job.propagate_covariance,
             raise_on_non_converged_estimation=job.exclude_non_converged,
         )
+        results.save(_output_dir / job.save_as)
+        success = True
+
     except Exception as e:
         logging.exception(f'Estimation failed for {job.inputs.mpc_number}: {e}')
-        return None
 
-    return job.save_as, results
+    return success
 
 
 def run_jobs(jobs: list[EstimationJob], output_dir: Path):
@@ -39,23 +55,24 @@ def run_jobs(jobs: list[EstimationJob], output_dir: Path):
     assert output_dir != Path.cwd()
     output_dir.mkdir(parents=True, exist_ok=False)
 
-    print(f'Number of estimations to run: {len(jobs)}')
+    number_of_jobs = len(jobs)
+    successes = 0
+    failures = 0
+
+    print('Starting multiprocessing')
     start_time = time.time()
-
     context = multiprocessing.get_context('spawn')
-    counter = 0
     with context.Pool(processes=multiprocessing.cpu_count() - 2,
-                      initializer=setup_worker_logging,
-                      initargs=(output_dir / 'errors.log',)) as pool:
+                      initializer=setup_workers,
+                      initargs=(output_dir,)) as pool:
 
-        for output in pool.imap_unordered(_run_job, jobs):
-
-            if output is None:
-                continue
-
-            save_as, results = output
-            results.save(output_dir / save_as)
-            counter += 1
-            print(f'{counter} / {len(jobs)}')
+        for i, job_success in enumerate(pool.imap_unordered(_run_job, jobs)):
+            if job_success:
+                successes += 1
+            else:
+                failures += 1
+            print(f'{i+1} / {number_of_jobs} done')
 
     print(f'Total elapsed time {time.time() - start_time} seconds')
+    print(f'Successes: {successes}')
+    print(f'Failures: {failures}')
