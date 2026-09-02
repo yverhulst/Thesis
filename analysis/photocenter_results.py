@@ -1,6 +1,7 @@
 from pathlib import Path
 import numpy as np
 import matplotlib.pyplot as plt
+from pygments.lexers import pony
 from tudatpy.constants import ASTRONOMICAL_UNIT
 from data.jpl import load_diameter
 from postprocessing.helpers import RAD2MAS, covariance_cart_to_kepler, state_cart_to_kepler, normalize_residuals
@@ -10,13 +11,14 @@ from simulations import EstimationResults
 from simulations.config import PhotocenterModel
 import seaborn as sns
 from collections import defaultdict
+import pandas as pd
 
 OUTPUT_DIR = Path.cwd() / 'output'
-sns.set_theme(context='paper', style='whitegrid')
+sns.set_theme(context='notebook', style='whitegrid')
 FIG_SAVE_DIR = Path.cwd() / 'output'/'figures'/'photocenter_analysis'
 FIG_SAVE_DIR.mkdir(parents=True, exist_ok=True)
 
-photocenter_model_names = ['None', 'Spherical', 'Ellipsoidal']
+photocenter_model_names = {'none': 'None', 'spherical': 'Spherical', 'ellipsoidal': 'Ellipsoidal'}
 model_comparisons = ['None | Spherical', 'Spherical | Ellipsoidal']
 diameter_groups = ['0-10 KM', '10-50 KM', '50-100+ KM']
 
@@ -39,67 +41,132 @@ def plot_photocenter_offset_magnitudes(results_batch: dict,
                                        absolute_plot_save_as: str = 'correction_magnitudes_absolute.pdf',
                                        relative_plot_save_as: str = 'correction_magnitudes_relative.pdf',):
     """Plot the (RMS) magnitudes of the spherical and ellipsoidal photocenter offset corrections, colored by axial ratio"""
-    points_to_plot = defaultdict(list) # {'spherical: [], 'ellipsoidal': [], 'diameter': [], 'axial_ratio':[]}
-    fig1, ax1 = plt.subplots(figsize=(4,2.5), constrained_layout=True) # Show absolute sizes plotted against each other
-    fig2, ax2 = plt.subplots(figsize=(4,2.5),constrained_layout=True) # Show relative correction size vs diameter
+    points_to_plot = []
 
     for mpc_number, results_for_asteroid in results_batch.items():
 
         axial_ratio = _get_axial_ratio(results_for_asteroid['ellipsoidal'])
-        points_to_plot['axial_ratio'].append(
-            axial_ratio
-        )
-        points_to_plot['diameter'].append(
-            load_diameter(mpc_number)
-        )
-        for model in PhotocenterModel:
+        diameter = load_diameter(mpc_number)
 
+        for model in PhotocenterModel:
             results = results_for_asteroid[model.name.lower()]
             astrometry_table = results.astrometry_table
             ra_corr = astrometry_table['photocenter_corr_ra']
             dec_corr = astrometry_table['photocenter_corr_dec']
             cos_dec = np.cos(astrometry_table['dec'])
             total_corr = np.sqrt((ra_corr * cos_dec) **2 + dec_corr**2)
+            total_corr_rms = np.sqrt(np.mean(np.square(total_corr)))
 
-            points_to_plot[model.name.lower()].append(
-                np.sqrt(np.mean(np.square(total_corr))) * RAD2MAS)
+            points_to_plot.append(
+                {
+                    'model': model.name.lower(),
+                    'rms_corr': total_corr_rms * RAD2MAS,
+                    'axial_ratio': axial_ratio,
+                    'diameter': diameter / 1e3,
+                }
+            )
 
-    scatter1 = ax1.scatter(
-        points_to_plot['spherical'],
-        points_to_plot['ellipsoidal'],
-        c=points_to_plot['axial_ratio'],
-        cmap='viridis',
-        s=3,
-        rasterized=True,
-        vmax=1.5)
-    ax1.axline((0, 0), slope=1, color='red', linestyle='--', zorder=0)
-    ax1.set_aspect('equal')
-    ax1.set_xlabel(r'$RMS_{corr. sphere}$(mas)')
-    ax1.set_ylabel(r'$RMS_{corr. ellipsoid}$ (mas)')
-    colorbar1 = fig1.colorbar(scatter1, ax=ax1, extend='max')
-    colorbar1.set_label('Axial ratio (a/b)')
+    points_to_plot = pd.DataFrame(points_to_plot).pivot(
+        index=['diameter', 'axial_ratio'],
+        columns='model',
+        values='rms_corr',
+    ).reset_index()
+    points_to_plot['corr_ratio'] = points_to_plot['ellipsoidal'] / points_to_plot['spherical']
 
-    scatter2 = ax2.scatter(
-        np.array(points_to_plot['diameter']) / 1e3,
-        np.array(points_to_plot['ellipsoidal']) / np.array(points_to_plot['spherical']),
-        c=points_to_plot['axial_ratio'],
-        cmap='viridis',
-        s=3,
-        rasterized=True,
-        vmax=1.5
+    fig, ax = plt.subplots()
+    norm = plt.Normalize(points_to_plot["diameter"].min(), 250)#points_to_plot["diameter"].max())
+    sm = plt.cm.ScalarMappable(cmap="viridis", norm=norm)
+    sm.set_array([])
+
+    cbar = plt.colorbar(sm, ax=ax)
+    cbar.set_label("Diameter")
+
+    sns.scatterplot(
+        points_to_plot,
+        x='spherical',
+        y='ellipsoidal',
+        hue='diameter',
+        hue_norm=norm,
+        palette='viridis',
+        legend=False,
+        ax=ax,
+        s=10
     )
-    colorbar2 = fig2.colorbar(scatter2, ax=ax2, extend='max')
-    colorbar2.set_label('Axial ratio (a/b)')
-    ax2.set_xlabel('Diameter (km)')
-    ax2.set_ylabel(r'$RMS_{corr. ellipsoid} / RMS_{corr. sphere}$')
+    ax.axline((0, 0), slope=1, color="red", linestyle="--", linewidth=1, zorder=0)
+    ax.set_xlabel('Spherical corrections (RMS)')
+    ax.set_ylabel('Ellipsoidal corrections (RMS)')
+    fig.savefig(FIG_SAVE_DIR/absolute_plot_save_as,dpi=300, bbox_inches='tight')
 
-    for fig, save_as in zip((fig1, fig2), (absolute_plot_save_as, relative_plot_save_as)):
-        fig.savefig(FIG_SAVE_DIR/save_as, dpi=300,bbox_inches='tight')
+    fig, ax = plt.subplots()
+    norm = plt.Normalize(points_to_plot["axial_ratio"].min(), 1.5)  # points_to_plot["diameter"].max())
+    sm = plt.cm.ScalarMappable(cmap="viridis", norm=norm)
+    sm.set_array([])
+
+    cbar = plt.colorbar(sm, ax=ax)
+    cbar.set_label("Axial ratio (a/b)")
+    sns.scatterplot(
+        points_to_plot,
+        x='diameter',
+        y='corr_ratio',
+        hue='axial_ratio',
+        palette='viridis',
+        hue_norm=norm,
+        legend=False,
+        ax=ax,
+        s=10
+    )
+    ax.set_xlabel('Diameter (km)')
+    ax.set_ylabel(r'$RMS_{corr,ell} / RMS_{corr,sph}$')
+    ax.set_ylim(0.5, 1.5)
+    ax.set_xlim(0, 100)
+
+    ax.axhline(y=1, linestyle='--', color='red', zorder=0, linewidth=1)
+    fig.savefig(FIG_SAVE_DIR/relative_plot_save_as,dpi=300, bbox_inches='tight')
 
 
-def plot_residuals_vs_angular_size():
-    """Scatterplot of (normalized) residuals vs angular size/diameter"""
-    pass
+
+def plot_normalized_residuals(results_batch: dict,
+                              save_as: str = 'residuals_vs_diameter.pdf'):
+    """Scatterplot of the change in per-asteroid normalized residual RMS w.r.t. the uncorrected model, vs diameter"""
+    points_to_plot = []
+
+    # Collect residual RMS per asteroid, per model
+    for mpc_number, results_for_asteroid in results_batch.items():
+
+        diameter_group = _get_diameter_group(load_diameter(mpc_number))
+
+        for model in PhotocenterModel:
+
+            results_object = results_for_asteroid[model.name.lower()]
+            residual_array = results_object.residuals_al_ac
+            outlier_rejection_flags = results_object.outlier_rejection_flags
+
+            # Normalize by uncertainty
+            residual_array = normalize_residuals(residual_array, results_object.astrometry_table)
+
+            # Filter out rejected outliers
+            residual_array = residual_array[outlier_rejection_flags]
+
+            points_to_plot.append(
+                pd.DataFrame(
+                    {'diameter_group': diameter_group,
+                     'residuals': residual_array[:,1],
+                     'model': model.name.lower()}
+                )
+            )
+
+    points_to_plot = pd.concat(points_to_plot)
+    g = sns.displot(
+        points_to_plot,
+        x='residuals',
+        hue='diameter_group',
+        col='model',
+        kind='hist'
+    )
+    g.legend.set_title('')
+    g.savefig(FIG_SAVE_DIR/save_as,dpi=300, bbox_inches='tight')
+
+
 
 def plot_out_of_sample_rmse():
     pass
@@ -279,6 +346,49 @@ def plot_state_biases(results_batch: dict,
     for fig, file_name in [(fig1,save_sma_deviations_as), (fig2, save_mahalanobis_offsets_as)]:
         fig.savefig(FIG_SAVE_DIR / file_name, dpi=300)
 
+def plot_normalized_residual_histogram2d(results_batch:dict):
+    """Plot Normalized residuals vs. diameter"""
+    fig, ax = plt.subplots(constrained_layout=True, figsize=(6, 4))
+    residuals_to_plot = []
+
+    # Collect residuals per model
+    for mpc_number, results_for_asteroid in results_batch.items():
+
+        #diameter_group = _get_diameter_group(results_for_asteroid['none'])
+        diameter = load_diameter(mpc_number)
+
+        for model in PhotocenterModel:
+
+            results_object = results_for_asteroid[model.name.lower()]
+            residual_array = results_object.residuals_al_ac
+            outlier_rejection_flags = results_object.outlier_rejection_flags
+
+            # Normalize by uncertainty
+            residual_array = normalize_residuals(residual_array, results_object.astrometry_table)
+
+            # Filter out rejected outliers
+            residual_array = residual_array[outlier_rejection_flags]
+
+            residuals_to_plot.append(
+                pd.DataFrame({
+                    'diameter': diameter,
+                    'residuals': residual_array[:,1],
+                })
+            )
+
+    residuals_to_plot = pd.concat(residuals_to_plot)
+
+    # Plot histogram
+    sns.histplot(
+        residuals_to_plot,
+        x='diameter',
+        y='residuals',
+        ax=ax,
+        cbar=True,
+        cbar_kws={'label': 'count'}
+    )
+
+
 
 def plot_normalized_residual_histograms(results_batch:dict,
                                         save_as: str = 'normalized_residuals.pdf',):
@@ -398,6 +508,11 @@ def plot_propagation_difference_after_5_yr(results_batch: dict,
         ax2[i].legend()
 
 if __name__ == '__main__':
+    nominal_results = collect_estimation_result_objects(
+        output_dir=OUTPUT_DIR / 'photocenter_analysis_nominal',
+    )
+    plot_normalized_residuals(nominal_results)
+    #plot_normalized_residual_histogram2d(nominal_results)
     plot_photocenter_offset_magnitudes(
         results_batch=collect_estimation_result_objects(OUTPUT_DIR / 'photocenter_analysis_nominal')
     )
