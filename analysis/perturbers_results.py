@@ -15,7 +15,7 @@ from analysis.utils import (collect_estimation_result_objects, get_orbit_group,
                            MAJOR_ORBIT_GROUPS)
 
 # Constants / load upfront
-sns.set_theme(context='paper',style='whitegrid')
+sns.set_theme(context='notebook',style='whitegrid')
 
 FIG_SAVE_DIR = Path.cwd() / 'output' / 'figures' / 'perturber_sensitivity'
 FIG_SAVE_DIR.mkdir(parents=True, exist_ok=True)
@@ -368,11 +368,11 @@ def plot_worst_asteroid_distance_to_perturbers(results_batch: dict,
 def plot_out_of_sample_rmse(results_batch: dict,
                             save_as: str = 'out_of_sample_rmse.pdf'):
     """Plot a boxplots of out-of-sample RMSEs"""
-    fig, ax = plt.subplots(1,3, sharey=True,constrained_layout=True, figsize=(6, 3.5))
-
-    rmse_to_plot = defaultdict(list)
+    rmse_to_plot = []
 
     for mpc_number, results_for_asteroid in results_batch.items():
+
+        assert results_for_asteroid['none'].config['maximum_iterations'] == 1, 'Not a pre-fit run'
 
         orbit_group = get_orbit_group(mpc_number)
 
@@ -382,47 +382,49 @@ def plot_out_of_sample_rmse(results_batch: dict,
             results = results_for_asteroid[model.name.lower()]
             residuals_array = results.residuals_al_ac
             epochs = residuals_array[:,0]
-            span_split = results.config['estimation_epoch']
+            span_split = results.config['estimation_epoch'] # Note this may not always be the case
 
             residuals_al_out_of_span = residuals_array[epochs > span_split, 1]
             rmse_per_model.append(
                 np.sqrt(np.mean(np.square(residuals_al_out_of_span)))
             )
-
         for i, comparison in enumerate(model_comparisons):
-            rmse_to_plot[(comparison, orbit_group)].append(
-                rmse_per_model[i + 1]/rmse_per_model[i]
+            rmse_to_plot.append(
+                {'Comparison': comparison,
+                 'RMSE_change': rmse_per_model[i+1] / rmse_per_model[i],
+                 'Orbit group': orbit_group}
             )
 
-    for i, comparison in enumerate(model_comparisons):
-        rmse_to_plot_ = [rmse_to_plot[(comparison, g)] for g in MAJOR_ORBIT_GROUPS]
-        labels = list(MAJOR_ORBIT_GROUPS)
-        labels[-1] = 'OSS'
-        ax[i].boxplot(
-            rmse_to_plot_,
-            tick_labels=labels,
-            flierprops=dict(markersize=3),
-        )
-        ax[i].set_title(comparison)
-        ax[i].tick_params(axis='x', rotation=45)
-        ax[i].set_ylim(0.5, 1.5)
+    rmse_to_plot = pd.DataFrame(rmse_to_plot)
+    grid = sns.catplot(
+        rmse_to_plot,
+        x='Orbit group',
+        y='RMSE_change',
+        col='Comparison',
+        kind='box'
+    )
+    grid.set(ylim=(0.5,1.5),
+             ylabel=r'$RMSE_{higher} / RMSE_{lower}$')
 
-    fig.supylabel(r'$RMSE_{higher} / RMSE_{lower}$')
-    fig.savefig(FIG_SAVE_DIR/save_as)
+    grid.savefig(FIG_SAVE_DIR/save_as, dpi=300, bbox_inches='tight')
 
 
 
 def plot_propagation_difference_after_5_yr(results_batch: dict,
-                                           save_as: str = 'propagation_diff_after_5_yr.pdf'):
+                                           ecdf_save_as: str = 'long_propagation_rms_position_change.pdf',
+                                           mahalanobis_save_as: str = 'long_propagation_mahalanobis.pdf'):
+
     """Plot the difference in propagation after 5 yrs, per orbit group
     ECDF of absolute position changes after 5 yrs per group + Mahalanobis distance between two solutions"""
-    position_changes_to_plot = defaultdict(list)
-    mahalanobis_to_plot = defaultdict(list)
-    fig1, ax1 = plt.subplots(1,3, sharey=True,constrained_layout=True, figsize=(6, 3.5))
-    fig2, ax2 = plt.subplots(1,3, sharey=True,constrained_layout=True, figsize=(6, 3.5))
+    points_to_plot = []
+    def _is_long_propagation(result):
+        return (
+            result.config['propagation_end'] - result.config['propagation_start'] > 10 * 86400 * 365
+        )
 
     for mpc_number, results_for_asteroid in results_batch.items():
 
+        assert _is_long_propagation(results_for_asteroid['none'])
         orbit_group = get_orbit_group(mpc_number)
         covariance_per_model = []
         state_per_model = [] # epoch + state vector
@@ -437,40 +439,47 @@ def plot_propagation_difference_after_5_yr(results_batch: dict,
             covariance_per_model.append(propagated_covariance[-6:, :])
 
         for i, comparison in enumerate(model_comparisons):
-
             assert state_per_model[i+1][0] == state_per_model[i][0], 'Epoch mismatch'
 
-            state_diff = (state_per_model[i+1] - state_per_model[i])[1:]
-            position_changes_to_plot[(comparison, orbit_group)].append(
-                np.linalg.norm(state_diff[:3],)
-            )
-            kepler_elements = state_cart_to_kepler(cartesian_state=state_per_model[i+1][1:],
-                                                   epoch = state_per_model[i+1][0],
+            kepler_elements = state_cart_to_kepler(cartesian_state=state_per_model[i + 1][1:],
+                                                   epoch=state_per_model[i + 1][0],
                                                    ecliptic_frame=True)
             a = kepler_elements[0]
-            mahalanobis_distance = np.sqrt(state_diff.T @ np.linalg.inv(covariance_per_model[i+1]) @ state_diff)
-            mahalanobis_to_plot[(comparison, orbit_group)].append(
-                (a, mahalanobis_distance)
+            state_diff = (state_per_model[i+1] - state_per_model[i])[1:]
+            mahalanobis_distance = np.sqrt(state_diff.T @ np.linalg.inv(covariance_per_model[i + 1]) @ state_diff)
+            points_to_plot.append(
+                {'comparison': comparison,
+                 'position_diff': np.linalg.norm(state_diff[:3]),
+                 'orbit_group': orbit_group,
+                 'a': a / ASTRONOMICAL_UNIT,
+                 'mahalanobis_distance': mahalanobis_distance,}
             )
 
-    for i, comparison in enumerate(model_comparisons):
-        for orbit_group in MAJOR_ORBIT_GROUPS:
-            ax1[i].ecdf(
-                position_changes_to_plot[(comparison, orbit_group)],
-                label=orbit_group,
-            )
-            a, mahalanobis =np.array(mahalanobis_to_plot[(comparison, orbit_group)]).T
-            ax2[i].scatter(
-                a,
-                mahalanobis,
-                label=orbit_group,
-                s=3
-            )
+    points_to_plot = pd.DataFrame(points_to_plot)
 
-        ax1[i].legend()
-        ax1[i].set_xscale('log')
-        ax2[i].set_yscale('log')
-        ax2[i].legend()
+    g1 = sns.displot(
+        points_to_plot,
+        x='position_diff',
+        kind='ecdf',
+        hue='orbit_group',
+        col='comparison',
+    )
+    g2 = sns.relplot(
+        points_to_plot,
+        x='a',
+        y='mahalanobis_distance',
+        hue='orbit_group',
+        kind='scatter',
+        col='comparison',
+        s=10
+    )
+    g1.set(xscale='log', xlabel='Position change after 5 yr')
+    g2.set(yscale='log', xlabel='Semi-major axis (au)', ylabel='Mahalanobis distance', xlim=(0,6))
+    g2.refline(y=2.7, color="red", linestyle="--", linewidth=1.5)
+
+    g1.savefig(FIG_SAVE_DIR/ecdf_save_as, dpi=300, bbox_inches='tight')
+    g2.savefig(FIG_SAVE_DIR/mahalanobis_save_as, dpi=300, bbox_inches='tight')
+
 
 if __name__ == '__main__':
 
@@ -496,7 +505,9 @@ if __name__ == '__main__':
     #         OUTPUT_DIR / 'perturber_sensitivity_prefit'
     #     )
     # )
-
+    # plot_out_of_sample_rmse(
+    #     results_batch=collect_estimation_result_objects(OUTPUT_DIR /'perturber_sensitivity_prefit')
+    # )
     plot_propagation_difference_after_5_yr(
         results_batch = collect_estimation_result_objects(OUTPUT_DIR / 'perturber_sensitivity_10yr')
     )
