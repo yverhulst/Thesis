@@ -4,10 +4,9 @@ from pathlib import Path
 from tudatpy.interface import spice
 import pandas as pd
 from postprocessing.helpers import state_cart_to_kepler, covariance_cart_to_kepler, normalize_residuals
-from postprocessing.plotters import plot_residual_histogram, RAD2MAS, scatter_residuals_over_time
+from postprocessing.plotters import RAD2MAS
 from simulations import SmallBodyPerturbations
 import numpy as np
-from collections import defaultdict
 from tudatpy.constants import ASTRONOMICAL_UNIT
 import seaborn as sns
 import matplotlib as mpl
@@ -30,10 +29,7 @@ def plot_state_biases(results_batch: dict,
                       save_mahalanobis_offsets_as: str = "mahalanobis_offsets.pdf",):
     """Plot deviation in state against formal error. Semi-major axis against uncertainty and full Mahalanobis distance
     between solutions, taking into account full covariance."""
-    fig1, ax1 = plt.subplots(1,3, sharey=True,constrained_layout=True, figsize=(6,3)) # Semi major axis deviations
-    fig2, ax2 = plt.subplots(1,3, sharey=True,constrained_layout=True, figsize=(6,3)) # Full state deviations
-
-    bias_to_plot = defaultdict(list) # Points to plot
+    bias_to_plot = []
 
     for mpc_number, results_for_asteroid in results_batch.items():
 
@@ -68,70 +64,61 @@ def plot_state_biases(results_batch: dict,
             state_covariance = state_elements_covariance_list[i+1]
             mahalanobis = np.sqrt(state_diff.T @ np.linalg.inv(state_covariance) @ state_diff)
 
-            bias_to_plot[(model_comparison, orbit_group)].append(
-                (a_diff, sigma_a, a, mahalanobis)
+            bias_to_plot.append(
+                {
+                    'model_comparison': model_comparison,
+                    'orbit_group': orbit_group,
+                    'a_diff': a_diff,
+                    'sigma_a': sigma_a,
+                    'a': a,
+                    'mahalanobis': mahalanobis,
+                }
             )
 
-    # Plot results for this orbit class
-    for i, model_comparison in enumerate(model_comparisons):
+    bias_to_plot = pd.DataFrame(bias_to_plot)
+    facet_kwargs = dict(
+        data=bias_to_plot,
+        hue='orbit_group',
+        hue_order=MAJOR_ORBIT_GROUPS,
+        col='model_comparison',
+        col_order=model_comparisons,
+        kind='scatter',
+        s=10,
+        rasterized=True,
+        height=3,
+        aspect=2 / 3,
+    )
+    sma_grid = sns.relplot(x='sigma_a', y='a_diff', **facet_kwargs)
+    mahalanobis_grid = sns.relplot(x='a', y='mahalanobis', **facet_kwargs)
 
-        for orbit_group in MAJOR_ORBIT_GROUPS:
+    sma_grid.set(
+        xscale='log', yscale='log', aspect='equal',
+        xlabel=r'$\sigma_a$ (m)', ylabel=r'$\Delta a$ (m)',
+    )
+    mahalanobis_grid.set(
+        xscale='log', yscale='log',
+        xlabel=r'$a$ (au)', ylabel='Mahalanobis distance',
+    )
+    for ax in sma_grid.axes.flat:
+        ax.axline((0, 0), slope=1, color='red', linestyle='--')
+    mahalanobis_grid.refline(y=3, color='red', linestyle='--')
+    sma_grid.set_titles('{col_name}')
+    mahalanobis_grid.set_titles('{col_name}')
 
-            bias_ = bias_to_plot[(model_comparison, orbit_group)]
-            a_diff_, sigma_a_, a_, mahalanobis_ = np.array(bias_).T
-
-            ax1[i].scatter(sigma_a_,
-                        a_diff_,
-                        label=orbit_group,
-                        s=1,
-                        rasterized=True,)
-
-            ax2[i].scatter(a_,
-                        mahalanobis_,
-                        label=orbit_group,
-                        s=1,
-                        rasterized=True,)
-
-        # Plot threshold lines
-        ax1[i].axline((0, 0), slope=1, color='red', linestyle='--', label=r'$\sigma_a = a$')
-        ax2[i].axhline(y=3, color='red', linestyle='--', label='MHD = 3')
-
-    # Format plots
-    for i in range(3):
-        ax1[i].set_xscale('log')
-        ax1[i].set_yscale('log')
-        ax2[i].set_yscale('log')
-        #ax2[i].set_xlim(left=0, right=6)
-        ax2[i].set_xscale('log')
-        ax1[i].set_aspect('equal')
-        ax1[i].set_title(model_comparisons[i])
-        ax2[i].set_title(model_comparisons[i])
-
-    fig1.supxlabel(r'$\sigma_a$ (m)')
-    fig1.supylabel(r'$\Delta a$ (m)')
-    fig2.supxlabel(r'$a$ (au)')
-    fig2.supylabel(r'Mahalanobis distance')
-
-    for fig, ax in [(fig1, ax1), (fig2, ax2)]:
-        handles, labels = ax[0].get_legend_handles_labels()
-        fig.legend(handles, labels,loc='outside upper center', ncol=len(labels), fontsize='x-small')
-
-    for fig, file_name in [(fig1,save_sma_deviations_as), (fig2, save_mahalanobis_offsets_as)]:
-        fig.savefig(FIG_SAVE_DIR / file_name, dpi=300)
+    sma_grid.savefig(FIG_SAVE_DIR / save_sma_deviations_as, dpi=300)
+    mahalanobis_grid.savefig(FIG_SAVE_DIR / save_mahalanobis_offsets_as, dpi=300)
 
 
 def plot_formal_error_consistency(results_batch_short_arc: dict,
                                   results_batch_long_arc: dict,
                                   save_as:str = "formal_error_consistency.pdf" ):
     """Plot difference between short and long arc solutions normalized by short arc uncertainty"""
-    fig,ax = plt.subplots(constrained_layout=True, figsize=(4,2.5))
-
     # Make sure asteroid has both a short and long arc solution
     mpc_with_short_arc = set(results_batch_short_arc.keys())
     mpc_with_long_arc = set(results_batch_long_arc.keys())
     common_mpc_numbers = list(mpc_with_long_arc & mpc_with_short_arc)
 
-    normalized_a_diff_to_plot = defaultdict(list) # Points to plot
+    normalized_a_diff_to_plot = []
 
     for mpc_number in common_mpc_numbers:
 
@@ -164,28 +151,43 @@ def plot_formal_error_consistency(results_batch_short_arc: dict,
             sigma_a = np.sqrt(orbit_element_covariance_short_arc[0,0])
             normalized_a_diff = a_diff / sigma_a
 
-            normalized_a_diff_to_plot[model_name].append(normalized_a_diff)
+            normalized_a_diff_to_plot.append(
+                {'model': model_name, 'normalized_a_diff': normalized_a_diff}
+            )
 
     # Plot histogram of the short/long arc deviations per model
-    for model_name, normalized_a_diff_ in normalized_a_diff_to_plot.items():
-        normalized_a_diff_ = np.array(normalized_a_diff_)
-        normalized_a_diff_ = normalized_a_diff_[~np.isnan(normalized_a_diff_)]
-        normalized_a_diff_ = normalized_a_diff_[np.abs(normalized_a_diff_) < 6] # Exclude beyond 6-sigma, likely not enough data
-        ax.hist(
-            normalized_a_diff_,
-            label=model_name,
-            histtype='step',
-            bins='auto',
-            density=True,)
+    normalized_a_diff_to_plot = pd.DataFrame(normalized_a_diff_to_plot)
+    normalized_a_diff_to_plot = normalized_a_diff_to_plot.dropna()
+    normalized_a_diff_to_plot = normalized_a_diff_to_plot[
+        normalized_a_diff_to_plot['normalized_a_diff'].abs() < 6
+    ]  # Exclude beyond 6-sigma, likely not enough data
+    for model_name in small_body_model_names:
+        normalized_a_diff_ = normalized_a_diff_to_plot.loc[
+            normalized_a_diff_to_plot['model'] == model_name,
+            'normalized_a_diff',
+        ]
 
         print(f'Model: {model_name}')
         print(f'Mean: {np.mean(normalized_a_diff_)}')
         print(f'Std: {np.std(normalized_a_diff_)}')
 
+    fig, ax = plt.subplots(constrained_layout=True, figsize=(4,2.5))
+    sns.histplot(
+        data=normalized_a_diff_to_plot,
+        x='normalized_a_diff',
+        hue='model',
+        hue_order=small_body_model_names,
+        element='step',
+        fill=False,
+        bins='auto',
+        stat='density',
+        common_norm=False,
+        common_bins=False,
+        ax=ax,
+    )
     x = np.linspace(-10, 10, 500)
     pdf = (1 / np.sqrt(2 * np.pi)) * np.exp(-0.5 * x ** 2)
-    ax.plot(x, pdf, label='N(0,1)', linestyle='--', color='red')
-    ax.legend(fontsize='x-small')
+    sns.lineplot(x=x, y=pdf, label='N(0,1)', linestyle='--', color='red', ax=ax)
     ax.set_xlim(left=-6,right=6)
     ax.set_xlabel(r'$(a_{short} - a_{long}) / \sigma_{a,short}$')
     ax.set_ylabel('Probability density')
@@ -196,8 +198,7 @@ def plot_formal_error_consistency(results_batch_short_arc: dict,
 def plot_normalized_residual_histograms(results_batch:dict,
                                         save_as: str = 'normalized_residuals.pdf',):
     """Plot normalized residuals of the fits"""
-    fig, ax = plt.subplots(2, 2, sharex= True,sharey=True, constrained_layout=True, figsize=(6,4))
-    residuals_to_plot = defaultdict(list)
+    residuals_to_plot = []
 
     # Collect residuals per model
     for mpc_number, results_for_asteroid in results_batch.items():
@@ -215,45 +216,48 @@ def plot_normalized_residual_histograms(results_batch:dict,
             # Filter out rejected outliers
             residual_array = residual_array[outlier_rejection_flags]
 
-            residuals_to_plot[(model_name, major_orbit_group)].append(
-                residual_array[:,1]) # Only along-scan component
-
-    # Plot histogram
-    x_normal = np.linspace(-10,10, 100)
-    y_normal = (1 / np.sqrt(2 * np.pi)) * np.exp(-0.5 * x_normal**2)
-
-    for ax_, model_name in zip(ax.flatten(), small_body_model_names):
-
-        for group in MAJOR_ORBIT_GROUPS:
-            residuals = np.concatenate(residuals_to_plot[(model_name, group)])
-            plot_residual_histogram(
-                residuals,
-                normalized=True,
-                ax=ax_,
-                bins='auto',
-                histtype='step',
-                density=True,
-                label=group,
+            residuals_to_plot.append(
+                pd.DataFrame({
+                    'model': model_name,
+                    'orbit_group': major_orbit_group,
+                    'residual': residual_array[:, 1],
+                })
             )
 
-        ax_.set_title(model_name)
-        ax_.set_xlim(left=-5,right=5)
-        ax_.plot(x_normal, y_normal, label='N(0,1)', color='red', linewidth=.5)
-
-    fig.supxlabel('Normalized residuals')
-    fig.supylabel('Probability density')
-    handles, labels = ax[0,0].get_legend_handles_labels()
-    fig.legend(handles, labels, loc='outside upper center', ncol=len(labels), fontsize='x-small')
-
-    fig.savefig(FIG_SAVE_DIR / save_as)
+    # Plot histogram
+    residuals_to_plot = pd.concat(residuals_to_plot, ignore_index=True)
+    grid = sns.displot(
+        data=residuals_to_plot,
+        x='residual',
+        hue='orbit_group',
+        hue_order=MAJOR_ORBIT_GROUPS,
+        col='model',
+        col_order=small_body_model_names,
+        col_wrap=2,
+        kind='hist',
+        element='step',
+        fill=False,
+        bins='auto',
+        stat='density',
+        common_norm=False,
+        common_bins=False,
+        height=2,
+        aspect=1.5,
+        facet_kws={'sharex': True, 'sharey': True},
+    )
+    x_normal = np.linspace(-10,10, 100)
+    y_normal = (1 / np.sqrt(2 * np.pi)) * np.exp(-0.5 * x_normal**2)
+    for ax in grid.axes.flat:
+        sns.lineplot(x=x_normal, y=y_normal, color='red', linewidth=.5, ax=ax)
+    grid.set(xlim=(-5, 5), xlabel='Normalized residuals', ylabel='Probability density')
+    grid.set_titles('{col_name}')
+    grid.savefig(FIG_SAVE_DIR / save_as)
 
 
 def plot_residual_rms_changes(results_batch:dict,
                               save_as: str = 'residual_rms_changes.pdf',):
     """Plot the RMS of change in residual per asteroid with each model"""
-    fig, ax = plt.subplots(1, 3, sharey=True, constrained_layout=True, figsize=(6,3))
-
-    rms_changes_to_plot = defaultdict(list) # Keyed by (model_comparison, orbit_group)
+    rms_changes_to_plot = []
 
     # Loop over asteroids in results
     for mpc_number, results_for_asteroid in results_batch.items():
@@ -272,55 +276,64 @@ def plot_residual_rms_changes(results_batch:dict,
             residual_diff = residuals_lower[:,1] - residuals_higher[:,1]
             residual_diff_rms = np.sqrt(np.mean(np.square(residual_diff)))
 
-            rms_changes_to_plot[(model_comparison, major_orbit_group)].append(
-                residual_diff_rms * RAD2MAS
+            rms_changes_to_plot.append(
+                {
+                    'model_comparison': model_comparison,
+                    'orbit_group': major_orbit_group,
+                    'rms_change': residual_diff_rms * RAD2MAS,
+                }
             )
 
-    for ax_, model_comparison in zip(ax, model_comparisons):
-
-        for orbit_group in MAJOR_ORBIT_GROUPS:
-            ax_.ecdf(
-                rms_changes_to_plot[(model_comparison, orbit_group)],
-                label=orbit_group,
-            )
-
-        ax_.set_xscale('log')
-        ax_.set_title(model_comparison)
-
-    handles, labels = ax[0].get_legend_handles_labels()
-    fig.legend(handles, labels, loc='outside upper center', ncol=len(labels), fontsize='x-small')
-    fig.supxlabel('RMS change (mas)')
-    fig.supylabel('Proportion')
-
-    fig.savefig(FIG_SAVE_DIR / save_as)
+    rms_changes_to_plot = pd.DataFrame(rms_changes_to_plot)
+    grid = sns.displot(
+        data=rms_changes_to_plot,
+        x='rms_change',
+        hue='orbit_group',
+        hue_order=MAJOR_ORBIT_GROUPS,
+        col='model_comparison',
+        col_order=model_comparisons,
+        kind='ecdf',
+        height=3,
+        aspect=2 / 3,
+    )
+    grid.set(xscale='log', xlabel='RMS change (mas)', ylabel='Proportion')
+    grid.set_titles('{col_name}')
+    grid.savefig(FIG_SAVE_DIR / save_as)
 
 
 def plot_worst_asteroid_residuals_over_time(results_batch: dict,
                                             save_as: str = 'worst_asteroid_residuals.pdf'):
     """Plot the residuals over time of the most affected asteroid"""
     worst_asteroid = 50669 # Has highest residual RMS change between 0 -> 16 MBA (about 10 mas)
-    fig, ax = plt.subplots(constrained_layout=True, figsize=(4.5,2.5))
-
     # Plot residuals
     results_per_model = results_batch[worst_asteroid]
     model_names = ('none', 'most_massive_16')
     label_names = ('None', '16 MBA')
+    residuals_to_plot = []
     for model_name, label_name in zip(model_names, label_names):
         results_object = results_per_model[model_name]
         outlier_rejection_flags = results_object.outlier_rejection_flags
         residual_array = results_object.residuals_al_ac[outlier_rejection_flags] # Filter outliers
 
-        scatter_residuals_over_time(
-            epochs=residual_array[:,0],
-            residuals_to_plot=residual_array[:,1],
-            ax=ax,
-            label=label_name,
-            alpha=0.7
+        residuals_to_plot.append(
+            pd.DataFrame({
+                'epoch': residual_array[:, 0] / (365.25 * 86400) + 2000,
+                'residual': residual_array[:, 1] * RAD2MAS,
+                'model': label_name,
+            })
         )
 
-    ax.set_xlabel('Epochs (yr)')
-    ax.set_ylabel('Residual (mas)')
-    ax.legend()
+    residuals_to_plot = pd.concat(residuals_to_plot, ignore_index=True)
+    fig, ax = plt.subplots(constrained_layout=True, figsize=(4.5,2.5))
+    sns.scatterplot(
+        data=residuals_to_plot,
+        x='epoch',
+        y='residual',
+        hue='model',
+        alpha=0.7,
+        ax=ax,
+    )
+    ax.set(xlabel='Epochs (yr)', ylabel='Residual (mas)')
 
     fig.savefig(FIG_SAVE_DIR/save_as)
 
@@ -342,24 +355,31 @@ def plot_worst_asteroid_distance_to_perturbers(results_batch: dict,
     state_history = results_per_model['most_massive_16'].state_history
     epochs_in_years = lambda epoch: epoch / (365.25*86400) + 2000
 
-    fig, ax = plt.subplots(constrained_layout=True, figsize=(4.5,2.5))
-    colors = mpl.color_sequences['tab20']
-    for spkid, name, color in zip(perturber_gm_file['spkid'], perturber_gm_file['designation'], colors):
-        epochs = []
-        perturber_asteroid_distances = []
+    distances_to_plot = []
+    for spkid, name in zip(perturber_gm_file['spkid'], perturber_gm_file['designation']):
         for epoch, state in zip(state_history[:,0], state_history[:,1:4]):
             perturber_state = spice.get_body_cartesian_position_at_epoch(
                 str(spkid), 'SSB', 'J2000', 'NONE', epoch
             )
-            perturber_asteroid_distances.append(
-                np.linalg.norm(perturber_state - state)
+            distances_to_plot.append(
+                {
+                    'epoch': epochs_in_years(epoch),
+                    'distance': np.linalg.norm(perturber_state - state) / ASTRONOMICAL_UNIT,
+                    'perturber': name,
+                }
             )
-            epochs.append(epochs_in_years(epoch))
 
-        ax.plot(epochs, np.array(perturber_asteroid_distances) / ASTRONOMICAL_UNIT, label=name, color=color)
-
-    ax.set_xlabel('Epochs (yr)')
-    ax.set_ylabel('Distance (AU)')
+    distances_to_plot = pd.DataFrame(distances_to_plot)
+    fig, ax = plt.subplots(constrained_layout=True, figsize=(4.5,2.5))
+    sns.lineplot(
+        data=distances_to_plot,
+        x='epoch',
+        y='distance',
+        hue='perturber',
+        palette=mpl.color_sequences['tab20'][:len(perturber_gm_file)],
+        ax=ax,
+    )
+    ax.set(xlabel='Epochs (yr)', ylabel='Distance (AU)')
     handles, labels = ax.get_legend_handles_labels()
     fig.legend(handles, labels, loc='outside right center', ncol=1, fontsize='x-small')
 

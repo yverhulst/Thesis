@@ -6,11 +6,9 @@ from tudatpy.constants import ASTRONOMICAL_UNIT
 from data.jpl import load_diameter
 from postprocessing.helpers import RAD2MAS, covariance_cart_to_kepler, state_cart_to_kepler, normalize_residuals
 from analysis.utils import collect_estimation_result_objects
-from postprocessing.plotters import plot_residual_histogram
 from simulations import EstimationResults
 from simulations.config import PhotocenterModel
 import seaborn as sns
-from collections import defaultdict
 import pandas as pd
 
 OUTPUT_DIR = Path.cwd() / 'output'
@@ -184,14 +182,12 @@ def plot_formal_error_consistency(results_batch_short_arc: dict,
                                   results_batch_long_arc: dict,
                                   save_as:str = "formal_error_consistency.pdf" ):
     """Plot difference between short and long arc solutions normalized by short arc uncertainty"""
-    fig,ax = plt.subplots(constrained_layout=True, figsize=(4,2.5))
-
     # Make sure asteroid has both a short and long arc solution
     mpc_with_short_arc = set(results_batch_short_arc.keys())
     mpc_with_long_arc = set(results_batch_long_arc.keys())
     common_mpc_numbers = list(mpc_with_long_arc & mpc_with_short_arc)
 
-    normalized_a_diff_to_plot = defaultdict(list) # Points to plot
+    normalized_a_diff_to_plot = []
 
     for mpc_number in common_mpc_numbers:
 
@@ -223,28 +219,43 @@ def plot_formal_error_consistency(results_batch_short_arc: dict,
             sigma_a = np.sqrt(orbit_element_covariance_short_arc[0,0])
             normalized_a_diff = a_diff / sigma_a
 
-            normalized_a_diff_to_plot[model_name].append(normalized_a_diff)
+            normalized_a_diff_to_plot.append(
+                {'model': model_name, 'normalized_a_diff': normalized_a_diff}
+            )
 
     # Plot histogram of the short/long arc deviations per model
-    for model_name, normalized_a_diff_ in normalized_a_diff_to_plot.items():
-        normalized_a_diff_ = np.array(normalized_a_diff_)
-        normalized_a_diff_ = normalized_a_diff_[~np.isnan(normalized_a_diff_)]
-        normalized_a_diff_ = normalized_a_diff_[np.abs(normalized_a_diff_) < 6] # Exclude beyond 6-sigma, likely not enough data
-        ax.hist(
-            normalized_a_diff_,
-            label=model_name,
-            histtype='step',
-            bins='auto',
-            density=True,)
+    normalized_a_diff_to_plot = pd.DataFrame(normalized_a_diff_to_plot)
+    normalized_a_diff_to_plot = normalized_a_diff_to_plot.dropna()
+    normalized_a_diff_to_plot = normalized_a_diff_to_plot[
+        normalized_a_diff_to_plot['normalized_a_diff'].abs() < 6
+    ]  # Exclude beyond 6-sigma, likely not enough data
+    for model_name in photocenter_model_names:
+        normalized_a_diff_ = normalized_a_diff_to_plot.loc[
+            normalized_a_diff_to_plot['model'] == model_name,
+            'normalized_a_diff',
+        ]
 
         print(f'Model: {model_name}')
         print(f'Mean: {np.mean(normalized_a_diff_)}')
         print(f'Std: {np.std(normalized_a_diff_)}')
 
+    fig, ax = plt.subplots(constrained_layout=True, figsize=(4,2.5))
+    sns.histplot(
+        data=normalized_a_diff_to_plot,
+        x='normalized_a_diff',
+        hue='model',
+        hue_order=photocenter_model_names,
+        element='step',
+        fill=False,
+        bins='auto',
+        stat='density',
+        common_norm=False,
+        common_bins=False,
+        ax=ax,
+    )
     x = np.linspace(-10, 10, 500)
     pdf = (1 / np.sqrt(2 * np.pi)) * np.exp(-0.5 * x ** 2)
-    ax.plot(x, pdf, label='N(0,1)', linestyle='--', color='red')
-    ax.legend(fontsize='x-small')
+    sns.lineplot(x=x, y=pdf, label='N(0,1)', linestyle='--', color='red', ax=ax)
     ax.set_xlim(left=-6,right=6)
     ax.set_xlabel(r'$(a_{short} - a_{long}) / \sigma_{a,short}$')
     ax.set_ylabel('Probability density')
@@ -256,10 +267,7 @@ def plot_state_biases(results_batch: dict,
                       save_mahalanobis_offsets_as: str = "mahalanobis_offsets.pdf",):
     """Plot deviation in state against formal error. Semi-major axis against uncertainty and full Mahalanobis distance
     between solutions, taking into account full covariance."""
-    fig1, ax1 = plt.subplots(1,2, sharey=True,constrained_layout=True, figsize=(6,3)) # Semi major axis deviations
-    fig2, ax2 = plt.subplots(1,2, sharey=True,constrained_layout=True, figsize=(6,3)) # Full state deviations
-
-    bias_to_plot = defaultdict(list) # Points to plot
+    bias_to_plot = []
 
     for mpc_number, results_for_asteroid in results_batch.items():
 
@@ -295,56 +303,49 @@ def plot_state_biases(results_batch: dict,
             state_covariance = state_elements_covariance_list[i+1]
             mahalanobis = np.sqrt(state_diff.T @ np.linalg.inv(state_covariance) @ state_diff)
 
-            bias_to_plot[(model_comparison, diameter_group)].append(
-                (a_diff, sigma_a, diameter, mahalanobis)
+            bias_to_plot.append(
+                {
+                    'model_comparison': model_comparison,
+                    'diameter_group': diameter_group,
+                    'a_diff': a_diff,
+                    'sigma_a': sigma_a,
+                    'diameter': diameter,
+                    'mahalanobis': mahalanobis,
+                }
             )
 
-    # Plot results for this orbit class
-    for i, model_comparison in enumerate(model_comparisons):
+    bias_to_plot = pd.DataFrame(bias_to_plot)
+    facet_kwargs = dict(
+        data=bias_to_plot,
+        hue='diameter_group',
+        hue_order=diameter_groups,
+        col='model_comparison',
+        col_order=model_comparisons,
+        kind='scatter',
+        s=10,
+        rasterized=True,
+        height=3,
+        aspect=1,
+    )
+    sma_grid = sns.relplot(x='sigma_a', y='a_diff', **facet_kwargs)
+    mahalanobis_grid = sns.relplot(x='diameter', y='mahalanobis', **facet_kwargs)
 
-        for group in diameter_groups:
+    sma_grid.set(
+        xscale='log', yscale='log', aspect='equal',
+        xlabel=r'$\sigma_a$ (m)', ylabel=r'$\Delta a$ (m)',
+    )
+    mahalanobis_grid.set(
+        xscale='log', yscale='log',
+        xlabel='Diameter (m)', ylabel='Mahalanobis distance',
+    )
+    for ax in sma_grid.axes.flat:
+        ax.axline((0, 0), slope=1, color='red', linestyle='--')
+    mahalanobis_grid.refline(y=3, color='red', linestyle='--')
+    sma_grid.set_titles('{col_name}')
+    mahalanobis_grid.set_titles('{col_name}')
 
-            bias_ = bias_to_plot[(model_comparison, group)]
-            a_diff_, sigma_a_, d_, mahalanobis_ = np.array(bias_).T
-
-            ax1[i].scatter(sigma_a_,
-                        a_diff_,
-                        label=group,
-                        s=1,
-                        rasterized=True,)
-
-            ax2[i].scatter(d_,
-                        mahalanobis_,
-                        label=group,
-                        s=1,
-                        rasterized=True,)
-
-        # Plot threshold lines
-        ax1[i].axline((0, 0), slope=1, color='red', linestyle='--', label=r'$\sigma_a = a$')
-        ax2[i].axhline(y=3, color='red', linestyle='--', label='MHD = 3')
-
-    # Format plots
-    for i in range(2):
-        ax1[i].set_xscale('log')
-        ax1[i].set_yscale('log')
-        ax2[i].set_yscale('log')
-        #ax2[i].set_xlim(left=0, right=6)
-        ax2[i].set_xscale('log')
-        ax1[i].set_aspect('equal')
-        ax1[i].set_title(model_comparisons[i])
-        ax2[i].set_title(model_comparisons[i])
-
-    fig1.supxlabel(r'$\sigma_a$ (m)')
-    fig1.supylabel(r'$\Delta a$ (m)')
-    fig2.supxlabel(r'Diameter (m)')
-    fig2.supylabel(r'Mahalanobis distance')
-
-    for fig, ax in [(fig1, ax1), (fig2, ax2)]:
-        handles, labels = ax[0].get_legend_handles_labels()
-        fig.legend(handles, labels,loc='outside upper center', ncol=len(labels), fontsize='x-small')
-
-    for fig, file_name in [(fig1,save_sma_deviations_as), (fig2, save_mahalanobis_offsets_as)]:
-        fig.savefig(FIG_SAVE_DIR / file_name, dpi=300)
+    sma_grid.savefig(FIG_SAVE_DIR / save_sma_deviations_as, dpi=300)
+    mahalanobis_grid.savefig(FIG_SAVE_DIR / save_mahalanobis_offsets_as, dpi=300)
 
 def plot_normalized_residual_histogram2d(results_batch:dict):
     """Plot Normalized residuals vs. diameter"""
@@ -393,8 +394,7 @@ def plot_normalized_residual_histogram2d(results_batch:dict):
 def plot_normalized_residual_histograms(results_batch:dict,
                                         save_as: str = 'normalized_residuals.pdf',):
     """Plot normalized residuals of the fits"""
-    fig, ax = plt.subplots(1, 3,sharey=True, constrained_layout=True, figsize=(6,4))
-    residuals_to_plot = defaultdict(list)
+    residuals_to_plot = []
 
     # Collect residuals per model
     for mpc_number, results_for_asteroid in results_batch.items():
@@ -412,47 +412,48 @@ def plot_normalized_residual_histograms(results_batch:dict,
             # Filter out rejected outliers
             residual_array = residual_array[outlier_rejection_flags]
 
-            residuals_to_plot[(model_name, diameter_group)].append(
-                residual_array[:,1]) # Only along-scan component
-
-    # Plot histogram
-    x_normal = np.linspace(-10,10, 100)
-    y_normal = (1 / np.sqrt(2 * np.pi)) * np.exp(-0.5 * x_normal**2)
-
-    for ax_, model_name in zip(ax.flatten(), photocenter_model_names):
-
-        for group in diameter_groups:
-            residuals = np.concatenate(residuals_to_plot[(model_name, group)])
-            plot_residual_histogram(
-                residuals,
-                normalized=True,
-                ax=ax_,
-                bins='auto',
-                histtype='step',
-                density=True,
-                label=group,
+            residuals_to_plot.append(
+                pd.DataFrame({
+                    'model': model_name,
+                    'diameter_group': diameter_group,
+                    'residual': residual_array[:, 1],
+                })
             )
 
-        ax_.set_title(model_name)
-        ax_.set_xlim(left=-5,right=5)
-        ax_.plot(x_normal, y_normal, label='N(0,1)', color='red', linewidth=.5)
-
-    fig.supxlabel('Normalized residuals')
-    fig.supylabel('Probability density')
-    handles, labels = ax[0].get_legend_handles_labels()
-    fig.legend(handles, labels, loc='outside upper center', ncol=len(labels), fontsize='x-small')
-
-    fig.savefig(FIG_SAVE_DIR / save_as)
+    # Plot histogram
+    residuals_to_plot = pd.concat(residuals_to_plot, ignore_index=True)
+    grid = sns.displot(
+        data=residuals_to_plot,
+        x='residual',
+        hue='diameter_group',
+        hue_order=diameter_groups,
+        col='model',
+        col_order=photocenter_model_names,
+        kind='hist',
+        element='step',
+        fill=False,
+        bins='auto',
+        stat='density',
+        common_norm=False,
+        common_bins=False,
+        height=4,
+        aspect=0.5,
+        facet_kws={'sharex': True, 'sharey': True},
+    )
+    x_normal = np.linspace(-10,10, 100)
+    y_normal = (1 / np.sqrt(2 * np.pi)) * np.exp(-0.5 * x_normal**2)
+    for ax in grid.axes.flat:
+        sns.lineplot(x=x_normal, y=y_normal, color='red', linewidth=.5, ax=ax)
+    grid.set(xlim=(-5, 5), xlabel='Normalized residuals', ylabel='Probability density')
+    grid.set_titles('{col_name}')
+    grid.savefig(FIG_SAVE_DIR / save_as)
 
 
 def plot_propagation_difference_after_5_yr(results_batch: dict,
                                            save_as: str = 'propagation_diff_after_5_yr.pdf'):
     """Plot the difference in propagation after 5 yrs, per orbit group
     ECDF of absolute position changes after 5 yrs per group + Mahalanobis distance between two solutions"""
-    position_changes_to_plot = defaultdict(list)
-    mahalanobis_to_plot = defaultdict(list)
-    fig1, ax1 = plt.subplots(1,3, sharey=True,constrained_layout=True, figsize=(6, 3.5))
-    fig2, ax2 = plt.subplots(1,3, sharey=True,constrained_layout=True, figsize=(6, 3.5))
+    points_to_plot = []
 
     for mpc_number, results_for_asteroid in results_batch.items():
 
@@ -475,37 +476,45 @@ def plot_propagation_difference_after_5_yr(results_batch: dict,
             assert state_per_model[i+1][0] == state_per_model[i][0], 'Epoch mismatch'
 
             state_diff = (state_per_model[i+1] - state_per_model[i])[1:]
-            position_changes_to_plot[(comparison, diameter_group)].append(
-                np.linalg.norm(state_diff[:3],)
-            )
+            position_change = np.linalg.norm(state_diff[:3],)
             kepler_elements = state_cart_to_kepler(cartesian_state=state_per_model[i+1][1:],
                                                    epoch = state_per_model[i+1][0],
                                                    ecliptic_frame=True)
             a = kepler_elements[0]
             mahalanobis_distance = np.sqrt(state_diff.T @ np.linalg.inv(covariance_per_model[i+1]) @ state_diff)
-            mahalanobis_to_plot[(comparison, diameter_group)].append(
-                (diameter, mahalanobis_distance)
+            points_to_plot.append(
+                {
+                    'comparison': comparison,
+                    'diameter_group': diameter_group,
+                    'position_change': position_change,
+                    'diameter': diameter,
+                    'mahalanobis': mahalanobis_distance,
+                }
             )
 
-    for i, comparison in enumerate(model_comparisons):
-        for group in diameter_groups:
-            ax1[i].ecdf(
-                position_changes_to_plot[(comparison, group)],
-                label=group,
-            )
-            d, mahalanobis =np.array(mahalanobis_to_plot[(comparison, group)]).T
-            ax2[i].scatter(
-                d,
-                mahalanobis,
-                label=group,
-                s=3
-            )
-
-        ax1[i].legend()
-        ax1[i].set_xscale('log')
-        ax2[i].set_yscale('log')
-        ax2[i].set_xscale('log')
-        ax2[i].legend()
+    points_to_plot = pd.DataFrame(points_to_plot)
+    ecdf_grid = sns.displot(
+        data=points_to_plot,
+        x='position_change',
+        hue='diameter_group',
+        hue_order=diameter_groups,
+        col='comparison',
+        col_order=model_comparisons,
+        kind='ecdf',
+    )
+    mahalanobis_grid = sns.relplot(
+        data=points_to_plot,
+        x='diameter',
+        y='mahalanobis',
+        hue='diameter_group',
+        hue_order=diameter_groups,
+        col='comparison',
+        col_order=model_comparisons,
+        kind='scatter',
+        s=10,
+    )
+    ecdf_grid.set(xscale='log')
+    mahalanobis_grid.set(xscale='log', yscale='log')
 
 if __name__ == '__main__':
     nominal_results = collect_estimation_result_objects(
