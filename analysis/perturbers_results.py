@@ -20,9 +20,21 @@ FIG_SAVE_DIR = Path.cwd() / 'output' / 'figures' / 'perturber_sensitivity'
 FIG_SAVE_DIR.mkdir(parents=True, exist_ok=True)
 OUTPUT_DIR = Path.cwd() / 'output'
 
-small_body_model_names = ('None', '16 MBA', '373 A', '373 A+R')
-model_comparisons = ('16 MBA | None', '373 A | 16 MBA', '373 A+R | 373 A')
+model_comparisons = {
+    '16 MBA | None': ('none', 'most_massive_16'),
+    '373 A | 16 MBA': ('most_massive_16', 'all'),
+    '373 A+R | 373 A': ('all', 'all_and_ring')}
 
+
+def _format_legend(facet_grid, ncol):
+    sns.move_legend(
+        facet_grid,
+        loc='outside upper center',
+        title='',
+        frameon=True,
+        ncol=ncol,
+    )
+    #facet_grid.figure.subplots_adjust(top=0.85)
 
 def plot_state_biases(results_batch: dict,
                       save_sma_deviations_as: str = "sma_deviations.pdf",
@@ -34,11 +46,7 @@ def plot_state_biases(results_batch: dict,
     for mpc_number, results_for_asteroid in results_batch.items():
 
         orbit_group = get_orbit_group(mpc_number)
-
-        orbit_elements_list = []
-        orbit_elements_covariance_list = []
-        state_elements_list = []
-        state_elements_covariance_list = []
+        states_and_covars = {}
 
         # Collect results per model
         for model in SmallBodyPerturbations:
@@ -47,26 +55,30 @@ def plot_state_biases(results_batch: dict,
             parameter_covariance = results.parameter_covariance
             epoch = results.config['estimation_epoch']
 
-            orbit_elements_list.append(state_cart_to_kepler(state, epoch, ecliptic_frame=True))
-            orbit_elements_covariance_list.append(covariance_cart_to_kepler(parameter_covariance, state, epoch))
-            state_elements_list.append(state)
-            state_elements_covariance_list.append(parameter_covariance)
+            states_and_covars[model.name.lower()] = {
+                'state': state,
+                'covariance': parameter_covariance,
+                'epoch': epoch,
+                'kepler': state_cart_to_kepler(state, epoch),
+                'covariance_kepler': covariance_cart_to_kepler(parameter_covariance, state, epoch)
+            }
+
 
         # Compute bias between model choices for this asteroid
-        for i, model_comparison in enumerate(model_comparisons):
-            a = orbit_elements_list[i][0] / ASTRONOMICAL_UNIT
-            orbit_element_diff = orbit_elements_list[i + 1] - orbit_elements_list[i]
+        for name, (m0, m1) in model_comparisons.items():
+            a = states_and_covars[m1]['kepler'][0] / ASTRONOMICAL_UNIT
+            orbit_element_diff = states_and_covars[m1]['kepler'] - states_and_covars[m0]['kepler']
             a_diff = abs(orbit_element_diff[0])
-            orbit_element_cov = orbit_elements_covariance_list[i+1] # Use covariance of the better model
-            sigma_a = np.sqrt(orbit_element_cov[0, 0])
+            covariance_kep = states_and_covars[m1]['covariance_kepler']
+            sigma_a = np.sqrt(covariance_kep[0, 0])
 
-            state_diff = state_elements_list[i+1] - state_elements_list[i]
-            state_covariance = state_elements_covariance_list[i+1]
+            state_diff = states_and_covars[m1]['state'] - states_and_covars[m0]['state']
+            state_covariance = states_and_covars[m1]['covariance']
             mahalanobis = np.sqrt(state_diff.T @ np.linalg.inv(state_covariance) @ state_diff)
 
             bias_to_plot.append(
                 {
-                    'model_comparison': model_comparison,
+                    'model_comparison': name,
                     'orbit_group': orbit_group,
                     'a_diff': a_diff,
                     'sigma_a': sigma_a,
@@ -76,8 +88,11 @@ def plot_state_biases(results_batch: dict,
             )
 
     bias_to_plot = pd.DataFrame(bias_to_plot)
-    facet_kwargs = dict(
-        data=bias_to_plot,
+
+    g1 = sns.relplot(
+        bias_to_plot,
+        x='sigma_a',
+        y='a_diff',
         hue='orbit_group',
         hue_order=MAJOR_ORBIT_GROUPS,
         col='model_comparison',
@@ -85,28 +100,31 @@ def plot_state_biases(results_batch: dict,
         kind='scatter',
         s=10,
         rasterized=True,
-        height=3,
-        aspect=2 / 3,
     )
-    sma_grid = sns.relplot(x='sigma_a', y='a_diff', **facet_kwargs)
-    mahalanobis_grid = sns.relplot(x='a', y='mahalanobis', **facet_kwargs)
-
-    sma_grid.set(
+    g2 = sns.relplot(
+        bias_to_plot,
+        x='a',
+        y='mahalanobis',
+        hue='orbit_group',
+        hue_order=MAJOR_ORBIT_GROUPS,
+        col='model_comparison',
+        col_order=model_comparisons,
+        facet_kws={'legend_out': False},
+        kind='scatter',
+        s=10,
+    )
+    g1.set(
         xscale='log', yscale='log', aspect='equal',
         xlabel=r'$\sigma_a$ (m)', ylabel=r'$\Delta a$ (m)',
     )
-    mahalanobis_grid.set(
+    g2.set(
         xscale='log', yscale='log',
         xlabel=r'$a$ (au)', ylabel='Mahalanobis distance',
     )
-    for ax in sma_grid.axes.flat:
-        ax.axline((0, 0), slope=1, color='red', linestyle='--')
-    mahalanobis_grid.refline(y=3, color='red', linestyle='--')
-    sma_grid.set_titles('{col_name}')
-    mahalanobis_grid.set_titles('{col_name}')
 
-    sma_grid.savefig(FIG_SAVE_DIR / save_sma_deviations_as, dpi=300)
-    mahalanobis_grid.savefig(FIG_SAVE_DIR / save_mahalanobis_offsets_as, dpi=300)
+    g2.refline(y=2.7, color='red', linestyle='--')
+    sns.move_legend(g2, loc='center right', frameon=True, title='', fontsize='x-small')
+
 
 
 def plot_formal_error_consistency(results_batch_short_arc: dict,
@@ -507,9 +525,9 @@ if __name__ == '__main__':
     #     results_batch=load_results_batch(OUTPUT_DIR / 'perturber_sensitivity_fpr_span')
     # )
 
-    # plot_state_biases(
-    #     results_batch=load_results_batch(OUTPUT_DIR / 'perturber_sensitivity_fpr_span')
-    # )
+    plot_state_biases(
+        results_batch=collect_estimation_result_objects(OUTPUT_DIR / 'perturber_sensitivity_fpr_span')
+    )
 
     # plot_normalized_residual_histograms(
     #     results_batch=load_results_batch(OUTPUT_DIR / 'perturber_sensitivity_fpr_span')
