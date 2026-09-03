@@ -10,6 +10,7 @@ from simulations import EstimationResults
 from simulations.config import PhotocenterModel
 import seaborn as sns
 import pandas as pd
+from scipy.stats import norm
 
 OUTPUT_DIR = Path.cwd() / 'output'
 sns.set_theme(context='paper', style='darkgrid')
@@ -216,6 +217,59 @@ def plot_residual_change_rms(results_batch: dict,):
     g.set(xscale='log', xlabel=r'$RMS$ $\delta (\Delta AL / \sigma_{AL}))$')
     sns.move_legend(g, loc='center right', title='', frameon=True)
     g.set_titles(col_template="{col_name}")
+
+
+def plot_residual_hist(results_batch: dict,):
+    """Plot Histogram of residuals (spherical correction only)"""
+    points_to_plot = []
+
+    for mpc_number, results_for_asteroid in results_batch.items():
+
+        diameter_group = _get_diameter_group(
+            load_diameter(mpc_number)
+        )
+
+        results = results_for_asteroid['spherical']
+        outlier_flags = results.outlier_rejection_flags
+        norm_residuals = normalize_residuals(
+            results.residuals_al_ac, results.astrometry_table
+        )
+        residuals_al = norm_residuals[outlier_flags,1] # Filter outliers, keep AL component
+
+        points_to_plot.append(
+            pd.DataFrame(
+                {
+                    'residuals': residuals_al,
+                    'diameter_group': diameter_group,
+                }
+            )
+        )
+
+    points_to_plot = pd.concat(points_to_plot)
+
+    fig, ax = plt.subplots(constrained_layout=True, figsize=(4,2.5))
+    sns.histplot(
+        points_to_plot,
+        x='residuals',
+        element='step',
+        hue='diameter_group',
+        ax=ax,
+        stat='density',
+        common_norm=False,
+    )
+    norm_x = np.linspace(-5, 5, 200)
+    norm_y = norm.pdf(norm_x, loc=0, scale=1)
+    ax.plot(
+        norm_x,
+        norm_y,
+        linestyle='dashed',
+        color='red',
+        linewidth=1
+    )
+    ax.set(xlabel=r'$\Delta AL / \sigma_{AL}$')
+    sns.move_legend(ax, loc='center right', title='', frameon=True, fontsize='x-small')
+
+
 
 # def plot_normalized_residuals(results_batch: dict,
 #                               save_as: str = 'photocenter_norm_residuals_hist.pdf'):
@@ -631,6 +685,7 @@ if __name__ == '__main__':
     #plot_photocenter_offset_magnitudes(nominal_results)
     plot_residual_rms_change(nominal_results)
     plot_residual_change_rms(nominal_results)
+    plot_residual_hist(nominal_results)
     #plot_propagation_difference_after_5_yr(nominal_results)
     #plot_propagation_difference_after_5_yr(nominal_results)
     #plot_normalized_residuals(nominal_results)
