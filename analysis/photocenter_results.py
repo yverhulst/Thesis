@@ -170,10 +170,52 @@ def plot_residual_rms_change(results_batch: dict,):
         common_norm=False,
         facet_kws=(dict(sharey=False, legend_out=False))
     )
-    g.set(xlabel=r'$RMS_{AL,norm}^{higher}/RMS_{AL,norm}^{lower}$', xlim=(0.9,1.1))
+    g.set(xlabel=r'$RMS (\Delta AL / \sigma_{AL})_{+} / RMS (\Delta AL / \sigma_{AL})_{-}$', xlim=(0.9,1.1))
     sns.move_legend(g, loc='center right', title='', frameon=True)
     g.set_titles(col_template="{col_name}")
 
+
+def plot_residual_change_rms(results_batch: dict,):
+    """This plots the RMS of the change in residuals between models, showing by how much residuals move"""
+    points_to_plot = []
+
+    # Collect residual RMS per asteroid, per model
+    for mpc_number, results_for_asteroid in results_batch.items():
+
+        diameter_group = _get_diameter_group(
+            load_diameter(mpc_number))
+        residual_arrays = {} # Normalized residuals per model
+
+        for model in PhotocenterModel:
+            results_object = results_for_asteroid[model.name.lower()]
+            residual_array = results_object.residuals_al_ac
+            normalized_residual_array = normalize_residuals(residual_array, results_object.astrometry_table)
+            residual_arrays[model.name.lower()] = normalized_residual_array[:,1] # AL component only
+
+        for name, (m0, m1) in model_comparisons.items():
+            residual_diff = residual_arrays[m1] - residual_arrays[m0]
+            residual_diff_rms = np.sqrt(np.mean(np.square(residual_diff))) # RMS of the CHANGE in norm. residuals
+
+            points_to_plot.append(
+                {
+                    'model_comparison': name,
+                    'rms_change': residual_diff_rms,
+                    'diameter_group': diameter_group,
+                }
+            )
+
+    points_to_plot = pd.DataFrame(points_to_plot)
+
+    g = sns.displot(
+        points_to_plot,
+        x='rms_change',
+        hue='diameter_group',
+        col='model_comparison',
+        kind='ecdf',
+    )
+    g.set(xscale='log', xlabel=r'$RMS$ $\delta (\Delta AL / \sigma_{AL}))$')
+    sns.move_legend(g, loc='center right', title='', frameon=True)
+    g.set_titles(col_template="{col_name}")
 
 # def plot_normalized_residuals(results_batch: dict,
 #                               save_as: str = 'photocenter_norm_residuals_hist.pdf'):
@@ -588,6 +630,8 @@ if __name__ == '__main__':
     )
     #plot_photocenter_offset_magnitudes(nominal_results)
     plot_residual_rms_change(nominal_results)
+    plot_residual_change_rms(nominal_results)
+    #plot_propagation_difference_after_5_yr(nominal_results)
     #plot_propagation_difference_after_5_yr(nominal_results)
     #plot_normalized_residuals(nominal_results)
     # #plot_normalized_residual_histogram2d(nominal_results)
