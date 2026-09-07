@@ -1,212 +1,78 @@
 """
 Functions to calculate photocenter corrections to observations
 """
+
 import numpy as np
-from tudatpy.estimation.observations import ObservationCollection, create_new_observation_collection
-from tudatpy.estimation.observations.observations_processing import observation_parser
-from tudatpy.estimation.observable_models_setup.model_settings import ObservableType
+from tudatpy.estimation.observations import ObservationCollection
 from tudatpy.dynamics.environment_setup import create_ground_station_ephemeris
 from tudatpy.dynamics.environment import SystemOfBodies
-from numpy.linalg import norm
-from data.corrections.observation_correction_utils import _offset_vector_to_corrections, _unit
+from ._correction_utils import (
+    _offset_vector_to_corrections,
+    _unit,
+    _apply_corrections_to_observation_collection,
+)
 from tudatpy.constants import SPEED_OF_LIGHT
+from collections.abc import Iterable
 
-def _photocenter_offset(diameter : float,
-                        body_wrt_observer : np.ndarray,
-                        body_wrt_sun : np.ndarray,) -> np.ndarray:
-    """Helper function to calculate photocenter offset at one epoch"""
-    # Get unit vectors
-    body_wrt_observer_unit = _unit(body_wrt_observer)
-    body_wrt_sun_unit = _unit(body_wrt_sun)
-
-    # Angle spanned by observer, body and Sun:
-    solar_phase_angle = np.arccos(np.dot(body_wrt_observer_unit, body_wrt_sun_unit))
-
-    offset_dir = - _unit((body_wrt_sun_unit - np.dot(body_wrt_sun_unit, body_wrt_observer_unit)
-                    * body_wrt_observer_unit))
-    # Calculate fraction of radius according to Fuentes-Munoz (2024):
-    cot = lambda x: np.cos(x) / np.sin(x)
-    num = 2 * (np.sin(solar_phase_angle) + (np.pi - solar_phase_angle) * np.cos(solar_phase_angle))
-    denom = 3 * np.pi * (
-            cot(solar_phase_angle / 2) - np.sin(solar_phase_angle / 2) * np.log(cot(solar_phase_angle / 4)))
-    offset_ratio = num / denom # Fraction of body radius
-
-    offset_mag = offset_ratio * (diameter/2) / norm(body_wrt_observer)
-
-    return offset_dir * offset_mag
-
-
-def photocenter_corrections_from_observations(
-        observations: np.ndarray ,
-        diameter: float,
-        bodies: SystemOfBodies,
-        body_name: str,
-        observer_body_name: str,
-        observer_reference_name: str | None = None
-) -> np.ndarray:
-    """
-    Calculate corrections to observations to account for the photocenter-barycenter offset.
-
-    Calculate corrections to observations to account for the photocenter-barycenter offset, according to Fuentes-Munoz
-    et al. (2024). Currently, this function requires that the bodies object contains an ephemeris for the observed body
-    ('body_name') in order to retrieve its inertial position as a function of time. The corrections that are output
-    should be added to observations.
-
-    Note that light-time offsets are small and are  neglected accordingly.
-
-    Parameters
-    ----------
-    observations: np.ndarray
-        Array of angular observations with columns [time, RA, DEC], with time in s since J2000, and angles in rad
-    diameter : float
-        Diameter of the body in meter
-    bodies : SystemOfBodies
-        The SystemOfBodies object that contains ephemerides of observer, body and sun in same reference frame
-    body_name : str
-        Name of the body being observed, in the SystemOfBodies object
-    observer_body_name : str
-        Name of the observing (base) body in the SystemOfBodies object
-    observer_reference_name : str
-        Name of reference point on the observing body. If not given, it is assumed the observer coincides with the origin
-            of the observer_body_name body.
-    Returns
-    -------
-    np.ndarray
-        Nx2 array of corrections for RA and DEC, to be added to observations
-    """
-    # Validate inputs
-    body_dne = [not bodies.does_body_exist(name) or bodies.get(name).ephemeris is None
-                for name in (body_name, observer_body_name, 'Sun')]
-    if any(body_dne):
-        raise ValueError(f'Bodies {body_name}, {observer_body_name}, "Sun" not found in SystemOfBodies object, or their'
-                         f'associated ephemerides do not exist')
-
-    if observations.shape[1] != 3:
-        raise ValueError(f'Observations must be in shape N x 3 with columns time, RA, DEC')
-
-    if diameter <= 0:
-        raise ValueError('Asteroid diameter must be a positive number')
-
-    # Create ephemeris for the reference point if it is given
-    if observer_reference_name is not None:
-        observer_ephemeris = create_ground_station_ephemeris(
-            bodies.get(observer_body_name),
-            observer_reference_name,
-            bodies
-        ) # -> In global frame origin/orientation
-
-    # Corrections to RA/DEC observations
-    corrections = []
-
-    for epoch, ra, dec in observations:
-
-        # Retrieve body, Sun and observer positions in common frame
-        body_pos = bodies.get(body_name).state_in_base_frame_from_ephemeris(epoch)[:3]
-        sun_pos = bodies.get('Sun').state_in_base_frame_from_ephemeris(epoch)[:3]
-
-        if observer_reference_name is not None: # Retrieve from reference point's ephemeris
-            observer_pos = observer_ephemeris.cartesian_position(epoch)
-        else: # Retrieve from observer body ephemeris
-            observer_pos = bodies.get(observer_body_name).state_in_base_frame_from_ephemeris(epoch)[:3]
-
-        offset_vector = _photocenter_offset(diameter,
-                                            (body_pos - observer_pos),
-                                            (body_pos - sun_pos))
-
-        # Calculate corrections to the astrometry
-        corrections.append(
-            _offset_vector_to_corrections(offset_vector, ra, dec)
-        )
-
-    corrections = np.array(corrections)
-
-    return corrections
 
 def apply_photocenter_correction_to_observation_collection(
-        observation_collection: ObservationCollection,
-        diameter: float,
-        bodies: SystemOfBodies,
-        body_name: str,
-        observer_body_name: str,
-        observer_reference_name: str | None = None,
-        in_place: bool = True
+    observation_collection: ObservationCollection,
+    body_dimensions: float | Iterable[float],
+    bodies: SystemOfBodies,
+    body_name: str,
+    observer_body_name: str,
+    observer_reference_name: str | None = None,
+    in_place: bool = True,
 ) -> ObservationCollection | None:
     """
-    Computes the photocenter-barycenter offset with 'photocenter_corrections_from_observations' and applies the
-    corrections to an ObservationCollection.
+    Computes photocenter corrections and applies them to an observation collection.
 
-    Currently, this function requires that the bodies object contains an ephemeris for the observed body ('body_name')
-    in order to retrieve its inertial position as a function of time. .
+    Computes photocenter corrections and applies them to an observation collection. Calls the function
+    :func:`~tudatpy.estimation.observations.observation_corrections.photocenter_correction.photocenter_correction_angular_observations`,
+    and applies the resulting corrections to all angular observations in the :class:`~tudatpy.estimation.observations.ObservationCollection` with the specified
+    link-ends.
 
     Parameters
     ----------
-    observation_collection : ObservationCollection
-        Uncorrected observation collection
-    diameter : float
-        Diameter of the body in meter
+    observation_collection : :class:`~tudatpy.estimation.observations.ObservationCollection`
+        ObservationCollection containing angular observations on specified link-ends
+    body_dimensions : float | list[float]
+        Body size in meters. If a scalar, the body is modeled as a sphere with that radius. If a list of 3 floats, they are
+        assumed to be ellipsoid semi-axes.
     bodies : SystemOfBodies
-        The SystemOfBodies object that contains ephemerides of observer, body and sun in same reference frame
+        The SystemOfBodies object
     body_name : str
         Name of the body being observed, in the SystemOfBodies object
     observer_body_name : str
         Name of the observing (base) body in the SystemOfBodies object
-    observer_reference_name : str
+    observer_reference_name : str | None
         Name of reference point on the observing body. If not given, it is assumed the observer coincides with the origin
-            of the observer_body_name body.
+        of the observer_body_name body.
     in_place : bool
-        Flag if corrections should be applied in-place, or if a new ObservationCollection should be returned. By default,
-        True.
+        If true, corrections are applied in-place to the ObservationCollection object. If false, a new ObservationCollection
+        is returned with the corrections applied. By default, true.
+
     Returns
     -------
     None | ObservationCollection
-        Returns None, or the new ObservationCollection depending on the argument 'in_place'
+        Returns a new observation collection with applied corrections if in_place is False.
     """
-    # Parser to obtain angular observations for specified observer
-    parsers = []
-    parsers.append(observation_parser(ObservableType.angular_position_type))
-    parsers.append(observation_parser(body_name))
-    if observer_reference_name is not None:
-        parsers.append(observation_parser(observer_reference_name, is_reference_point=True))
-    else:
-        parsers.append(observation_parser(observer_body_name))
-    parser = observation_parser(parsers, combine_conditions=True)
-
-    observations, times = observation_collection.get_concatenated_observations_and_times(parser)
-    observations = np.reshape(observations, (-1,2))
-    observations_array = np.column_stack((np.array(times), observations))
-
-    if len(observations) == 0:
-        raise ValueError(f'ObservationCollection does not contain angular observations with specified link-ends.')
-
-    # Compute photocenter corrections
-    corrections = photocenter_corrections_from_observations(
-        observations = observations_array,
-        diameter = diameter,
-        bodies = bodies,
-        body_name = body_name,
-        observer_body_name = observer_body_name,
-        observer_reference_name = observer_reference_name,
+    return _apply_corrections_to_observation_collection(
+        observation_collection=observation_collection,
+        body_name=body_name,
+        bodies=bodies,
+        observer_body_name=observer_body_name,
+        observer_reference_name=observer_reference_name,
+        in_place=in_place,
+        correction_function=photocenter_correction_angular_observations,
+        body_dimensions=body_dimensions,
     )
-    corrected_observations = observations + corrections
-
-    # Wrap RA
-    corrected_observations[:,0] = (corrected_observations[:,0] + np.pi) % (2 * np.pi) - np.pi
-
-    if in_place: # Apply to original observation collection
-        observation_collection.set_observations(corrected_observations.flatten(), parser)
-        return None
-
-    else: # Create new observation collection
-        new_observation_collection = create_new_observation_collection(observation_collection)
-        new_observation_collection.set_observations(corrected_observations.flatten(), parser)
-
-        return new_observation_collection
 
 
 def _photocenter_correction_ellipsoidal(
-        semi_axes: list | np.ndarray,
-        e_sun: np.ndarray,
-        e_observer : np.ndarray,
+    semi_axes: list | np.ndarray,
+    unit_vector_to_sun_body_fixed: np.ndarray,
+    unit_vector_to_observer_body_fixed: np.ndarray,
 ) -> np.ndarray:
     """Compute the photocenter-barycenter offset at a single epoch according to Muinonen & Lumme (2015)
 
@@ -214,172 +80,334 @@ def _photocenter_correction_ellipsoidal(
     ----------
     semi_axes : list | np.ndarray
         axial parameters of the ellipsoid
-    e_sun : np.ndarray
-        Unit vector pointing in the direction of the sun, in the principle axis system of the ellipsoid
-    e_observer : np.ndarray
-        Unit vector pointing in the direction of the observer, in the principle axis system of the ellipsoid
+    unit_vector_to_sun_body_fixed : np.ndarray
+        Unit vector pointing in the direction of the Sun, in the principal-axis system of the ellipsoid
+    unit_vector_to_observer_body_fixed : np.ndarray
+        Unit vector pointing in the direction of the observer, in the principal-axis system of the ellipsoid
 
     Returns
     -------
     np.ndarray
         Photocenter-barycenter offset vector in principal axis system of the ellipsoid.
     """
-    a, b, c = semi_axes
-    c_mat = np.diag((a ** -2, b ** -2, c ** -2))
+    # These variables represent the semi-axis symbols a, b, and c in Muinonen & Lumme (2015).
+    semi_axis_a, semi_axis_b, semi_axis_c = semi_axes
+    inverse_squared_semi_axes_matrix = np.diag(
+        (semi_axis_a**-2, semi_axis_b**-2, semi_axis_c**-2)
+    )  # Represents C in Muinonen & Lumme (2015).
 
-    # Auxiliary scalar units
-    s_sun = np.sqrt(
-        e_sun.T @ c_mat @ e_sun
+    # This variable represents S_sun in Muinonen & Lumme (2015).
+    scaled_sun_direction_norm = np.sqrt(
+        unit_vector_to_sun_body_fixed.T
+        @ inverse_squared_semi_axes_matrix
+        @ unit_vector_to_sun_body_fixed
     )
-    s_observer = np.sqrt(
-        e_observer.T @ c_mat @ e_observer
+    # This variable represents S_observer in Muinonen & Lumme (2015).
+    scaled_observer_direction_norm = np.sqrt(
+        unit_vector_to_observer_body_fixed.T
+        @ inverse_squared_semi_axes_matrix
+        @ unit_vector_to_observer_body_fixed
     )
 
-    cos_alpha_p = e_sun.T @ c_mat @ e_observer / (s_sun * s_observer)
-    sin_alpha_p = np.sqrt(1 - cos_alpha_p ** 2)
+    cosine_scaled_phase_angle = (
+        unit_vector_to_sun_body_fixed.T
+        @ inverse_squared_semi_axes_matrix
+        @ unit_vector_to_observer_body_fixed
+        / (scaled_sun_direction_norm * scaled_observer_direction_norm)
+    )  # Represents cos(alpha') in Muinonen & Lumme (2015).
+    sine_scaled_phase_angle = np.sqrt(
+        1 - cosine_scaled_phase_angle**2
+    )  # Represents sin(alpha') in Muinonen & Lumme (2015).
 
-    s = np.sqrt(s_sun ** 2 + s_observer ** 2 + 2 * s_sun * s_observer * cos_alpha_p)
+    combined_scaled_direction_norm = np.sqrt(
+        scaled_sun_direction_norm**2
+        + scaled_observer_direction_norm**2
+        + 2 * scaled_sun_direction_norm * scaled_observer_direction_norm * cosine_scaled_phase_angle
+    )  # Represents S in Muinonen & Lumme (2015).
 
-    cos_lambda_p = (s_sun + s_observer * cos_alpha_p) / s
-    sin_lambda_p = s_observer * sin_alpha_p / s
+    cosine_scaled_auxiliary_angle = (
+        scaled_sun_direction_norm + scaled_observer_direction_norm * cosine_scaled_phase_angle
+    ) / combined_scaled_direction_norm  # Represents cos(lambda') in Muinonen & Lumme (2015).
+    sine_scaled_auxiliary_angle = (
+        scaled_observer_direction_norm * sine_scaled_phase_angle
+    ) / combined_scaled_direction_norm  # Represents sin(lambda') in Muinonen & Lumme (2015).
 
-    alpha_p = np.arctan2(sin_alpha_p, cos_alpha_p)
-    lambda_p = np.arctan2(sin_lambda_p, cos_lambda_p)
+    scaled_phase_angle = np.arctan2(
+        sine_scaled_phase_angle, cosine_scaled_phase_angle
+    )  # Represents alpha' in Muinonen & Lumme (2015).
+    scaled_auxiliary_angle = np.arctan2(
+        sine_scaled_auxiliary_angle, cosine_scaled_auxiliary_angle
+    )  # Represents lambda' in Muinonen & Lumme (2015).
 
-    # Compute dyadic components
-    i1 = (
-        1/2 * (np.pi - alpha_p) * (np.cos(lambda_p - alpha_p) + np.sin(2*lambda_p) * np.sin(lambda_p - alpha_p)) +
-        1/2 * np.cos(lambda_p) * np.sin(alpha_p) - np.log(- np.sin(lambda_p - alpha_p) / np.sin(lambda_p)) *
-        np.sin(lambda_p) ** 2 * np.sin(lambda_p - alpha_p)
+    # This variable represents I_1 in Muinonen & Lumme (2015).
+    first_dyadic_component = (
+        1
+        / 2
+        * (np.pi - scaled_phase_angle)
+        * (
+            np.cos(scaled_auxiliary_angle - scaled_phase_angle)
+            + np.sin(2 * scaled_auxiliary_angle)
+            * np.sin(scaled_auxiliary_angle - scaled_phase_angle)
+        )
+        + 1 / 2 * np.cos(scaled_auxiliary_angle) * np.sin(scaled_phase_angle)
+        - np.log(
+            -np.sin(scaled_auxiliary_angle - scaled_phase_angle) / np.sin(scaled_auxiliary_angle)
+        )
+        * np.sin(scaled_auxiliary_angle) ** 2
+        * np.sin(scaled_auxiliary_angle - scaled_phase_angle)
     )
-    i2 = (
-        1/2 * (np.pi - alpha_p) * - np.cos(2 * lambda_p) * np.sin(lambda_p - alpha_p) +
-        1/2 * np.sin(lambda_p) * np.sin(alpha_p) + np.log(- np.sin(lambda_p - alpha_p) / np.sin(lambda_p)) *
-        np.cos(lambda_p) * np.sin(lambda_p) * np.sin(lambda_p - alpha_p)
+    # This variable represents I_2 in Muinonen & Lumme (2015).
+    second_dyadic_component = (
+        1
+        / 2
+        * (np.pi - scaled_phase_angle)
+        * -np.cos(2 * scaled_auxiliary_angle)
+        * np.sin(scaled_auxiliary_angle - scaled_phase_angle)
+        + 1 / 2 * np.sin(scaled_auxiliary_angle) * np.sin(scaled_phase_angle)
+        + np.log(
+            -np.sin(scaled_auxiliary_angle - scaled_phase_angle) / np.sin(scaled_auxiliary_angle)
+        )
+        * np.cos(scaled_auxiliary_angle)
+        * np.sin(scaled_auxiliary_angle)
+        * np.sin(scaled_auxiliary_angle - scaled_phase_angle)
     )
-    i_vec = np.array([i1, i2, 0])
+    # This variable represents the vector [I_1, I_2, 0]^T in Muinonen & Lumme (2015).
+    dyadic_component_vector = np.array([first_dyadic_component, second_dyadic_component, 0])
 
     # Compute rotation matrix K-frame (principal axis) -> K''-frame (computation frame)
     # (note we skip the explicit Euler matrix derivation steps as the angles are not needed)
-    n_sun = np.sqrt(c_mat) @ e_sun / (np.sqrt(e_sun.T @ c_mat @ e_sun))
-    n_observer = np.sqrt(c_mat) @ e_observer / (np.sqrt(e_observer.T @ c_mat @ e_observer))
+    normalized_scaled_sun_direction = (
+        np.sqrt(inverse_squared_semi_axes_matrix)
+        @ unit_vector_to_sun_body_fixed
+        / scaled_sun_direction_norm
+    )  # Represents n_sun in Muinonen & Lumme (2015).
+    normalized_scaled_observer_direction = (
+        np.sqrt(inverse_squared_semi_axes_matrix)
+        @ unit_vector_to_observer_body_fixed
+        / scaled_observer_direction_norm
+    )  # Represents n_observer in Muinonen & Lumme (2015).
 
-    e_x_pp = n_sun
-    e_z_pp = np.cross(n_sun, n_observer) / np.linalg.norm(np.cross(n_sun, n_observer))
-    e_y_pp = np.cross(e_z_pp, e_x_pp)
-
-    euler_mat = np.vstack((e_x_pp, e_y_pp, e_z_pp))
-
-    cot = lambda x: np.cos(x) / np.sin(x)
-    fac = (
-        np.cos(lambda_p - alpha_p) + np.cos(lambda_p) + np.sin(lambda_p) * np.sin(lambda_p - alpha_p) *
-        np.log(cot(lambda_p / 2) * cot((alpha_p - lambda_p) / 2))
+    computation_frame_x_axis = (
+        normalized_scaled_sun_direction  # Represents e_x'' in Muinonen & Lumme (2015).
     )
-    # Offset in ellipsoid axes frame
-    offset = 8 / (3*np.pi * fac) * np.sqrt(np.linalg.inv(c_mat)) @ euler_mat.T @ i_vec
+    computation_frame_z_axis = np.cross(
+        normalized_scaled_sun_direction, normalized_scaled_observer_direction
+    )
+    computation_frame_z_axis /= np.linalg.norm(
+        computation_frame_z_axis
+    )  # Represents e_z'' in Muinonen & Lumme (2015).
+    computation_frame_y_axis = np.cross(
+        computation_frame_z_axis, computation_frame_x_axis
+    )  # Represents e_y'' in Muinonen & Lumme (2015).
 
-    return offset
+    principal_axes_to_computation_frame_rotation = np.vstack(
+        (
+            computation_frame_x_axis,
+            computation_frame_y_axis,
+            computation_frame_z_axis,
+        )
+    )  # Represents R_E in Muinonen & Lumme (2015).
+
+    cotangent = lambda angle: np.cos(angle) / np.sin(angle)
+    brightness_phase_factor = (
+        np.cos(scaled_auxiliary_angle - scaled_phase_angle)
+        + np.cos(scaled_auxiliary_angle)
+        + np.sin(scaled_auxiliary_angle)
+        * np.sin(scaled_auxiliary_angle - scaled_phase_angle)
+        * np.log(
+            cotangent(scaled_auxiliary_angle / 2)
+            * cotangent((scaled_phase_angle - scaled_auxiliary_angle) / 2)
+        )
+    )
+    # This variable represents d(alpha), expressed in the ellipsoid principal-axis frame.
+    photocenter_offset_body_fixed = (
+        8
+        / (3 * np.pi * brightness_phase_factor)
+        * np.sqrt(np.linalg.inv(inverse_squared_semi_axes_matrix))
+        @ principal_axes_to_computation_frame_rotation.T
+        @ dyadic_component_vector
+    )
+
+    return photocenter_offset_body_fixed
 
 
-def photocenter_corrections_from_observations_ellipsoidal(
-        observations: np.ndarray ,
-        semi_axes: list | np.ndarray,
-        bodies: SystemOfBodies,
-        body_name: str,
-        observer_body_name: str,
-        observer_reference_name: str | None = None
+def photocenter_correction_angular_observations(
+    observations: np.ndarray,
+    body_dimensions: float | Iterable[float],
+    bodies: SystemOfBodies,
+    body_name: str,
+    observer_body_name: str,
+    observer_reference_name: str | None = None,
 ) -> np.ndarray:
-    """
-    Compute photocenter-barycenter offset correction, assuming an ellipsoidal shape of the observed body.
+    r"""
+    Compute photocenter-barycenter offset correction assuming an ellipsoidal shape of the observed body, according to
+    Muinonen & Lumme (2015).
 
-    Requires a rotational ephemeris to be loaded for body with body_name, with the body-fixed frame being the ellipsoid
-    principal axis frame with axes x,y,z aligned with semi-axes a, b, c.
+    Compute photocenter-barycenter offset correction assuming an ellipsoidal shape of the observed body, according to
+    Muinonen & Lumme (2015):
+
+    .. math::
+        \mathbf{d}(\alpha) = \frac{1}{L(\alpha)}\frac{1}{3}F_0 \tilde{\omega} P(\alpha) abc \frac{S_\odot S_\oplus}{S}
+        \sqrt{C^{-1}} R_E^T \begin{bmatrix}
+        I_1 \\ I_2 \\ 0 \end{bmatrix}
+
+    When the observed body is a sphere, this collapses into:
+
+    .. math::
+
+        \frac{d_{L-S}}{R} = \frac{2}{3\pi}\frac{\sin{\alpha} + (\pi-\alpha)\cos{\alpha}}{\cot{\frac{\alpha}{2}}-
+        \sin{\frac{\alpha}{2}}\ln{(\cot{\frac{\alpha}{4}})}}
+
+    where :math:`R` is the observed body radius, and :math:`\alpha` is the solar phase angle, i.e., the angle spanned
+    by the relative position vector to the sun and observer. For the full derivation, the reader is referred to the
+    original reference paper.
+
+    An apriori ephemeris should be loaded for the observer, observed body and sun. Furthermore, if the observed body
+    is an ellipsoid, it must have a rotational ephemeris loaded, where the body-fixed X, Y and Z-axes must align with
+    the principal axes of the ellipsoid in the same order as the body_dimensions parameter. The corrections returned
+    by this function should be added to observations (or the apply_* function should be used).
+
+    The observation epochs are assumed to be reception times. A one-step geometric light-time approximation is used
+    to determine the emission epoch: the target and observer positions at reception are used to estimate the light
+    time, after which the target's translational and rotational states are evaluated at the approximate emission epoch.
+    The observer and Sun positions remain evaluated at reception time; no solar light-time correction is applied.
 
     Parameters
     ----------
     observations : np.ndarray
-        Observations with columns [time, RA, DEC]
-    semi_axes : list | np.ndarray
-        Ellipsoid semi-axes as [a, b, c]. They must be aligned with the body-fixed (principal axis) frame of the
-        ellipsoid, i.e.: a along x-axis, b along y-axis, and c along z-axis.
+        Observations with columns [time, RA, DEC] in seconds since J2000 and radians, respectively
+    body_dimensions : float | list[float]
+        Body size in meters. If a scalar, the body is modeled as a sphere with that radius. If a list of 3 floats, they are
+        assumed to be ellipsoid semi-axes.
     bodies : SystemOfBodies
-        System of Bodies object
+        The SystemOfBodies object
     body_name : str
-        Name of body being observed
+        Name of the body being observed, in the SystemOfBodies object
     observer_body_name : str
-        Name of the (base) body acting as observer
+        Name of the observing (base) body in the SystemOfBodies object
     observer_reference_name : str | None
-        If applicable, the name of the reference point on the observer body
+        Name of reference point on the observing body. If not given, it is assumed the observer coincides with the origin
+        of the observer_body_name body.
 
     Returns
     -------
     np.ndarray
-        Corrections to RA, DEC
+        Nx2 array of corrections to RA and DEC in radians. Must be added to observations
     """
-    # Input validation
+    # Check if all bodies are defined in the SystemOfBodies
+    body_or_ephemeris_undefined = [
+        not bodies.does_body_exist(name) or bodies.get(name).ephemeris is None
+        for name in (body_name, observer_body_name, "Sun")
+    ]
+    if any(body_or_ephemeris_undefined):
+        raise ValueError(
+            f'Bodies {body_name}, {observer_body_name}, "Sun" not found in SystemOfBodies object, or their'
+            f"associated ephemerides do not exist"
+        )
+
+    # Check body shape parameters
+    if np.isscalar(body_dimensions):  # -> body is a sphere
+        if body_dimensions <= 0:
+            raise ValueError("Observed body radius must be positive")
+        body_dimensions = 3 * [body_dimensions]
+        inertial_to_body_fixed_rotation = lambda epoch: np.eye(
+            3
+        )  # Rotational state irrelevant for a sphere
+
+    else:
+        if len(body_dimensions) != 3:
+            raise ValueError("body_dimensions must be a float or iterable of length 3")
+        if any([axis <= 0 for axis in body_dimensions]):
+            raise ValueError("Semi-axes must be positive")
+        if bodies.get(body_name).rotation_model is None:
+            raise ValueError(
+                f"Body {body_name} needs a rotation model for the photocenter correction"
+            )
+        inertial_to_body_fixed_rotation = bodies.get(
+            body_name
+        ).rotation_model.inertial_to_body_fixed_rotation
+
     if observations.shape[1] != 3:
-        raise ValueError('Observations must be shaped N x 3')
-
-    if len(semi_axes) != 3:
-        raise ValueError('Semi-axes array must be of length 3')
-
-    if any([ax <= 0 for ax in semi_axes]):
-        raise ValueError('Semi-axes must be positive')
+        raise ValueError("Observations must be shaped N x 3")
 
     # Create ephemeris for the reference point if it is given
     if observer_reference_name is not None:
         observer_ephemeris = create_ground_station_ephemeris(
-            bodies.get(observer_body_name),
-            observer_reference_name,
-            bodies
+            bodies.get(observer_body_name), observer_reference_name, bodies
         )  # -> In global frame origin/orientation
     else:
         observer_ephemeris = None
 
-    corrections = []
+    angular_corrections = []
 
-    for epoch, ra, dec in observations:
+    for observation_epoch, right_ascension, declination in observations:
 
-        # Get inertial positions of sun, body and observer
+        # Get inertial positions of Sun, target, and observer at reception time
         if observer_ephemeris is not None:
-            observer_inertial = observer_ephemeris.cartesian_position(epoch)
+            observer_inertial_position = observer_ephemeris.cartesian_position(observation_epoch)
         else:
-            observer_inertial = bodies.get(observer_body_name).state_in_base_frame_from_ephemeris(epoch)[:3]
-        sun_inertial = bodies.get('Sun').state_in_base_frame_from_ephemeris(epoch)[:3]
-        body_inertial = bodies.get(body_name).state_in_base_frame_from_ephemeris(epoch)[:3]
-        observer_body_distance = np.linalg.norm(observer_inertial - body_inertial)
+            observer_inertial_position = bodies.get(
+                observer_body_name
+            ).state_in_base_frame_from_ephemeris(observation_epoch)[:3]
+        sun_inertial_position = bodies.get("Sun").state_in_base_frame_from_ephemeris(
+            observation_epoch
+        )[:3]
+        observed_body_inertial_position_at_reception = bodies.get(
+            body_name
+        ).state_in_base_frame_from_ephemeris(observation_epoch)[:3]
+        observer_to_observed_body_distance = np.linalg.norm(
+            observer_inertial_position - observed_body_inertial_position_at_reception
+        )
+
+        # Use one geometric light-time iteration to approximate the target's emission epoch
+        observed_body_to_observer_light_time = observer_to_observed_body_distance / SPEED_OF_LIGHT
+        approximate_emission_epoch = observation_epoch - observed_body_to_observer_light_time
+        observed_body_inertial_position = bodies.get(body_name).state_in_base_frame_from_ephemeris(
+            approximate_emission_epoch
+        )[:3]
 
         # Inertial directions of sun and observer from observed body
-        e_sun_inertial = _unit(sun_inertial - body_inertial)
-        e_observer_inertial = _unit(observer_inertial - body_inertial)
+        unit_vector_to_sun_inertial = _unit(sun_inertial_position - observed_body_inertial_position)
+        unit_vector_to_observer_inertial = _unit(
+            observer_inertial_position - observed_body_inertial_position
+        )
 
-        # Retrieve rotational state of ellipsoid body at time of emission
-        light_time = observer_body_distance / SPEED_OF_LIGHT
-        rot_matrix = bodies.get(body_name).rotation_model.inertial_to_body_fixed_rotation(epoch - light_time)
+        # Retrieve rotational state of ellipsoid body at the same approximate emission epoch
+        inertial_to_body_fixed_rotation_matrix = inertial_to_body_fixed_rotation(
+            approximate_emission_epoch
+        )
 
-        e_sun = rot_matrix @ e_sun_inertial
-        e_observer = rot_matrix @ e_observer_inertial
+        unit_vector_to_sun_body_fixed = (
+            inertial_to_body_fixed_rotation_matrix @ unit_vector_to_sun_inertial
+        )
+        unit_vector_to_observer_body_fixed = (
+            inertial_to_body_fixed_rotation_matrix @ unit_vector_to_observer_inertial
+        )
 
         # Get offset in axes of ellipsoid
-        offset = _photocenter_correction_ellipsoidal(
-            semi_axes,
-            e_sun,
-            e_observer,
+        photocenter_offset_body_fixed = _photocenter_correction_ellipsoidal(
+            body_dimensions,
+            unit_vector_to_sun_body_fixed,
+            unit_vector_to_observer_body_fixed,
         )
 
         # Rotate offset to inertial frame and retain only its plane-of-sky component
-        offset_inertial = rot_matrix.T @ offset
-        offset_sky = offset_inertial - np.dot(offset_inertial, e_observer_inertial) * e_observer_inertial
-
-        # Translate into corrections
-        corrections.append(
-            _offset_vector_to_corrections(offset_sky / observer_body_distance, ra, dec)
+        photocenter_offset_inertial = (
+            inertial_to_body_fixed_rotation_matrix.T @ photocenter_offset_body_fixed
+        )
+        photocenter_offset_plane_of_sky = (
+            photocenter_offset_inertial
+            - np.dot(photocenter_offset_inertial, unit_vector_to_observer_inertial)
+            * unit_vector_to_observer_inertial
         )
 
-    return np.array(corrections)
+        # Translate into corrections
+        angular_corrections.append(
+            _offset_vector_to_corrections(
+                photocenter_offset_plane_of_sky / observer_to_observed_body_distance,
+                right_ascension,
+                declination,
+            )
+        )
 
-
-
-
-
-
+    return np.array(angular_corrections)

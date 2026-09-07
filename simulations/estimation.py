@@ -2,6 +2,7 @@ from tudatpy.estimation import estimation_analysis
 import numpy as np
 from tudatpy.estimation.estimation_analysis import EstimationOutput
 import pandas as pd
+from scipy.linalg import block_diag
 from dataclasses import dataclass, asdict
 from postprocessing.helpers import residuals_radec_to_alac, rms, RAD2MAS
 from simulations.outlier_rejection import EstimatorWithOutlierRejection
@@ -85,7 +86,7 @@ class Estimation:
         observation_model_settings = setup.build_observation_models(observation_collection)
 
         mpc_number = self.inputs.mpc_number
-        observation_covariance = astrometry.get_observation_covariance_matrix(mpc_number)
+        observation_covariance = block_diag(*astrometry._get_observation_covariance(mpc_number))
 
         # Perform estimation
         print_('Building estimators...')
@@ -193,4 +194,3 @@ class Estimation:
             astrometry_table=astrometry_table,
             parameter_covariance_over_time=propagated_covariance
         )
-

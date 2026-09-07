@@ -1,10 +1,10 @@
 import logging
 import pickle
 from functools import cache
-from data.gaia import GaiaAsteroids, GaiaAstrometry
+from data.gaia import GaiaAstrometry, gaia_object_catalog, get_state_from_gaia_archive
 from pathlib import Path
 from data.damit import DamitModel
-from data.jpl import load_diameter
+from data.jpl import load_diameter, sbdb_local
 from simulations import EstimationInputs, EstimationResults
 from tudatpy.interface import spice
 import pandas as pd
@@ -13,28 +13,28 @@ from collections import defaultdict
 
 archive_file_path = Path.cwd()/'data'/'SsoObservation'/'gaia_astrometry_archive.parquet'
 kernel_file_path = Path.cwd()/'data'/'ephemerides'/'de440.bsp'
-catalog_file_path = Path.cwd()/'data'/'SsoSource'/'gaia_source.parquet'
+catalog_file_path = Path.cwd()/'data'/'SsoSource'/'gaia_source_archive.parquet'
 
 MAJOR_ORBIT_GROUPS = { # Keyed by major orbit group, values are the minor groups it contains
-    'NEO': ['Atira', 'Aten', 'Amor', 'Apollo'],
+    'NEO': ['IEO', 'ATE', 'AMO', 'APO'],
     'MCA': ['MCA'],
-    'Main-belt': ['IMB','MB','OMB'],
-    'Trojan': ['Trojan'],
-    'Outer Solar System': ['Centaur', 'TNO']
+    'Main-belt': ['IMB','MBA','OMB'],
+    'Trojan': ['TJN'],
+    'Outer Solar System': ['CEN', 'TNO']
 }
 
 
 @cache
-def gaia_catalog() -> GaiaAsteroids:
+def gaia_catalog() -> pd.DataFrame:
     """Gaia catalog with asteroid orbit data, loaded once and cached"""
-    return GaiaAsteroids.load_from_local_archive(catalog_file_path)
+    return gaia_object_catalog(catalog_file_path)
 
 
 @cache
 def gaia_table() -> pd.DataFrame:
     """Table attribute of gaia_catalog, indexed by MPC number and with the major orbit group added, cached"""
     minor_to_major = {minor: major for major, minors in MAJOR_ORBIT_GROUPS.items() for minor in minors}
-    table = gaia_catalog().table.set_index('number_mp')
+    table = gaia_catalog().join(sbdb_local()['class'].rename('orbit_class'))
 
     return table.assign(major_orbit_group=table['orbit_class'].map(minor_to_major))
 
@@ -111,12 +111,12 @@ def collect_estimation_input_objects(
 
         try:
             # Gaia astrometry
-            gaia_astrometry = gaia_astrometry_all.copy_for_mpc(mpc)
+            gaia_astrometry = gaia_astrometry_all.copy()
+            gaia_astrometry.apply_filters(exclude_poor_observations=False, mpc_numbers=mpc)
 
             # Initial state from the Gaia-derived orbit
-            initial_time, initial_state = gaia_catalog().get_state_for_mpc(mpc)
-            initial_state = initial_state + spice.get_body_cartesian_state_at_epoch(
-                'Sun', 'SSB', 'J2000', 'NONE', initial_time # Translate to barycentric
+            initial_time, initial_state = get_state_from_gaia_archive(
+                mpc, catalog_file_path, frame_origin='SSB'
             )
 
             # Diameter from JPL

@@ -19,8 +19,8 @@ def get_asteroids_with_shape_models(scatter=False):
     available_damit_models = find_best_models(min_quality_flag=None, has_size_info=False)
 
     # Get asteroid table of main-belt asteroids with shape models
-    table = gaia_catalog().table
-    main_belt_classes = ['IMB', 'MB', 'OMB']
+    table = gaia_table()
+    main_belt_classes = ['IMB', 'MBA', 'OMB']
     table_main_belt_only = table.loc[table['orbit_class'].isin(main_belt_classes)]
     # table_main_belt_only = pd.merge(left=table_main_belt_only, right=sbdb_local(), how='left', left_on='number_mp', right_on='pdes')
     table_mb_with_shape_models = pd.merge(

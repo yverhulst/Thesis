@@ -2,7 +2,8 @@
 from dataclasses import replace
 import numpy as np
 from analysis.runner import EstimationJob
-from analysis.utils import collect_estimation_input_objects, gaia_catalog
+from analysis.utils import collect_estimation_input_objects, gaia_table
+from tudatpy.astro.element_conversion import cartesian_to_keplerian, j2000_to_eclipj2000
 from tudatpy.constants import ASTRONOMICAL_UNIT
 from matplotlib import pyplot as plt
 from simulations import (EstimationConfig,
@@ -17,11 +18,17 @@ def sample_constrained_orbits(number_per_class: int,
     This randomly selects a sample of asteroids which have the most accurate orbit data in the catalog. Returns
     a list of MPC numbers"""
     # Load in gaia-derived orbit data
-    all_data = gaia_catalog().table
+    all_data = gaia_table().copy()
 
     # Compute orbit accuracy metric
     all_data = all_data.assign(
-        a=lambda x: np.vstack(x['orbital_elements'])[:,0]
+        a=lambda x: x['h_state_vector'].apply(
+            lambda state: cartesian_to_keplerian(
+                np.concatenate((j2000_to_eclipj2000() @ state[:3],
+                                j2000_to_eclipj2000() @ state[3:])),
+                gravitational_parameter=1.32712440042e20,
+            )[0]
+        )
     )
     all_data = all_data.assign(
         sigma_a = lambda x: np.sqrt(
@@ -37,7 +44,7 @@ def sample_constrained_orbits(number_per_class: int,
     rng = np.random.default_rng(42)
 
     for orbit_class, data in all_data.groupby('orbit_class'):
-        if orbit_class == 'unknown':
+        if orbit_class == 'AST':
             continue # Skip asteroids which don't belong in any orbit class
 
         threshold = np.median(data['orbit_accuracy'])

@@ -452,7 +452,7 @@ class EstimationSetup:
 
         gaia_geocentric = True if self.config.gaia_ephemeris is GaiaEphemerisOrigin.EARTH else False
         return self.dynamics.build_system_of_bodies(
-            self.inputs.astrometry.get_gaia_ephemeris(gaia_geocentric),
+            self.inputs.astrometry.get_gaia_ephemeris_settings(gaia_geocentric),
             reference_ephemeris_settings,
             rotation_model_settings,
         )
@@ -535,14 +535,14 @@ class EstimationSetup:
         astrometry = self.inputs.astrometry.copy() # To avoid mutation in inputs
 
         # Filter by epochs
-        astrometry.filter(
+        astrometry.apply_filters(
             epoch_start = self.config.observation_start,
             epoch_end = self.config.observation_end,
         )
 
         # Define bodies that exert gravitational light bending
         if self.config.light_bending_bodies is LightDeflection.NONE:
-            light_bending_bodies = []
+            light_bending_bodies = None
         elif self.config.light_bending_bodies is LightDeflection.SUN_ONLY:
             light_bending_bodies = ['Sun']
         else:
@@ -550,14 +550,17 @@ class EstimationSetup:
                                     'Neptune','Pluto']
 
         mpc_number = self.inputs.mpc_number
-        photocenter_model = (None if self.config.photocenter_model is PhotocenterModel.NONE
-                             else self.config.photocenter_model.name.lower())
-        astrometry.correct_observations(
+        if self.config.photocenter_model is PhotocenterModel.NONE:
+            body_dimensions = None
+        elif self.config.photocenter_model is PhotocenterModel.SPHERICAL:
+            body_dimensions = self.inputs.diameter / 2 if self.inputs.diameter else None
+        else:
+            body_dimensions = self.inputs.semi_axes
+
+        astrometry.apply_corrections(
             bodies = bodies,
             light_deflection_bodies = light_bending_bodies,
-            photocenter_correction_model = photocenter_model,
-            diameters = {mpc_number : self.inputs.diameter} if self.inputs.diameter else None,
-            ellipsoid_semi_axes = {mpc_number : self.inputs.semi_axes} if self.inputs.semi_axes else None,
+            photocenter_body_dimensions = {mpc_number: body_dimensions} if body_dimensions is not None else None,
         )
 
         return astrometry

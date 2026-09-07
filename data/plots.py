@@ -1,20 +1,26 @@
 from matplotlib import pyplot as plt
-from data.gaia import GaiaAsteroids
+from data.gaia import gaia_object_catalog
 from pathlib import Path
 import numpy as np
 from scipy.stats import gaussian_kde
 from postprocessing.plotters import format_plots
 from tudatpy.constants import ASTRONOMICAL_UNIT as au
+from tudatpy.astro.element_conversion import cartesian_to_keplerian, j2000_to_eclipj2000
 
-GAIA_ASTEROID_ARCHIVE = Path(__file__).parent / 'SsoSource'/'gaia_source.parquet'
+GAIA_ASTEROID_ARCHIVE = Path(__file__).parent / 'SsoSource'/'gaia_source_archive.parquet'
 format_plots()
 
 def plot_gaia_orbits_by_uncertainty(fig_save_dir: Path):
     """Plot Gaia asteroid orbits by semi major axis relative uncertainty"""
-    asteroids = GaiaAsteroids.load_from_local_archive(GAIA_ASTEROID_ARCHIVE)
-    asteroid_table = asteroids.table
+    asteroid_table = gaia_object_catalog(GAIA_ASTEROID_ARCHIVE)
     asteroid_table = asteroid_table.assign(
-        a=lambda x: np.vstack(x['orbital_elements'])[:, 0])
+        a=lambda x: x['h_state_vector'].apply(
+            lambda state: cartesian_to_keplerian(
+                np.concatenate((j2000_to_eclipj2000() @ state[:3],
+                                j2000_to_eclipj2000() @ state[3:])),
+                gravitational_parameter=1.32712440042e20,
+            )[0]
+        ))
     asteroid_table = asteroid_table.assign(
         sigma_a=lambda x: np.sqrt(
             np.vstack(x['orbital_elements_var_covar_matrix'])[::6, 0])).dropna()

@@ -11,63 +11,137 @@ from tudatpy.constants import ASTRONOMICAL_UNIT,JULIAN_DAY
 from tudatpy.dynamics.environment_setup import ephemeris
 from scipy.linalg import block_diag
 from scipy.constants import arcsec
-from data.corrections.photocenter_correction import \
-    photocenter_corrections_from_observations, photocenter_corrections_from_observations_ellipsoidal
-from data.corrections.light_deflection_correction import relativistic_light_deflection_from_observations
+from data.corrections import (light_deflection_correction_angular_observations,
+                              photocenter_correction_angular_observations)
+from warnings import warn
+from tudatpy.interface import spice
 import copy
 from pathlib import Path
-from tudatpy.astro.element_conversion import j2000_to_eclipj2000, cartesian_to_keplerian
+from tudatpy.astro.element_conversion import j2000_to_eclipj2000
 import ast
 from collections.abc import Iterable
 
 # Constants
 _J2010 = 2455197.5  # Reference time J2010.0 in Julian days
 _TIME_SCALE_CORRECTION = 1 - 1.550519768e-8 # See e.g. Klioner (2003)
-_ASTROMETRY_TABLE_COLUMNS = ['epoch', 'ra', 'dec', 'number_mp', 'transit_id', 'position_angle_scan', 'denomination',
-                   'ra_error_systematic', 'dec_error_systematic', 'ra_dec_correlation_systematic',
-                   'ra_error_random', 'dec_error_random', 'ra_dec_correlation_random',
-                   'x_gaia', 'y_gaia', 'z_gaia', 'vx_gaia', 'vy_gaia', 'vz_gaia',
-                   'x_gaia_geocentric', 'y_gaia_geocentric', 'z_gaia_geocentric',
-                   'vx_gaia_geocentric', 'vy_gaia_geocentric', 'vz_gaia_geocentric']
-_ASTEROID_TABLE_COLUMNS = [
-    'number_mp', # MPC number
-    'epoch_state_vector', # Epoch in TCB
-    'orbital_elements_var_covar_matrix', # Cov. matrix of heliocentric orbital elements as (a, e, i, node, peri, M)
-    'h_state_vector',
-    'h_state_vector_var_covar_matrix'
-]
-
-_CORRECTION_COLUMNS = ['photocenter_corr_ra', 'photocenter_corr_dec',
-                       'light_deflection_corr_ra', 'light_deflection_corr_dec']
 _STATE_SCALING_FACTOR = 1.0000000051686297 # account for Gaia FPR state vector inconsistency (see Gaia Collaboration 2023)
-_ASTROMETRY_CATALOG = 'gaiafpr.sso_observation' # Latest Gaia data release
+_ASTROMETRY_CATALOG = 'gaiafpr.sso_observation' # Latest Gaia data release as of sep. 2026
 _ASTEROID_CATALOG = 'gaiafpr.sso_source'
 
 
+def _check_for_missing_entries(
+        table: pd.DataFrame,
+        requested_mpc_numbers: Iterable[int],):
+    """Check if there are any missing entries in the retrieved astrometry table and warn. If empty, raise error."""
+    if table.empty:
+        raise RuntimeError(f'No observations found for {requested_mpc_numbers}')
+
+    missing_entries = np.setxor1d(
+        np.unique(table['number_mp']),
+        np.array(requested_mpc_numbers)
+    )
+    if len(missing_entries) > 0:
+        warn(f'No data found for {missing_entries}')
+
+def _as_iterable(data) -> Iterable:
+    """Make sure scalars are iterable"""
+    return [data] if np.isscalar(data) else data
+
+
+def _generate_parquet(archive_dir: Path | str,
+                      dir_to_save: Path | str,
+                      csv_prefix: str,
+                      parquet_name: str,
+                      literal_array_columns: list | None = None) -> None:
+    """Concatenate the 20 numbered Gaia archive CSV files into a single .parquet file."""
+    print('Loading archive from CSV files\n')
+
+    chunks = []
+
+    for i in range(20):
+        print(f'Loading file number {i}/19...')
+        csv_file = Path(archive_dir) / f'{csv_prefix}_{i:02d}.csv'
+        chunks.append(pd.read_csv(csv_file,
+                                  comment='#'))
+
+    table = pd.concat(chunks, ignore_index=True)
+    del chunks
+
+    # Literal lists need to be converted to Python lists
+    str_to_list = lambda entry: ast.literal_eval(entry) if isinstance(entry, str) else None
+    for column in literal_array_columns or []:
+        table[column] = table[column].apply(str_to_list)
+
+    # Sort for faster loading
+    table = table.sort_values('number_mp', ignore_index=True)
+
+    # Save to .parquet
+    table.to_parquet(Path(dir_to_save) / parquet_name, row_group_size=250000)
+
+
+def generate_astrometry_parquet(archive_dir: Path | str,
+                                dir_to_save: Path | str) -> None:
+    """
+    Generate a .parquet file of the Gaia astrometry archive, to be used to retrieve data locally.
+
+    The resulting file is saved as ``gaia_astrometry_archive.parquet`` and can be passed to
+    :meth:`~tudatpy.data.gaia.GaiaAstrometry.load_from_local_archive`.
+
+    Requires all SsoObservation_*.csv files to be stored in the same directory. CSV files can be
+    downloaded from: https://cdn.gea.esac.esa.int/?prefix=Gaia/
+
+    Parameters
+    ----------
+    archive_dir : Path | str
+        Path to the archive directory where the CSV files are stored.
+    dir_to_save : Path | str
+        Directory where the .parquet file should be saved.
+    """
+    _generate_parquet(archive_dir,
+                      dir_to_save,
+                      csv_prefix='SsoObservation',
+                      parquet_name='gaia_astrometry_archive.parquet')
+
+
+def generate_asteroid_parquet(archive_dir: Path | str,
+                              dir_to_save: Path | str) -> None:
+    """
+    Generate a .parquet file of the Gaia asteroid archive, to be used to retrieve data locally.
+
+    The resulting file is saved as ``gaia_source_archive.parquet`` and can be passed to
+    :func:`~tudatpy.data.gaia.gaia_object_catalog`.
+
+    Requires all SsoSource_*.csv files to be stored in the same directory. CSV files can be
+    downloaded from: https://cdn.gea.esac.esa.int/?prefix=Gaia/
+
+    Parameters
+    ----------
+    archive_dir : Path | str
+        Path to the archive directory where the CSV files are stored.
+    dir_to_save : Path | str
+        Directory where the .parquet file should be saved.
+    """
+    _generate_parquet(archive_dir,
+                      dir_to_save,
+                      csv_prefix='SsoSource',
+                      parquet_name='gaia_source_archive.parquet',
+                      literal_array_columns=['orbital_elements_var_covar_matrix',
+                            'h_state_vector', 'h_state_vector_var_covar_matrix'])
+
+
 class GaiaAstrometry:
-    """Handles retrieval and processing of Gaia solar-system astrometry."""
+    """The class acts as a container for all Gaia astrometric observations and its metadata. It takes care of
+    retrieval, filtering/correcting of observations, applying weights and conversion to a tudat-compatible format."""
     def __init__(self,
                  observations_and_metadata: pd.DataFrame) -> None:
         """Create an empty GaiaAstrometry object.
 
-        Usually the GaiaAstrometry class is instantiated via the classmethods .load_from_astroquery or
-        .load_from_local_archive
+        Usually the GaiaAstrometry class is instantiated via the classmethods:
+        :meth:`~tudatpy.data.gaia.GaiaAstrometry.load_from_astroquery` or
+        :meth:`~tudatpy.data.gaia.GaiaAstrometry.load_from_local_archive`.
         """
         self._table = observations_and_metadata
-        self._corrected = False
-        self._filtered = False
-
-    @property
-    def is_corrected(self) -> bool:
-        """Boolean flag indicating if the astrometry in this instance has been corrected for relativity
-        and/or the photocenter offset"""
-        return self._corrected
-
-
-    @property
-    def is_filtered(self) -> bool:
-        """Boolean flag indicating if the astrometry in this instance has been filtered by epochs or not."""
-        return self._filtered
+        self._corrected = False # Flag to prevent apply_corrections from being called twice
 
 
     @property
@@ -76,108 +150,67 @@ class GaiaAstrometry:
         return self._table.copy()
 
 
-    def table_for_mpc(self, mpc_number: int)-> pd.DataFrame:
-        """Return a copy of the observations and metadata filtered for one asteroid by MPC number"""
-        if mpc_number not in self.mpc_numbers:
-            raise ValueError(f'Observations requested for {mpc_number}, but no observations were found')
-
-        return self.table.query('number_mp == @mpc_number').reset_index(drop=True)
-
-
     @property
-    def mpc_numbers(self) -> np.ndarray:
+    def mpc_numbers_in_table(self) -> np.ndarray:
         """Array of asteroid MPC numbers that have data in the astrometry table."""
         return pd.unique(self._table['number_mp'])
 
 
     def copy(self) -> "GaiaAstrometry":
-        """Get a copy of the GaiaAstrometry object.
+        """Get a copy of the ``GaiaAstrometry`` object.
 
         Returns
         -------
         GaiaAstrometry
-            Deep copy of the current GaiaAstrometry object.
+            Deep copy of the current ``GaiaAstrometry`` object.
         """
         return copy.deepcopy(self)
 
-
-    def copy_for_mpc(self,
-                     mpc_numbers: int | Iterable) -> "GaiaAstrometry":
-        """Return a copy of the astrometry object for a selection of asteroids.
-
-        Useful to get the astrometry for just one asteroid in the retrieved data.
-
-        Parameters
-        ----------
-        mpc_numbers : int | Iterable
-            MPC numbers to keep in the copy.
-
-        Returns
-        -------
-        GaiaAstrometry
-            Copy containing only data for the given mpc_numbers.
+    def _table_for_single_object(self,
+                                 mpc_number: int)-> pd.DataFrame:
         """
-        if not isinstance(mpc_numbers, Iterable):
-            mpc_numbers = [mpc_numbers]
-
-        if any(m not in self.mpc_numbers for m in mpc_numbers):
-            raise ValueError('Requested MPC numbers are not in loaded observation table')
-
-        new = self.copy()
-        new._table = new._table.query('number_mp in @mpc_numbers').reset_index(drop=True)
-
-        return new
-
-    def get_observation_covariance_matrix(self,
-                                          mpc_number: int) -> np.ndarray:
+        Retrieve the astrometry table for a single object, queried by MPC number.
         """
-        From the retrieved astrometry, build the observation covariance matrix for one asteroid.
+        return self._table[self._table['number_mp'] == mpc_number].reset_index(drop=True)
 
-        This matrix is also passed to the observationCollection upon calling to_observation_collection().
 
-        Parameters
-        ----------
-        mpc_number : int
-            MPC Number of asteroid to obtain covariance for
-
-        Returns
-        -------
-        np.ndarray
-            Observation covariance matrix
+    def _get_observation_covariance(self,
+                                    mpc_number: int) -> list:
         """
-        table = self.table_for_mpc(mpc_number)
+        Build observation covariance matrix for one asteroid. Returns a list of blocks that represent the covariance
+        over single transits, in the same order as  the observations
+        """
+        table = self._table_for_single_object(mpc_number)
 
-        to_cov = lambda ra, dec, corr: np.array([[ra**2, ra*dec*corr], [ra*dec*corr, dec**2]])
+        components_to_matrix = lambda ra, dec, corr: np.array([[ra**2, ra*dec*corr], [ra*dec*corr, dec**2]])
         observation_covariance_matrix = []
 
         # Transit ID must be increasing with epoch to build a matrix consistent with the observations:
         if not table['transit_id'].is_monotonic_increasing:
             raise RuntimeError('Error while building observation covariance matrix: possible broken observation entries')
 
-        for transit_id, transit_obs in table.groupby('transit_id', sort=False):
+        for transit_id, transit_rows in table.groupby('transit_id', sort=False):
 
-            transit_length = len(transit_obs)
+            transit_length = len(transit_rows)
 
             # Sigma's and correlation for current transit:
-            uncertainty_random = transit_obs[['ra_error_random', 'dec_error_random', 'ra_dec_correlation_random']]
-            uncertainty_sys = transit_obs[['ra_error_systematic', 'dec_error_systematic', 'ra_dec_correlation_systematic']]
+            uncertainty_random = transit_rows[['ra_error_random', 'dec_error_random', 'ra_dec_correlation_random']]
+            uncertainty_systematic = transit_rows[['ra_error_systematic', 'dec_error_systematic', 'ra_dec_correlation_systematic']]
 
             # Random and systematic components of covariance for current transit
-            covariance_random = block_diag(*[to_cov(ra, dec, corr) for ra, dec, corr in uncertainty_random.to_numpy()])
-            covariance_sys_sub = to_cov(*uncertainty_sys.iloc[0]) # Systematic component is constant over transit
-            covariance_sys = np.tile(covariance_sys_sub, (transit_length, transit_length))
+            covariance_random = block_diag(
+                *[components_to_matrix(ra, dec, corr) for ra, dec, corr in uncertainty_random.to_numpy()])
+            covariance_systematic_submatrix = components_to_matrix(*uncertainty_systematic.iloc[0]) # Systematic component is constant over transit
+            covariance_systematic = np.tile(covariance_systematic_submatrix, (transit_length, transit_length))
 
-            observation_covariance_matrix.append(covariance_random + covariance_sys)
-
-        # Combine individual transits into one block diagonal matrix, with blocks being the transits.
-        observation_covariance_matrix = block_diag(*observation_covariance_matrix)
+            observation_covariance_matrix.append(covariance_random + covariance_systematic)
 
         return observation_covariance_matrix
 
 
     def to_observation_collection(self,
                  bodies: SystemOfBodies) -> observations.ObservationCollection:
-        """Collect all Gaia observations into an ObservationCollection and apply the
+        """Collect all Gaia observations into an :class:`~tudatpy.estimation.observations.ObservationCollection` and apply the
         observation weights according to the Gaia weighting scheme. Any filtering or corrections must be done before
         constructing the observation collection.
 
@@ -185,13 +218,13 @@ class GaiaAstrometry:
         ----------
         bodies : SystemOfBodies
             The SystemOfBodies object. Must have the object 'Gaia' loaded along with its
-            ephemeris, retrieved from get_gaia_ephemeris.
+            ephemeris, retrieved from :meth:`~tudatpy.data.gaia.GaiaAstrometry.get_gaia_ephemeris_settings`.
 
         Returns
         -------
         ObservationCollection
             Tudat ObservationCollection containing observations of all asteroids organized in SingleObservationSets
-                by link-ends. Asteroids are named by their MPC number.
+            by link-ends. Asteroids are named by their MPC number.
         """
         # Check if Gaia is in bodies
         if not bodies.does_body_exist('Gaia') or bodies.get('Gaia').ephemeris is None:
@@ -201,7 +234,7 @@ class GaiaAstrometry:
         force_symmetric = lambda mat: (mat + mat.T) / 2
 
         observation_set_list = []
-        for mpc_number in self.mpc_numbers:
+        for mpc_number in self.mpc_numbers_in_table:
 
             # Add asteroids to bodies
             if not bodies.does_body_exist(str(mpc_number)):
@@ -214,9 +247,9 @@ class GaiaAstrometry:
        #     link_definition = links.link_definition(link_ends)
 
             # Get the data for current asteroid
-            temp = self.table_for_mpc(mpc_number)
-            observation_angles = temp.loc[:, ['ra', 'dec']].to_numpy()
-            observation_times = temp['epoch'].to_numpy()
+            table_for_object = self._table_for_single_object(mpc_number)
+            observation_angles = table_for_object.loc[:, ['ra', 'dec']].to_numpy()
+            observation_times = table_for_object['epoch'].to_numpy()
 
             observation_set = observations.create_single_observation_set(
                 model_settings.angular_position_type,
@@ -226,10 +259,14 @@ class GaiaAstrometry:
                 links.receiver
             )
 
-            measurement_covariance_matrix = self.get_observation_covariance_matrix(mpc_number)
-            weight_matrix = np.linalg.inv(measurement_covariance_matrix)
+            observation_covariance_matrices = self._get_observation_covariance(mpc_number)
+            weight_matrices = [
+                force_symmetric(np.linalg.inv(block))
+                for block in observation_covariance_matrices
+            ]
+            weight_matrix = block_diag(*weight_matrices) # Concatenate transit-components into one matrix over all observations
 
-            observation_set.set_full_weight_matrix(force_symmetric(weight_matrix))
+            observation_set.set_full_weight_matrix(weight_matrix)
 
             # Add SingleObservationSet to list
             observation_set_list.append(observation_set)
@@ -240,92 +277,82 @@ class GaiaAstrometry:
 
         return observation_collection
 
-    def correct_observations(self,
-                             bodies: SystemOfBodies,
-                             light_deflection_bodies: Iterable | None = ('Sun',),
-                             photocenter_correction_model: str | None = None,
-                             diameters: dict | None = None,
-                             ellipsoid_semi_axes: dict | None = None,) -> None:
-        """Apply photocenter and/or light-deflection corrections to the observations.
+    def apply_corrections(self,
+                          bodies: SystemOfBodies,
+                          light_deflection_bodies: Iterable | None = ('Sun',),
+                          photocenter_body_dimensions: dict | None = None) -> None:
+        """
+        Apply photocenter and/or light-deflection corrections to the observations.
 
-        To apply light deflection and photocenter corrections, the bodies object must have an ephemeris loaded for
-        Gaia, planetary bodies involved in light deflection, the Sun, and the asteroid itself (e.g. from an initial guess
-        or JPL Horizons). In addition, to use the ellipsoidal photocenter model variant, a rotation model must be loaded
-        for the asteroid, where the body-fixed frame must be the principal axis frame with x,y,z aligned with the semi-
-        axes a, b and c.
+        Apply photocenter and/or light-deflection corrections to the observations. Calls the functions
+        :func:`~tudatpy.estimation.observations.observation_corrections.photocenter_correction.photocenter_correction_angular_observations`
+        and :func:`~tudatpy.estimation.observations.observation_corrections.light_deflection_correction.light_deflection_correction_angular_observations`.
 
-        After corrections are applied, they are stored on the table property for inspection and post-processing.
+        To apply corrections, the following must be loaded into the environment (SystemOfBodies):
+
+        * Reference ephemeris of each of the objects for which astrometry exists on this instance, covering at least
+          the entire span of observations (typically july 2014 - january 2020, for Gaia FPR and DR4);
+        * Ephemeris of Gaia, retrieved from :meth:`~tudatpy.data.gaia.GaiaAstrometry.get_gaia_ephemeris_settings`;
+        * Ephemeris of the Sun (for the photocenter correction);
+        * Ephemeris of each body in ``light_deflection_bodies``;
+        * Rotational model of each object for which the ellipsoid photocenter correction is used. The body-fixed frame
+          must be aligned with the principal axis frame as specified in
+          :func:`~tudatpy.estimation.observations.observation_corrections.photocenter_correction.photocenter_correction_angular_observations`;
+
+        After corrections are applied, they are stored on the table property for inspection and post-processing. Photocenter
+        corrections are stored on ``photocenter_corr_ra`` and ``photocenter_corr_dec``, light-deflection corrections
+        are stored on ``light_deflection_corr_ra`` and ``light_deflection_corr_dec``.
 
         Parameters
         ----------
         bodies : SystemOfBodies
-            Bodies object which contains (rotational) ephemerides of the asteroid, Sun, planetary bodies and the observer.
+            The SystemOfBodies object
         light_deflection_bodies : list, optional
-            Names of perturber bodies involved in light bending, by default 'Sun'.
-        photocenter_correction_model : str | None, optional
-            Correction model to use for photocenter-barycenter correction. Options: 'spherical', 'ellipsoidal' or None
-            to skip the corrections. If 'spherical', diameters must be provided, if 'ellipsoidal' semi-axes must be provided.
-        diameters : dict, optional
-            Diameters of the asteroids as dict with keys the MPC numbers and values the diameters in meter.
-        ellipsoid_semi_axes : dict, optional
-            Ellipsoid semi-axes as dict with keys the MPC numbers and values the semi-axes in meter.
+            Names of perturber bodies involved in light bending. If None, no correction is applied. By default, 'Sun'.
+        photocenter_body_dimensions : dict, optional
+            Dimensions of bodies (in m) for which photocenter correction must be applied, keyed by MPC number. If the
+            dimension is scalar, the body is assumed spherical with a radius equal to the input. If the dimension is an
+            array of 3 floats as ``[a, b, c]``, it is assumed to be an ellipsoid with semi-axes a, b, and c. If None,
+            no correction is applied.
         """
-        # Input validation
-        if photocenter_correction_model == 'spherical' and diameters is None:
-            raise ValueError('Spherical photocenter model was chosen but diameters are empty')
-
-        if photocenter_correction_model == 'ellipsoidal' and ellipsoid_semi_axes is None:
-            raise ValueError('Ellipsoidal photocenter model was chosen but semi-axes are empty')
-
-        # Guard to protect against correcting more than once
-        if self.is_corrected:
+        if self._corrected:
             raise RuntimeError('correct_observations cannot be called more than once on the same instance')
 
-        # Apply corrections to all asteroid data currently loaded
-        photocenter_columns = ['photocenter_corr_ra', 'photocenter_corr_dec']
-        light_deflection_columns = ['light_deflection_corr_ra', 'light_deflection_corr_dec']
+        for mpc_number in self.mpc_numbers_in_table:
+            observation_mask = self._table['number_mp'] == mpc_number
+            observations_array = self._table.loc[observation_mask, ['epoch', 'ra', 'dec']].to_numpy()
 
-        for mpc_number in self.mpc_numbers:
+            # Photocenter corrections
+            if photocenter_body_dimensions is not None:
+                photocenter_corrections = photocenter_correction_angular_observations(
+                    observations=observations_array,
+                    body_dimensions=photocenter_body_dimensions[mpc_number],
+                    bodies=bodies,
+                    body_name=str(mpc_number),
+                    observer_body_name='Gaia',
+                )
+            else:
+                photocenter_corrections = np.zeros((len(observations_array),2))
 
-            mask = self.table['number_mp'] == mpc_number
-            observations_array = self.table.loc[mask, ['epoch', 'ra', 'dec']].to_numpy()
-
-            # Photocenter
-            if photocenter_correction_model:
-                if photocenter_correction_model.lower() == 'spherical':
-                    photocenter_corrections = photocenter_corrections_from_observations(
-                        observations=observations_array,
-                        diameter=diameters[mpc_number],
-                        bodies=bodies,
-                        body_name=str(mpc_number),
-                        observer_body_name='Gaia'
-                    )
-                elif photocenter_correction_model.lower() == 'ellipsoidal':
-                    photocenter_corrections = photocenter_corrections_from_observations_ellipsoidal(
-                        observations=observations_array,
-                        semi_axes=ellipsoid_semi_axes[mpc_number],
-                        bodies=bodies,
-                        body_name=str(mpc_number),
-                        observer_body_name='Gaia'
-                    )
-                else:
-                    raise ValueError('Photocenter correction model not recognized. Options are: "spherical", "ellipsoidal" or None')
-
-                self._table.loc[mask, photocenter_columns] = photocenter_corrections
-                self._table.loc[mask, ['ra', 'dec']] += photocenter_corrections
-
-            # Apply light-bending corrections
-            if light_deflection_bodies:
-
-                light_bending_corrections = relativistic_light_deflection_from_observations(
+            # Light-bending
+            if light_deflection_bodies is not None:
+                light_bending_corrections = light_deflection_correction_angular_observations(
                     observations=observations_array,
                     bodies=bodies,
                     body_name=str(mpc_number),
                     observer_body_name='Gaia',
-                    perturbing_bodies_list=list(light_deflection_bodies),
+                    perturbing_bodies_list=light_deflection_bodies,
                 )
-                self._table.loc[mask, light_deflection_columns] = light_bending_corrections
-                self._table.loc[mask, ['ra', 'dec']] += light_bending_corrections
+            else:
+                light_bending_corrections = np.zeros((len(observations_array),2))
+
+            self._table.loc[observation_mask, ['ra', 'dec']] += (photocenter_corrections + light_bending_corrections)
+
+            # Store corrections on table
+            self._table.loc[
+                observation_mask, ['photocenter_corr_ra', 'photocenter_corr_dec']] = photocenter_corrections
+            self._table.loc[observation_mask, ['light_deflection_corr_ra', 'light_deflection_corr_dec']] = light_bending_corrections
+
 
         # Wrap RA
         self._table['ra'] = (self._table['ra'] + np.pi) % (2 * np.pi) - np.pi
@@ -338,15 +365,19 @@ class GaiaAstrometry:
                              username: str | None = None,
                              password: str | None = None) -> "GaiaAstrometry":
 
-        """Retrieve the astrometric observations through astroquery.
+        """
+        Retrieve the astrometric observations through astroquery.
 
-        Requires an internet connection. Login to the Gaia archive website is optional.
-        Observations and metadata are stored on the table attribute.
+        Requires an internet connection. Login to the Gaia archive website is optional. Note this method of loading the
+        data may be slow or unreliable. For loading large batches of data, it is recommended to use
+        :meth:`~tudatpy.data.gaia.GaiaAstrometry.load_from_local_archive` instead.
+
+        Observations and metadata are stored on the :meth:`~tudatpy.data.gaia.GaiaAstrometry.table` attribute.
 
         Parameters
         ----------
-        mpc_numbers : int | Iterable[int]
-            MPC numbers of the asteroids to retrieve data for.
+        mpc_numbers : int | list[int]
+            List of asteroid MPC numbers to retrieve data for.
         username : str, optional
             Username for the Gaia archives, by default None.
         password : str, optional
@@ -355,16 +386,14 @@ class GaiaAstrometry:
         Returns
         -------
         GaiaAstrometry
-            A GaiaAstrometry object with observations loaded
+            A ``GaiaAstrometry`` object with observations loaded
         """
         from astroquery.gaia import Gaia # late import because it tends to be slow
 
-        if not isinstance(mpc_numbers, Iterable):
-            mpc_numbers = [mpc_numbers]
+        mpc_numbers = _as_iterable(mpc_numbers)
 
         # Define query to database
         query_mpc_numbers = ", ".join(str(mpc_number) for mpc_number in mpc_numbers)
-        query_columns = ', '.join(_ASTROMETRY_TABLE_COLUMNS)
 
         login_provided = username and password
 
@@ -373,11 +402,9 @@ class GaiaAstrometry:
 
         try:
             query = f"""
-            SELECT {query_columns}
+            SELECT *
             FROM {_ASTROMETRY_CATALOG}
             WHERE number_mp IN ({query_mpc_numbers}) 
-            AND astrometric_outcome_ccd = 1
-            AND astrometric_outcome_transit = 1
             """
             job = Gaia.launch_job_async(query)
             table = job.get_results()
@@ -386,102 +413,58 @@ class GaiaAstrometry:
             raise RuntimeError(f'Error while retrieving astrometric observations: \n{err}') from err
 
         table = table.to_pandas() # Convert astropy table to dataframe
-        if table.empty:
-            raise LookupError(f'No observations found for mpc numbers {mpc_numbers}')
+        _check_for_missing_entries(table, mpc_numbers)
 
-        # Convert units and reset index
-        table = cls._convert_units(table)
-        table = table.sort_values(by=['number_mp', 'epoch']).reset_index(drop=True)
+        # Convert to tudat-format
+        prepared_table = cls._prepare_table(table)
 
-        return cls(table)
+        return cls(
+            prepared_table
+        )
 
 
     @classmethod
     def load_from_local_archive(cls,
                                 archive_file_path: str | Path,
                                 mpc_numbers: int | Iterable[int],) -> "GaiaAstrometry":
-        """Retrieve astrometry locally from a .parquet file (generated by generate_parquet).
+        """
+        Retrieve astrometry locally from a .parquet file (generated by :func:`~tudatpy.data.gaia.generate_astrometry_parquet`).
 
-        Mirrors load_from_astroquery. This method of loading data can be faster when loading a lot of data or when the Gaia
-        archive connection is slow.
+        Mirrors :meth:`~tudatpy.data.gaia.GaiaAstrometry.load_from_astroquery`. This method of loading data is typically
+        much faster, at a small one-time cost of generating parquet files.
 
         Parameters
         ----------
-        mpc_numbers : tuple[int] | list[int]
-            List of asteroid MPC numbers to retrieve data for.
         archive_file_path : str | Path
             Path to the .parquet file.
+        mpc_numbers : int | list[int]
+            List of asteroid MPC numbers to retrieve data for.
 
         Returns
         -------
         GaiaAstrometry
-            A GaiaAstrometry object with observations loaded
+            A ``GaiaAstrometry`` object with observations loaded
         """
-        if not isinstance(mpc_numbers, Iterable):
-            mpc_numbers = [mpc_numbers]
+        mpc_numbers = _as_iterable(mpc_numbers)
 
         # Read from parquet
-        filters = [
-            ('number_mp', 'in', mpc_numbers),
-            ('astrometric_outcome_ccd', '==', 1),
-            ('astrometric_outcome_transit', '==', 1),
-        ]
-        table = pd.read_parquet(archive_file_path, filters=filters)
+        table = pd.read_parquet(archive_file_path, filters=[('number_mp', 'in', mpc_numbers)])
+        _check_for_missing_entries(table, mpc_numbers)
 
-        if table.empty:
-            raise LookupError(f'No observations found for mpc numbers {mpc_numbers}')
+        # convert to tudat-format
+        prepared_table = cls._prepare_table(table)
 
-        table = table[_ASTROMETRY_TABLE_COLUMNS]
-
-        # Convert units and save
-        table = cls._convert_units(table)
-        table = table.sort_values(by=['number_mp', 'epoch']).reset_index(drop=True)
-
-        return cls(table)
+        return cls(
+            prepared_table
+        )
 
 
     @staticmethod
-    def generate_parquet(archive_dir: Path | str,
-                         dir_to_save: Path | str) -> None:
-        """Generate a .parquet file of the Gaia archive, to be used to retrieve data locally.
-
-        Requires all .csv files to be stored in the same directory. CSV files can be
-        downloaded from: https://cdn.gea.esac.esa.int/?prefix=Gaia/
-
-        Parameters
-        ----------
-        archive_dir : Path | str
-            Path to the archive directory where the CSV files are stored.
-        dir_to_save : Path | str
-            Directory where the .parquet file should be saved.
-        """
-        print('Loading archive from CSV files\n')
-
-        table = pd.DataFrame()
-
-        for i in range(20):
-            print(f'Loading file number {i}/19...')
-            # Get current file path
-            file_number = str(i) if i >= 10 else '0' + str(i)
-            file_name = 'SsoObservation_' + file_number + '.csv'
-            csv_file = Path(archive_dir) / file_name
-            # Concatenate into one dataframe
-            table_chunk = pd.read_csv(csv_file,
-                                      comment='#')
-            table = pd.concat([table, table_chunk], ignore_index=True)
-
-        # Save to parquet
-        table.to_parquet(Path(dir_to_save) / 'gaia_astrometry_archive.parquet')
-
-    @staticmethod
-    def _convert_units(table: pd.DataFrame) -> pd.DataFrame:
+    def _prepare_table(table: pd.DataFrame) -> pd.DataFrame:
         """Convert raw table values into a tudat-compatible format."""
-        # Convert epoch to seconds since J2000
-        func = lambda jd: julian_day_to_seconds_since_epoch(jd + _J2010)
-        table['epoch'] = table['epoch'].apply(func)
-
-        # Convert TCB to TDB epoch
-        table['epoch'] = table['epoch'].apply(TCB_to_TDB)
+        # Convert Gaia TCB to tudat TDB epoch
+        gaia_to_tudat_epoch = lambda jd: TCB_to_TDB(julian_day_to_seconds_since_epoch(jd + _J2010))
+        table['epoch'] = table['epoch'].apply(gaia_to_tudat_epoch)
 
         # Convert angles to rad
         table['ra'] = (np.deg2rad(table['ra']) + np.pi) % (2 * np.pi) - np.pi
@@ -496,69 +479,93 @@ class GaiaAstrometry:
         table['ra_error_systematic'] /= np.cos(table['dec'])
 
         # Convert Gaia state vectors to SI, apply correction to position vectors due to time scale change
-        pos_names = ['x_gaia', 'y_gaia', 'z_gaia', 'x_gaia_geocentric', 'y_gaia_geocentric', 'z_gaia_geocentric']
-        table.loc[:, pos_names] *= ASTRONOMICAL_UNIT * _TIME_SCALE_CORRECTION
-        vel_names = ['vx_gaia', 'vy_gaia', 'vz_gaia', 'vx_gaia_geocentric', 'vy_gaia_geocentric',
+        position_labels = ['x_gaia', 'y_gaia', 'z_gaia', 'x_gaia_geocentric', 'y_gaia_geocentric', 'z_gaia_geocentric']
+        table.loc[:, position_labels] *= ASTRONOMICAL_UNIT * _TIME_SCALE_CORRECTION
+        velocity_labels = ['vx_gaia', 'vy_gaia', 'vz_gaia', 'vx_gaia_geocentric', 'vy_gaia_geocentric',
                      'vz_gaia_geocentric']
-        table.loc[:, vel_names] *= ASTRONOMICAL_UNIT / JULIAN_DAY
+        table.loc[:, velocity_labels] *= ASTRONOMICAL_UNIT / JULIAN_DAY
 
-        # Initialize correction columns, filled in by correct_observations
-        table[_CORRECTION_COLUMNS] = 0.0
+        # Sort
+        table = table.sort_values(by=['number_mp', 'epoch']).reset_index(drop=True)
 
         return table
 
 
-    def filter(self,
-               epoch_start: float | DateTime,
-               epoch_end: float | DateTime) -> None:
-        """Filter observations (in-place) by epoch.
+    def apply_filters(self,
+                      exclude_poor_observations: bool = True,
+                      mpc_numbers: int | Iterable[int] | None = None,
+                      epoch_start: float | DateTime | None = None,
+                      epoch_end: float | DateTime | None = None, ) -> None:
+        """
+        Apply filters to the set of observations in-place. This modifies the dataset.
 
         Parameters
         ----------
-        epoch_start : float | DateTime
-            Lower bound for epoch.
-        epoch_end : float | DateTime
-            Upper bound for epoch.
+        exclude_poor_observations : bool
+            Exclude observations which have ``astrometric_outcome_ccd != 1`` or ``astrometric_outcome_transit != 1``.
+            These observations may be affected by one of several issues and can be unreliable. See Gaia documentation
+            for more information.
+        mpc_numbers : int | Iterable[int], optional
+            Retain only objects with these MPC numbers
+        epoch_start : float | DateTime, optional
+            Remove observations before this epoch
+        epoch_end : float | DateTime, optional
+            Remove observations later than this epoch.
         """
+        # Filter observations
+        if exclude_poor_observations:
+            poor_observation_filter = (
+                    (self._table['astrometric_outcome_ccd'] != 1) |
+                    (self._table['astrometric_outcome_transit'] != 1))
+            self._table = self._table[~poor_observation_filter]
+
+        # Filter by epoch
         if isinstance(epoch_start, DateTime):
             epoch_start = epoch_start.epoch()
         if isinstance(epoch_end, DateTime):
             epoch_end = epoch_end.epoch()
 
-        # Find observations in time span
-        epoch_filters = (self._table.epoch >= epoch_start) & (self._table.epoch <= epoch_end)
-        filtered_table = self._table[epoch_filters]
+        if epoch_start is not None:
+            epoch_start_filter = (self._table['epoch'] >= epoch_start)
+            self._table = self._table[epoch_start_filter]
+        if epoch_end is not None:
+            epoch_end_filter = (self._table['epoch'] <= epoch_end)
+            self._table = self._table[epoch_end_filter]
 
-        if filtered_table.empty:
-            raise RuntimeError('No observations left after filtering by epochs')
+        # Filter MPC numbers
+        if mpc_numbers is not None:
+            mpc_numbers = _as_iterable(mpc_numbers)
+            mpc_number_filter = self._table['number_mp'].isin(mpc_numbers)
+            self._table = self._table[mpc_number_filter]
 
-        self._table = filtered_table
-        self._filtered = True
+        if self._table.empty:
+            raise RuntimeError('No observations left after applying filters')
 
 
     def print_summary(self) -> None:
         """Print a summary of the loaded observations."""
         print('GAIA OBSERVATIONS SUMMARY: \n')
-        print(f'Observations loaded for {len(self.mpc_numbers)} object(s):')
+        print(f'Observations loaded for {len(self.mpc_numbers_in_table)} object(s):')
         print('MPC | DENOMINATION | NUMBER OF OBSERVATIONS | FIRST OBSERVATION TIME | LAST OBSERVATION TIME')
 
-        for mpc_number in self.mpc_numbers:
+        for mpc_number in self.mpc_numbers_in_table:
 
-            table = self.table_for_mpc(mpc_number)
-            denom = table['denomination'].iloc[0]
+            table = self._table_for_single_object(mpc_number)
+            object_name = table['denomination'].iloc[0]
             number_of_obs = len(table)
             dt_first = DateTime.from_epoch(table['epoch'].min())
             dt_final = DateTime.from_epoch(table['epoch'].max())
             first_epoch = f'{dt_first.year}/{dt_first.month}/{dt_first.day}'
             last_epoch = f'{dt_final.year}/{dt_final.month}/{dt_final.day}'
 
-            asteroid_data = f'{mpc_number}   {denom}   {number_of_obs}   {first_epoch}   {last_epoch}\n'
+            asteroid_data = f'{mpc_number}   {object_name}   {number_of_obs}   {first_epoch}   {last_epoch}\n'
             print(asteroid_data)
 
 
-    def get_gaia_ephemeris(self,
-                           geocentric: bool = True) -> ephemeris.EphemerisSettings:
-        """Get tabulated ephemeris settings generated from the archived Gaia state vectors.
+    def get_gaia_ephemeris_settings(self,
+                                    geocentric: bool = True) -> ephemeris.EphemerisSettings:
+        """
+        Get tabulated ephemeris settings generated from the archived Gaia state vectors.
 
         Uses all reported state vectors in the loaded astrometry table.
 
@@ -566,11 +573,12 @@ class GaiaAstrometry:
         ----------
         geocentric : bool, optional
             If True, use the geocentric variant of the Gaia state vectors, if false, use the barycentric variant.
-            Recommended, because it reduces the dependency on the adopted planetary ephemeris model, by default True.
+            It is recommended to use the geocentric variant, because it reduces the dependency on the adopted planetary
+            ephemeris model, by default True.
 
         Returns
         -------
-        TabulatedEphemerisSettings
+        EphemerisSettings
             Tabulated ephemeris settings of Gaia.
         """
         # Variable names for the state vector
@@ -579,9 +587,8 @@ class GaiaAstrometry:
             state_vector_labels = [label + '_geocentric' for label in state_vector_labels]
 
         # Create dict of state vectors
-        table = self.table
-        epochs = table['epoch'].to_numpy()
-        states = table[state_vector_labels].to_numpy()
+        epochs = self._table['epoch'].to_numpy()
+        states = self._table[state_vector_labels].to_numpy()
         gaia_state_history = dict(zip(epochs, states))
 
         settings = ephemeris.tabulated(
@@ -592,275 +599,213 @@ class GaiaAstrometry:
         return settings
 
 
-class GaiaAsteroids:
-    """
-    Class that retrieves Gaia-derived asteroid orbits and covariance data, found in the sso_source tables on the Gaia archives
-    """
-    def __init__(self,
-                 asteroid_orbits_and_covariance: pd.DataFrame) -> None:
-        """Create an empty GaiaAsteroids object.
+def _prepare_gaia_asteroid_table(table: pd.DataFrame) -> pd.DataFrame:
+    """Prepare the Gaia asteroid table into a tudat-compatible format"""
+    # Throw away asteroids which have no solution
+    table = table[table['epoch_state_vector'] != 0]
+    assert not table.empty, 'No valid entries in the Gaia Asteroid table'
 
-        Usually, this object is created by the classmethods .load_from_astroquery or .load_from_local_archive.
-        """
-        self._table = asteroid_orbits_and_covariance
+    # Convert TCB epoch to TDB seconds since J2000
+    gaia_to_tudat_epoch = lambda jd: TCB_to_TDB(julian_day_to_seconds_since_epoch(jd + _J2010))
+    table['epoch_state_vector'] = table['epoch_state_vector'].apply(gaia_to_tudat_epoch)
 
-    @property
-    def table(self) -> pd.DataFrame:
-        """Read-only copy of the asteroid data table which contains orbit and covariance data."""
-        return self._table.copy()
+    # Scaling factors
+    length_conversion = ASTRONOMICAL_UNIT * _TIME_SCALE_CORRECTION * _STATE_SCALING_FACTOR  # AU to SI
+    velocity_conversion = ASTRONOMICAL_UNIT * _STATE_SCALING_FACTOR / JULIAN_DAY  # AU/day to SI
 
-    def copy(self) -> 'GaiaAsteroids':
-        """Return a copy of the object itself"""
-        return copy.deepcopy(self)
+    # Upper triangle components to matrix
+    to_matrix = lambda a: np.array(
+        [
+            [a[0], a[1], a[2], a[3], a[4], a[5]],
+            [a[1], a[6], a[7], a[8], a[9], a[10]],
+            [a[2], a[7], a[11], a[12], a[13], a[14]],
+            [a[3], a[8], a[12], a[15], a[16], a[17]],
+            [a[4], a[9], a[13], a[16], a[18], a[19]],
+            [a[5], a[10], a[14], a[17], a[19], a[20]]
+        ]
+    )
 
-    @property
-    def mpc_numbers(self)->np.ndarray:
-        """List of all asteroid MPC numbers for which data is fetched."""
-        return pd.unique(self._table['number_mp'])
+    table['orbital_elements_var_covar_matrix'] = table['orbital_elements_var_covar_matrix'].apply(to_matrix)
+    table['h_state_vector_var_covar_matrix'] = table['h_state_vector_var_covar_matrix'].apply(to_matrix)
 
-    def get_state_for_mpc(self,
-                          mpc_number: int) -> tuple[float, np.ndarray]:
-        """Retrieve the state vector from the table for a single MPC number. State is heliocentric in the J2000 frame.
-        Raises an error if the asteroid is not found in the Gaia source archive.
+    # Convert orbital element covariance
+    a_scaling = np.identity(6)
+    a_scaling[0, 0] = length_conversion  # SMA from AU -> m, rest are unitless
+    scale_covariance_orbit_elements = lambda x: a_scaling @ x @ a_scaling
+    table['orbital_elements_var_covar_matrix'] = table['orbital_elements_var_covar_matrix'].apply(
+        scale_covariance_orbit_elements)
 
-        Parameters
-        ----------
-        mpc_number : int
-            MPC number of asteroid to retrieve state for
+    # Convert state vector elements
+    scale_state = lambda x: np.concatenate((length_conversion * x[:3], velocity_conversion * x[3:]))
+    table['h_state_vector'] = table['h_state_vector'].apply(scale_state)
 
-        Returns
-        -------
-        float
-            Epoch of the state vector in sec since J2000.
-        np.ndarray
-            State vector (heliocentric J2000).
-        """
-        if mpc_number not in self.mpc_numbers:
-            raise LookupError(f'State requested for {mpc_number}, but no asteroid data found in fetched archive')
+    # Convert cartesian covariance
+    state_vector_scaling = np.diag((length_conversion, length_conversion, length_conversion,
+                                    velocity_conversion, velocity_conversion, velocity_conversion))
+    scale_covariance_cartesian = lambda x: state_vector_scaling @ x @ state_vector_scaling
+    table['h_state_vector_var_covar_matrix'] = table['h_state_vector_var_covar_matrix'].apply(
+        scale_covariance_cartesian)
 
-        asteroid_data = self.table.query('number_mp == @mpc_number').iloc[0]
-        return asteroid_data.epoch_state_vector, asteroid_data.h_state_vector
+    # Sort and apply indexing
+    table = table.sort_values(by='number_mp').set_index('number_mp', drop=False)
 
-    @classmethod
-    def load_from_astroquery(cls,
-                             mpc_numbers: int | Iterable | None = None) -> "GaiaAsteroids":
-        """Retrieve Gaia-derived asteroid data from astroquery. Requires an internet connection. Note this method of
-        loading the data may be slow or unreliable. For frequent use, it is recommended to use load_from_local_archive
-        instead.
+    return table
 
-        Parameters
-        ----------
-        mpc_numbers : int | Iterable | None
-            MPC numbers of asteroids to retrieve data for. If None, the complete archive of Gaia-derived orbits
-            is retrieved. This may take up several minutes.
 
-        Returns
-        -------
-        GaiaAsteroids
-            Instance with data loaded from astroquery.
-        """
+def _get_asteroid_table_row(mpc_number: int,
+                            archive_file_path: Path | str | None = None) -> pd.DataFrame:
+    """Retrieve and prepare Gaia-derived data for one asteroid (one row in the full table)"""
+    # Load from the .parquet
+    if archive_file_path is not None:
+        table = pd.read_parquet(archive_file_path, filters=[('number_mp', 'in', [mpc_number])])
+
+    # Load from astroquery
+    else:
         from astroquery.gaia import Gaia  # late import because it tends to be slow
 
-        if not isinstance(mpc_numbers, Iterable):
-            mpc_numbers = [mpc_numbers]
+        query = f"SELECT * FROM {_ASTEROID_CATALOG} WHERE number_mp = {mpc_number}"
 
-        # Set up query to DB
-        query_columns = ', '.join(_ASTEROID_TABLE_COLUMNS)
-        query_mpc_numbers = ', '.join([str(mpc) for mpc in mpc_numbers])
-        query = f"SELECT {query_columns} FROM {_ASTEROID_CATALOG} WHERE number_mp IN ({query_mpc_numbers})"
-
-        # Retrieve from astroquery
         try:
             job = Gaia.launch_job_async(query)
             table = job.get_results()
-
         except Exception as e:
             raise RuntimeError('Error while querying Gaia archives') from e
 
         table = table.to_pandas()
-        if table.empty:
-            raise LookupError(f'No asteroid data could be found for {mpc_numbers}')
 
-        table = table[table['epoch_state_vector'] != 0] # Filter entries with missing data
-        table = cls._convert_units(table)
-        table = cls._add_orbital_elements(table)
-        table = cls._add_orbit_class(table)
-        table = table.sort_values(by='number_mp').reset_index(drop=True)
+    if table.empty:
+        raise LookupError(f'No Gaia-derived asteroid data could be found for {mpc_number}')
 
-        return cls(table)
+    return _prepare_gaia_asteroid_table(table)
 
-    @classmethod
-    def load_from_local_archive(cls,
-                                archive_file_path: Path | str,
-                                mpc_numbers: int | Iterable | None = None) -> "GaiaAsteroids":
-        """Retrieve orbit data locally from a .parquet file of the Gaia archive.
 
-        Parameters
-        ----------
-        archive_file_path : Path | str
-            Path to the archive .parquet file.
-        mpc_numbers : int | list | tuple, optional
-            MPC numbers of asteroids to retrieve orbits for. If None, the complete archive of Gaia-derived orbits
-            is retrieved.
+def get_state_from_gaia_archive(
+        mpc_number: int,
+        archive_file_path: Path | str | None = None,
+        frame_origin: str = 'Sun',
+        frame_orientation: str = 'J2000') -> tuple[float, np.ndarray]:
+    """
+    Retrieve a state vector for an object queried by MPC number. An appropriate spice kernel must be loaded to
+    translate the ``frame_origin``.
 
-        Returns
-        -------
-        GaiaAsteroids
-            Instance with data loaded from a .parquet file of the Gaia archive.
-        """
-        if mpc_numbers is not None and not isinstance(mpc_numbers, Iterable):
-            mpc_numbers = [mpc_numbers]
+    An internet connection is required to retrieve the state through astroquery.
 
-        filter = [('number_mp', 'in', mpc_numbers)] if mpc_numbers is not None else None
-        table = pd.read_parquet(archive_file_path,filters=filter)
-        if table.empty:
-            raise LookupError(f'No asteroid data could be found for {mpc_numbers}')
+    Parameters
+    ----------
+    mpc_number : int
+        MPC number of asteroid to retrieve state for
+    archive_file_path : Path | str, optional
+        Path to the archive .parquet file. If None, retrieve state with astroquery. By default None
+    frame_origin : str
+        Origin of the state vector, by default 'Sun'
+    frame_orientation : str
+        Orientation of the state vector, by default 'J2000'
 
-        table = table[_ASTEROID_TABLE_COLUMNS]
-        table = table[table['epoch_state_vector'] != 0] # Filter empty datasets
+    Returns
+    -------
+    float
+        Epoch of the state vector in seconds since J2000.
+    np.ndarray
+        State vector in SI units.
+    """
+    object_row = _get_asteroid_table_row(mpc_number, archive_file_path).loc[mpc_number]
+    epoch, state = object_row['epoch_state_vector'], object_row['h_state_vector']  # Heliocentric J2000
 
-        # Read literal lists and convert to arrays
-        str_to_array = lambda s: np.array(ast.literal_eval(s))
-        table['orbital_elements_var_covar_matrix'] = table['orbital_elements_var_covar_matrix'].apply(
-            str_to_array
+    # Translate origin
+    if frame_origin != 'Sun':
+        origin_state = spice.get_body_cartesian_state_at_epoch(
+            target_body_name='Sun',
+            observer_body_name=frame_origin,
+            reference_frame_name='J2000',
+            aberration_corrections='NONE',
+            ephemeris_time=epoch
         )
-        table['h_state_vector'] = table['h_state_vector'].apply(
-            str_to_array
-        )
-        table['h_state_vector_var_covar_matrix'] = table['h_state_vector_var_covar_matrix'].apply(
-            str_to_array
-        )
+        state = state + origin_state
 
-        table = cls._convert_units(table)
-        table = cls._add_orbital_elements(table)
-        table = cls._add_orbit_class(table)
-        table = table.sort_values(by='number_mp').reset_index(drop=True)
-
-        return cls(table)
-
-    @staticmethod
-    def generate_parquet(archive_dir: Path | str,
-                         dir_to_save: Path | str) -> None:
-        """Generate a .parquet file from CSV files. This file can be passed to load_from_local_acrhive. All CSV files
-        labeled SsoSource_ must be in the archive directory. Files can be downloaded from
-        https://cdn.gea.esac.esa.int/?prefix=Gaia/
-
-        Parameters
-        ----------
-        archive_dir : Path | str
-            Path to the archive directory.
-        dir_to_save : Path | str
-            Path to the directory to save the parquet file.
-        """
-        print('Loading archive from CSV files...\n')
-
-        table = pd.DataFrame()
-
-        for i in range(20):
-            # Get file path
-            print(f'Loading file number {i}/19...')
-            file_number = str(i) if i >= 10 else '0' + str(i)
-            file_name = 'SsoSource_' + file_number + '.csv'
-            csv_file = Path(archive_dir) / file_name
-            # Concatenate into one table
-            table_chunk = pd.read_csv(csv_file,
-                                      comment='#')
-            table = pd.concat([table, table_chunk], ignore_index=True)
-
-        # Save into parquet
-        table.to_parquet(Path(dir_to_save) / 'gaia_source_archive.parquet')
-
-    @staticmethod
-    def _convert_units(table: pd.DataFrame) -> pd.DataFrame:
-        """Convert units and format to a tudat-compatible format and apply scaling
-        corrections to state vectors."""
-        # Convert epoch to seconds since J2000
-        jd_to_s = lambda jd: julian_day_to_seconds_since_epoch(jd + _J2010)
-        table['epoch_state_vector'] = table['epoch_state_vector'].apply(jd_to_s)
-
-        # Convert TCB to TDB epoch
-        table['epoch_state_vector'] = table['epoch_state_vector'].apply(TCB_to_TDB)
-
-        # Scaling factors
-        length_conversion = ASTRONOMICAL_UNIT * _TIME_SCALE_CORRECTION * _STATE_SCALING_FACTOR # AU to SI
-        velocity_conversion = ASTRONOMICAL_UNIT * _STATE_SCALING_FACTOR / 86400 # AU/day to SI
-
-        # Upper triangle components to matrix
-        to_matrix = lambda a: np.array(
-            [
-                [a[0], a[1], a[2], a[3], a[4], a[5]],
-                [a[1], a[6], a[7], a[8], a[9], a[10]],
-                [a[2], a[7], a[11], a[12], a[13], a[14]],
-                [a[3], a[8], a[12], a[15], a[16], a[17]],
-                [a[4], a[9], a[13], a[16], a[18], a[19]],
-                [a[5], a[10], a[14], a[17], a[19], a[20]]
-            ]
-        )
-
-        table['orbital_elements_var_covar_matrix'] = table['orbital_elements_var_covar_matrix'].apply(to_matrix)
-        table['h_state_vector_var_covar_matrix'] = table['h_state_vector_var_covar_matrix'].apply(to_matrix)
-
-        # Convert orbital element covariance
-        a_scaling = np.identity(6)
-        a_scaling[0,0] = length_conversion # SMA from AU -> m, rest are angles
-        scale_cov_oe = lambda x: a_scaling @ x @ a_scaling
-        table['orbital_elements_var_covar_matrix'] = table['orbital_elements_var_covar_matrix'].apply(scale_cov_oe)
-
-        # Convert state vector elements
-        scale_state = lambda x: np.concatenate((length_conversion * x[:3], velocity_conversion * x[3:]))
-        table['h_state_vector'] = table['h_state_vector'].apply(scale_state)
-
-        # Convert cartesian covariance
-        state_vector_scaling = np.diag((length_conversion, length_conversion, length_conversion,
-                                        velocity_conversion, velocity_conversion, velocity_conversion))
-        scale_cov_cart = lambda x: state_vector_scaling @ x @ state_vector_scaling
-        table['h_state_vector_var_covar_matrix'] = table['h_state_vector_var_covar_matrix'].apply(scale_cov_cart)
-
-        return table
-
-    @staticmethod
-    def _add_orbital_elements(table: pd.DataFrame) -> pd.DataFrame:
-        """Calculate and add orbital elements (heliocentric ecliptic)"""
+    # Rotate frame
+    if frame_orientation == 'J2000':
+        pass
+    elif frame_orientation == 'ECLIPJ2000':
         to_ecliptic = lambda x: np.concatenate((j2000_to_eclipj2000() @ x[:3], j2000_to_eclipj2000() @ x[3:]))
+        state = to_ecliptic(state)
+    else:
+        raise ValueError('frame_orientation must be J2000 or ECLIPJ2000')
 
-        table = table.assign(
-            orbital_elements=lambda x: x['h_state_vector']
-            .apply(to_ecliptic)
-            .apply(cartesian_to_keplerian, gravitational_parameter=1.32712440042e20),
-        )
-
-        return table
-
-    @staticmethod
-    def _add_orbit_class(table: pd.DataFrame) -> pd.DataFrame:
-        """Add orbit class of each asteroid according to JPL SBDB convention."""
-        # Important orbital elements
-        orbital_elements = np.vstack(table.orbital_elements)
-        a, e, i, _, _, _ = orbital_elements.T
-        q = a * (1 - e) # Perihelion
-        Q = a * (1 + e) # Aphelion
-
-        au = ASTRONOMICAL_UNIT
-        conditions = [
-            Q < 0.983 * au,  # Atira
-            (a < au) & (Q > 0.983 * au),  # Aten
-            (a > au) & (q < 1.017 * au),  # Apollo
-            (q > 1.017 * au) & (q < 1.3 * au),  # Amor
-            (q > 1.3 * au) & (q < 1.666 * au) & (a < 3.2 * au),  # MCA
-            (a < 2 * au) & (q > 1.666 * au),  # IMB
-            (a > 2 * au) & (a < 3.2 * au) & (q > 1.666 * au),  # MB
-            (a > 3.2 * au) & (a < 4.6 * au),  # OMB
-            (a > 4.6 * au) & (a < 5.5 * au) & (e < 0.3),  # Trojan
-            (a > 5.5 * au) & (a < 30.1 * au),  # Centaur
-            a > 30.1 * au,  # TNO
-        ]
-        labels = ['Atira', 'Aten', 'Apollo', 'Amor', 'MCA',
-                  'IMB', 'MB', 'OMB', 'Trojan', 'Centaur', 'TNO']
-        table['orbit_class'] = np.select(conditions, labels, default='unknown')
-
-        return table
+    return epoch, state
 
 
+def get_state_covariance_from_gaia_archive(
+        mpc_number: int,
+        archive_file_path: Path | str | None = None) -> tuple[float, np.ndarray]:
+    """
+    Retrieve a Cartesian state covariance matrix for an object queried by MPC number.
+
+    An internet connection is required to retrieve the covariance matrix through astroquery.
+    The covariance matrix follows Gaia convention and is Heliocentric J2000.
+
+    Parameters
+    ----------
+    mpc_number : int
+        MPC number of asteroid to retrieve covariance for
+    archive_file_path : Path | str, optional
+        Path to the archive .parquet file. If None, covariance is retrieved through astroquery, by default None
+
+    Returns
+    -------
+    float
+        Epoch of the covariance in seconds since J2000.
+    np.ndarray
+        Cartesian state covariance matrix in SI units.
+    """
+    object_row = _get_asteroid_table_row(mpc_number, archive_file_path).loc[mpc_number]
+    return object_row['epoch_state_vector'], object_row['h_state_vector_var_covar_matrix']
 
 
+def get_kepler_covariance_from_gaia_archive(
+        mpc_number: int,
+        archive_file_path: Path | str | None = None) -> tuple[float, np.ndarray]:
+    """
+    Retrieve a Keplerian covariance matrix for an object queried by MPC number.
 
+    An internet connection is required to retrieve the covariance matrix through astroquery.
+
+    Parameters
+    ----------
+    mpc_number : int
+        MPC number of asteroid to retrieve covariance for
+    archive_file_path : Path | str, optional
+        Path to the archive .parquet file, by default None
+
+    Returns
+    -------
+    float
+        Epoch of the covariance in seconds since J2000.
+    np.ndarray
+        Keplerian covariance matrix in SI and radians, ordered as
+        ``[semi-major axis, eccentricity, inclination, RAAN, arg. of periapsis, mean anomaly]``
+    """
+    object_row = _get_asteroid_table_row(mpc_number, archive_file_path).loc[mpc_number]
+    return object_row['epoch_state_vector'], object_row['orbital_elements_var_covar_matrix']
+
+
+def gaia_object_catalog(archive_file_path: Path | str) -> pd.DataFrame:
+    """
+    Retrieve the Gaia object catalog (sso_source in Gaia documentation). This table contains primarily the state
+    and covariance of asteroids that were derived using the latest Gaia dataset (see Gaia Collaboration (2023)). The functions
+    :func:`~tudatpy.data.gaia.get_state_from_gaia_archive`, :func:`~tudatpy.data.gaia.get_state_covariance_from_gaia_archive`,
+    and :func:`~tudatpy.data.gaia.get_kepler_covariance_from_gaia_archive` can be used to obtain this information for a
+    single object queried by MPC number.
+
+    Parameters
+    ----------
+    archive_file_path : Path | str
+        Path to the archive .parquet file.
+
+    Returns
+    -------
+    pd.DataFrame
+        Complete asteroid catalog in tudat-compatible units, indexed by MPC number.
+    """
+    return _prepare_gaia_asteroid_table(
+        pd.read_parquet(archive_file_path)
+    )

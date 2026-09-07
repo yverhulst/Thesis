@@ -2,7 +2,7 @@
 Select integrator
 """
 import pickle
-from data.gaia import GaiaAsteroids
+from data.gaia import gaia_object_catalog
 from simulations import Estimation, EstimationConfig, FixedRKF, DynamicsConfig, Propagation, VariableRKF, ABM
 from tudatpy.dynamics.propagation_setup.integrator import CoefficientSets
 from postprocessing.helpers import interpolate_state_history, interpolate_state_history_arrays
@@ -234,11 +234,9 @@ def plot_step_size_over_time(
 
 def accuracy_threshold_selection(archive_path: Path):
     """Determine accuracy of asteroid orbits from Gaia data to define a threshold"""
-    gaia_asteroids = GaiaAsteroids.load_from_local_archive(
-        archive_path,
-    )
+    gaia_asteroids = gaia_object_catalog(archive_path)
 
-    cartesian_covariance = np.vstack(gaia_asteroids.table['h_state_vector_var_covar_matrix'])
+    cartesian_covariance = np.vstack(gaia_asteroids['h_state_vector_var_covar_matrix'])
     sigma_x = np.sqrt(cartesian_covariance[::6, 0])
     sigma_y = np.sqrt(cartesian_covariance[1::6, 1])
     sigma_z = np.sqrt(cartesian_covariance[2::6, 2])
@@ -252,7 +250,7 @@ def accuracy_threshold_selection(archive_path: Path):
 
 if __name__ == '__main__':
 
-    # accuracy_threshold_selection(Path.cwd() / 'data' / 'SsoSource' / 'gaia_source.parquet')
+    # accuracy_threshold_selection(Path.cwd() / 'data' / 'SsoSource' / 'gaia_source_archive.parquet')
     #
     # step_sizes = [5000 * 2 ** i for i in range(7)]
     #

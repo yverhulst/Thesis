@@ -2,14 +2,14 @@
 from dataclasses import dataclass
 import copy
 from pathlib import Path
-from data.gaia import GaiaAstrometry, GaiaAsteroids
+from data.gaia import GaiaAstrometry, get_state_from_gaia_archive
 from data.jpl import load_diameter
 import numpy as np
 from tudatpy.interface import spice
 
 # File paths
 ARCHIVE_DIRECTORY_ASTROMETRY = Path.cwd() / 'data' / 'SsoObservation' / 'gaia_astrometry_archive.parquet'
-ARCHIVE_DIRECTORY_ASTEROIDS = Path.cwd() / 'data' / 'SsoSource' / 'gaia_source.parquet'
+ARCHIVE_DIRECTORY_ASTEROIDS = Path.cwd() / 'data' / 'SsoSource' / 'gaia_source_archive.parquet'
 KERNEL_FILE = Path.cwd() / 'data' / 'ephemerides' / 'de440.bsp'
 
 
@@ -57,12 +57,9 @@ class EstimationInputs:
     def _validate_inputs(self):
         """Input validation"""
         # Check if observations consistent with mpc number
-        astrometry_asteroids = self.astrometry.mpc_numbers
+        astrometry_asteroids = self.astrometry.mpc_numbers_in_table
         if len(astrometry_asteroids) > 1 or astrometry_asteroids[0] != self.mpc_number:
             raise ValueError(f'astrometry instance does not contain observations for {self.mpc_number}')
-
-        if self.astrometry.is_filtered or self.astrometry.is_corrected:
-            raise ValueError(f'astrometry instance is already filtered or corrected')
 
         # Check if all data for ellipsoidal parameters is present
         ellipsoid_params = [self.semi_axes, self.pole_longitude,
@@ -89,17 +86,10 @@ class EstimationInputs:
         astrometry = GaiaAstrometry.load_from_local_archive(
             ARCHIVE_DIRECTORY_ASTROMETRY, mpc_number )
         diameter = load_diameter(mpc_number, magnitude_fallback=True, raise_on_missing_data=True)
-        gaia_asteroids = GaiaAsteroids.load_from_local_archive(
-            ARCHIVE_DIRECTORY_ASTEROIDS, mpc_number
-        )
-        initial_epoch, initial_state = gaia_asteroids.get_state_for_mpc(mpc_number)
-
-        # Move initial state to barycentric frame
         spice.load_kernel(str(KERNEL_FILE))
-        sun_state_vector = spice.get_body_cartesian_state_at_epoch(
-            'Sun', 'SSB', 'J2000', 'NONE', initial_epoch
+        initial_epoch, initial_state = get_state_from_gaia_archive(
+            mpc_number, ARCHIVE_DIRECTORY_ASTEROIDS, frame_origin='SSB'
         )
-        initial_state += sun_state_vector
 
         return cls(
             mpc_number,
@@ -110,6 +100,5 @@ class EstimationInputs:
             *args,
             **kwargs
         )
-
 
 
