@@ -23,20 +23,20 @@ MAJOR_ORBIT_GROUPS = { # Keyed by major orbit group, values are the minor groups
     'Outer Solar System': ['CEN', 'TNO']
 }
 
-
-@cache
-def gaia_catalog() -> pd.DataFrame:
-    """Gaia catalog with asteroid orbit data, loaded once and cached"""
-    return gaia_object_catalog(catalog_file_path)
-
-
 @cache
 def gaia_table() -> pd.DataFrame:
-    """Table attribute of gaia_catalog, indexed by MPC number and with the major orbit group added, cached"""
-    minor_to_major = {minor: major for major, minors in MAJOR_ORBIT_GROUPS.items() for minor in minors}
-    table = gaia_catalog().join(sbdb_local()['class'].rename('orbit_class'))
+    """Load Gaia object table and cache + add diameter and orbit class as columns"""
+    #Load complete table
+    table = gaia_object_catalog(catalog_file_path)
 
-    return table.assign(major_orbit_group=table['orbit_class'].map(minor_to_major))
+    # Add sbdb info (diameter + orbit class)
+    table = table.join(sbdb_local()[['diameter', 'class']]) # Joined on index
+
+    # Add orbit categoroy
+    minor_to_major = {minor: major for major, minors in MAJOR_ORBIT_GROUPS.items() for minor in minors}
+    table = table.assign(major_class=table['class'].map(minor_to_major))
+
+    return table
 
 
 def get_orbit_group(mpc_number: int) -> str:
@@ -84,9 +84,7 @@ def collect_estimation_input_objects(
         load_shape_models: dict | None = None,
 ):
     """
-    For some list of MPC numbers collect all input objects and store in a dict. This is done so that initial states
-    and astrometry can be loaded up front and passed to each estimation input, instead of loading them from scratch
-    every time.
+    Collect EstimationInputs objects and store in dict keyed by MPC number.
 
     Parameters
     ----------
@@ -98,21 +96,18 @@ def collect_estimation_input_objects(
     Returns
     -------
     dict
+        Input collection keyed by MPC number
     """
-    spice.load_kernel(str(kernel_file_path)) # To convert states to heliocentric
-
-    # Gaia astrometry load upfront
-    gaia_astrometry_all = GaiaAstrometry.load_from_local_archive(
-        archive_file_path, mpc_numbers
-    )
+    spice.load_kernel(str(kernel_file_path)) # To convert states to barycentric
 
     inputs_collection = {} # Keys are MPC, value is EstimationInput object
-    for mpc in mpc_numbers.copy():
+    for mpc in mpc_numbers:
 
         try:
             # Gaia astrometry
-            gaia_astrometry = gaia_astrometry_all.copy()
-            gaia_astrometry.apply_filters(exclude_poor_observations=False, mpc_numbers=mpc)
+            gaia_astrometry = GaiaAstrometry.load_from_local_archive(
+                archive_file_path, mpc
+            )
 
             # Initial state from the Gaia-derived orbit
             initial_time, initial_state = get_state_from_gaia_archive(
@@ -140,7 +135,7 @@ def collect_estimation_input_objects(
             inputs_collection[mpc] = inputs
 
         except Exception as e:
-            print(f'Could not load data for {mpc}, removing. Reason: {e}')
-            mpc_numbers.remove(mpc)
+            print(f'Could not load data for {mpc}, skipping. Reason: {e}')
+            continue
 
     return inputs_collection
