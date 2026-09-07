@@ -154,7 +154,8 @@ def covariance_cart_to_kepler(covariance_matrix:np.ndarray,
 
 def interpolate_state_history(state_history:np.ndarray | dict,
                               epochs_output: list | np.ndarray,
-                              order:int = 10):
+                              order:int = 10,
+                              allow_boundary_interpolation: bool = False,):
     """
     Interpolate state history using Lagrange interpolation.
 
@@ -173,10 +174,14 @@ def interpolate_state_history(state_history:np.ndarray | dict,
         Interpolated state history
     """
     # Get lagrange interpolator settings
+    if allow_boundary_interpolation:
+        boundary_handling = LagrangeInterpolatorBoundaryHandling.lagrange_cubic_spline_boundary_interpolation
+    else:
+        boundary_handling = LagrangeInterpolatorBoundaryHandling.lagrange_no_boundary_interpolation
     interpolation_settings = lagrange_interpolation(
         order,
         boundary_interpolation=BoundaryInterpolationType.throw_exception_at_boundary,
-        lagrange_boundary_handling=LagrangeInterpolatorBoundaryHandling.lagrange_no_boundary_interpolation
+        lagrange_boundary_handling=boundary_handling
     )
     interpolator = create_one_dimensional_vector_interpolator(state_history, interpolation_settings)
     states_interpolated = {t: interpolator.interpolate(t) for t in epochs_output}
@@ -185,7 +190,8 @@ def interpolate_state_history(state_history:np.ndarray | dict,
 
 def interpolate_state_history_arrays(state_history: np.ndarray,
                                      epochs_output: list | np.ndarray,
-                                     order:int = 10):
+                                     order:int = 10,
+                                     allow_boundary_interpolation: bool = False,):
     """
     Interpolate state history where state histories are arrays using Lagrange interpolation
 
@@ -207,7 +213,7 @@ def interpolate_state_history_arrays(state_history: np.ndarray,
     states = state_history[:, 1:]
     state_history = {epoch: state for epoch, state in zip(epochs, states)}
 
-    interpolated_states = interpolate_state_history(state_history, epochs_output, order)
+    interpolated_states = interpolate_state_history(state_history, epochs_output, order, allow_boundary_interpolation)
 
     return result2array(interpolated_states)
 

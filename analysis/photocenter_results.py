@@ -1,16 +1,17 @@
 from pathlib import Path
 import numpy as np
 import matplotlib.pyplot as plt
-from pygments.lexers import pony
 from tudatpy.constants import ASTRONOMICAL_UNIT
 from data.jpl import load_diameter
-from postprocessing.helpers import RAD2MAS, covariance_cart_to_kepler, state_cart_to_kepler, normalize_residuals
-from analysis.utils import collect_estimation_result_objects
+from postprocessing.helpers import RAD2MAS, covariance_cart_to_kepler, state_cart_to_kepler, normalize_residuals, \
+    interpolate_state_history_arrays
+from analysis.utils import collect_estimation_result_objects, gaia_table
 from simulations import EstimationResults
 from simulations.config import PhotocenterModel
 import seaborn as sns
 import pandas as pd
 from scipy.stats import norm
+from tudatpy.astro.time_representation import DateTime
 
 OUTPUT_DIR = Path.cwd() / 'output'
 sns.set_theme(context='paper', style='darkgrid')
@@ -21,17 +22,8 @@ photocenter_model_names = {'none': 'None', 'spherical': 'Spherical', 'ellipsoida
 model_comparisons = {
     'Spherical | None': ('none', 'spherical'),
     'Ellipsoidal | Spherical' : ('spherical', 'ellipsoidal'),}
-diameter_groups = ['0-10 KM', '10-50 KM', '50-100+ KM']
 blue_cmap = sns.color_palette('crest', as_cmap=True)
 
-def _get_diameter_group(diameter: float) -> str:
-    """Get diameter category"""
-    if diameter < 1e4:
-        return diameter_groups[0]
-    elif 1e4 < diameter < 5e4:
-        return diameter_groups[1]
-    else:
-        return diameter_groups[2]
 
 def _get_axial_ratio(results: EstimationResults) -> float:
     """Get a/b axial ratio from a results object"""
@@ -133,8 +125,7 @@ def plot_residual_rms_change(results_batch: dict,):
     # Collect residual RMS per asteroid, per model
     for mpc_number, results_for_asteroid in results_batch.items():
 
-        diameter_group = _get_diameter_group(
-            load_diameter(mpc_number))
+        diameter_group = gaia_table().loc[mpc_number, 'diameter_group']
         residuals_rms = {}
 
         for model in PhotocenterModel:
@@ -183,8 +174,7 @@ def plot_residual_change_rms(results_batch: dict,):
     # Collect residual RMS per asteroid, per model
     for mpc_number, results_for_asteroid in results_batch.items():
 
-        diameter_group = _get_diameter_group(
-            load_diameter(mpc_number))
+        diameter_group = gaia_table().loc[mpc_number, 'diameter_group']
         residual_arrays = {} # Normalized residuals per model
 
         for model in PhotocenterModel:
@@ -225,9 +215,7 @@ def plot_residual_hist(results_batch: dict,):
 
     for mpc_number, results_for_asteroid in results_batch.items():
 
-        diameter_group = _get_diameter_group(
-            load_diameter(mpc_number)
-        )
+        diameter_group = gaia_table().loc[mpc_number, 'diameter_group']
 
         results = results_for_asteroid['spherical']
         outlier_flags = results.outlier_rejection_flags
@@ -252,6 +240,7 @@ def plot_residual_hist(results_batch: dict,):
         points_to_plot,
         x='residuals',
         element='step',
+        fill=False,
         hue='diameter_group',
         ax=ax,
         stat='density',
@@ -279,9 +268,7 @@ def plot_state_biases(results_batch: dict,
     for mpc_number, results_for_asteroid in results_batch.items():
 
         diameter = load_diameter(mpc_number)
-        diameter_group = _get_diameter_group(
-            diameter
-        )
+        diameter_group = gaia_table().loc[mpc_number, 'diameter_group']
         axial_ratio = _get_axial_ratio(results_for_asteroid['none']) # Same for all models
         states_and_covars = {}
 
@@ -377,10 +364,108 @@ def plot_state_biases(results_batch: dict,
     sns.move_legend(g1, loc='center right', frameon=True, title='', fontsize='x-small')
 
 
+def plot_propagation_accuracy(results_batch):
+    """Plots firstly the divergence of solutions in the 5 year propagation (median deviation over the batch) and also
+    the mahalanobis distance between solutions at the end of the propagation."""
+    mahalanobis_to_plot = []
+    state_diffs_to_plot = []
+
+    epochs_interpolation = np.linspace(
+        DateTime(2020, 1, 1, 0, 0, 0).epoch(),
+        DateTime(2024, 12, 1, 0, 0, 0).epoch(),
+        100
+    )
+
+    for mpc_number, results_for_asteroid in results_batch.items():
+
+        diameter = load_diameter(mpc_number)
+        diameter_group = gaia_table().loc[mpc_number, 'diameter_group']
+        final_states = {}
+        final_covars = {}
+        states_at_common_epochs = {}
+
+        for model in PhotocenterModel:
+            results = results_for_asteroid[model.name.lower()]
+            state_history = results.state_history
+            propagated_covariance = results.parameter_covariance_over_time
+
+            final_states[model.name.lower()] = state_history[-1] # Epoch + state vector
+            final_covars[model.name.lower()] = propagated_covariance[-6:, :] # 6x6
+            states_at_common_epochs[model.name.lower()] = interpolate_state_history_arrays(
+                state_history, epochs_interpolation, allow_boundary_interpolation=True
+            )
+
+
+        for name, (m0, m1) in model_comparisons.items():
+            assert final_states[m1][0] == final_states[m0][0], 'epoch mismatch'
+            assert final_states[m1][0] == DateTime(2025, 1, 1, 0,0, 0).epoch()
+
+            # Compute Mahalanobis distance between two solutions at the end of the propagation (on 1 jan 2025)
+            final_state_diff = (final_states[m1] - final_states[m0])[1:]
+            mahalanobis_distance = np.sqrt(final_state_diff.T @ np.linalg.inv(final_covars[m1]) @ final_state_diff)
+
+            mahalanobis_to_plot.append(
+                {'comparison': name,
+                 'diameter': diameter,
+                 'mahalanobis_distance': mahalanobis_distance, }
+            )
+
+            # Compute position differences at the common epochs
+            state_diffs = states_at_common_epochs[m1] - states_at_common_epochs[m0]
+            position_diffs = np.linalg.norm(state_diffs[:,1:4], axis=1) # Absolute position difference
+
+            state_diffs_to_plot.append(
+                pd.DataFrame(
+                    {
+                        'diameter_group':diameter_group,
+                        'epochs': epochs_interpolation,
+                        'comparison': name,
+                        'position_diffs': position_diffs,
+                    }
+                )
+            )
+
+    mahalanobis_to_plot = pd.DataFrame(mahalanobis_to_plot)
+    state_diffs_to_plot = pd.concat(state_diffs_to_plot)
+
+    g1 = sns.relplot(
+        state_diffs_to_plot,
+        x='epochs',
+        y='position_diffs',
+        hue='diameter_group',
+        col='comparison',
+        facet_kws=dict(sharey=False, legend_out=False),
+        kind='line',
+    )
+    g2 = sns.relplot(
+        mahalanobis_to_plot,
+        x='diameter', 
+        y='mahalanobis_distance',
+        kind='scatter',
+        col='comparison',
+        s=10
+    )
+    g1.set( xlabel='Epoch',ylabel=r'$\Delta r (m)$')
+    g2.set(yscale='log', xlabel='Diameter (m)',ylabel='Mahalanobis distance')
+    sns.move_legend(g1, loc='upper left', bbox_to_anchor=(0.05,.95), frameon=True, title='', fontsize='x-small')
+
+
+
 if __name__ == '__main__':
     nominal_results = collect_estimation_result_objects(
         output_dir=OUTPUT_DIR / 'photocenter_analysis_nominal',
     )
-    plot_state_biases(nominal_results)
+    # plot_state_biases(nominal_results)
+    # plt.show()
+    plot_residual_hist(
+        results_batch=collect_estimation_result_objects(
+            output_dir=OUTPUT_DIR / 'pca_nom'
+        )
+    )
+    # plot_deviation_after_5yrs(
+    #     results_batch=collect_estimation_result_objects(
+    #         OUTPUT_DIR / 'pca_long'
+    #     )
+    # )
     plt.show()
     pass
