@@ -1,6 +1,10 @@
 import logging
 import pickle
 from functools import cache
+
+import numpy as np
+from tudatpy.astro.element_conversion import cartesian_to_keplerian
+
 from data.gaia import GaiaAstrometry, gaia_object_catalog, get_state_from_gaia_archive
 from pathlib import Path
 from data.damit import DamitModel
@@ -25,14 +29,36 @@ MAJOR_ORBIT_GROUPS = { # Keyed by major orbit group, values are the minor groups
 
 @cache
 def gaia_table() -> pd.DataFrame:
-    """Load Gaia object table and cache + add diameter and orbit class as columns"""
+    """Load Gaia object table and cache + diameter, orbit class and constrainedness factor columns"""
     #Load complete table
     table = gaia_object_catalog(catalog_file_path)
 
-    # Add sbdb info (diameter + orbit class)
-    table = table.join(sbdb_local()[['diameter', 'class']]) # Joined on index
+    # Add diameter from SBDB
+    table['diameter'] = table['number_mp'].map(
+        lambda n: load_diameter(n, magnitude_fallback=True) # in meter. Use fallback if no diameter available
+    )
 
-    # Add orbit categoroy
+    table = table.assign( # Diameter groups
+        diameter_group=pd.cut(
+            table['diameter'],
+            bins=[0, 25000, 50000, 75000, 100000, 1000000], # Meter
+            labels=['0-25 KM', '25-50 KM', '50-75 KM', '75-100 KM', '100+ KM'],
+        )
+    )
+
+    # Add constrained-ness factor
+    orbit_elements = table['h_state_vector'].map(
+        lambda state: cartesian_to_keplerian(state, 1.32712440042e20))
+    a = orbit_elements.map(
+        lambda x: x[0]
+    )
+    sigma_a = table['orbital_elements_var_covar_matrix'].map(
+        lambda x: np.sqrt(x[0, 0])
+    )
+    table = table.assign(constr=sigma_a / a)
+
+    # Add orbit class
+    table = table.join(sbdb_local()[['class']])  # Joined on index
     minor_to_major = {minor: major for major, minors in MAJOR_ORBIT_GROUPS.items() for minor in minors}
     table = table.assign(major_class=table['class'].map(minor_to_major))
 
