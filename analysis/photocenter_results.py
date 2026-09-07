@@ -270,156 +270,10 @@ def plot_residual_hist(results_batch: dict,):
     sns.move_legend(ax, loc='center right', title='', frameon=True, fontsize='x-small')
 
 
-
-# def plot_normalized_residuals(results_batch: dict,
-#                               save_as: str = 'photocenter_norm_residuals_hist.pdf'):
-#     """Plot histogram of normalized residual values (along-scan), per-model"""
-#     points_to_plot = []
-#
-#     # Collect residual RMS per asteroid, per model
-#     for mpc_number, results_for_asteroid in results_batch.items():
-#
-#         diameter_group = _get_diameter_group(load_diameter(mpc_number))
-#
-#         for model in PhotocenterModel:
-#
-#             results_object = results_for_asteroid[model.name.lower()]
-#             residual_array = results_object.residuals_al_ac
-#             outlier_rejection_flags = results_object.outlier_rejection_flags
-#
-#             # Normalize by uncertainty
-#             residual_array = normalize_residuals(residual_array, results_object.astrometry_table)
-#
-#             # Filter out rejected outliers
-#             residual_array = residual_array[outlier_rejection_flags]
-#
-#             points_to_plot.append(
-#                 pd.DataFrame(
-#                     {'diameter_group': diameter_group,
-#                      'residuals': residual_array[:,1], # AL component only
-#                      'model': model.name.lower()}
-#                 )
-#             )
-#
-#     points_to_plot = pd.concat(points_to_plot)
-#     g = sns.displot(
-#         points_to_plot,
-#         x='residuals',
-#         hue='diameter_group',
-#         col='model',
-#         stat='density',
-#         common_norm=False,
-#         kind='hist',
-#         facet_kws=dict(legend_out=False),
-#     )
-#
-#     g.set(xlabel=r'$\Delta AL / \sigma_{AL}$')
-#     g.set_titles('{col_name}')
-#     sns.move_legend(g, loc='center right', frameon=True, title='')
-#     g.savefig(FIG_SAVE_DIR/save_as,dpi=300, bbox_inches='tight')
-
-
-def plot_out_of_sample_rmse():
-    pass
-
-def plot_rms_residual_changes():
-    pass
-
-def plot_worst_asteroid_residuals():
-    """Plot residuals over time and with correction size"""
-    pass
-
-
-
-# def plot_formal_error_consistency(results_batch_short_arc: dict,
-#                                   results_batch_long_arc: dict,
-#                                   save_as:str = "formal_error_consistency.pdf" ):
-#     """Plot difference between short and long arc solutions normalized by short arc uncertainty"""
-#     # Make sure asteroid has both a short and long arc solution
-#     mpc_with_short_arc = set(results_batch_short_arc.keys())
-#     mpc_with_long_arc = set(results_batch_long_arc.keys())
-#     common_mpc_numbers = list(mpc_with_long_arc & mpc_with_short_arc)
-#
-#     normalized_a_diff_to_plot = []
-#
-#     for mpc_number in common_mpc_numbers:
-#
-#         results_short_arc_per_model = results_batch_short_arc[mpc_number]
-#         results_long_arc_per_model = results_batch_long_arc[mpc_number]
-#         diameter_group = _get_diameter_group(results_short_arc_per_model['none'])
-#         if diameter_group != '10-50 KM':
-#             continue
-#
-#         # Collect results per model
-#         for model, model_name in zip(PhotocenterModel, photocenter_model_names):
-#             results_short_arc = results_short_arc_per_model[model.name.lower()]
-#             results_long_arc = results_long_arc_per_model['ellipsoidal'] # Use best available model for the 'truth'
-#
-#             state_short_arc = results_short_arc.estimated_parameters
-#             parameter_covariance_short_arc = results_short_arc.parameter_covariance
-#             epoch_short_arc = results_short_arc.config['estimation_epoch']
-#             orbit_element_covariance_short_arc = covariance_cart_to_kepler(
-#                 parameter_covariance_short_arc, state_short_arc, epoch_short_arc
-#             )
-#             assert epoch_short_arc == results_long_arc.config['estimation_epoch']
-#
-#             state_long_arc = results_long_arc.estimated_parameters
-#
-#             orbit_elements_short_arc = state_cart_to_kepler(state_short_arc, epoch_short_arc)
-#             orbit_elements_long_arc = state_cart_to_kepler(state_long_arc, epoch_short_arc)
-#             orbit_element_diff = orbit_elements_short_arc - orbit_elements_long_arc
-#             a_diff = orbit_element_diff[0]
-#             sigma_a = np.sqrt(orbit_element_covariance_short_arc[0,0])
-#             normalized_a_diff = a_diff / sigma_a
-#
-#             normalized_a_diff_to_plot.append(
-#                 {'model': model_name, 'normalized_a_diff': normalized_a_diff}
-#             )
-#
-#     # Plot histogram of the short/long arc deviations per model
-#     normalized_a_diff_to_plot = pd.DataFrame(normalized_a_diff_to_plot)
-#     normalized_a_diff_to_plot = normalized_a_diff_to_plot.dropna()
-#     normalized_a_diff_to_plot = normalized_a_diff_to_plot[
-#         normalized_a_diff_to_plot['normalized_a_diff'].abs() < 6
-#     ]  # Exclude beyond 6-sigma, likely not enough data
-#     for model_name in photocenter_model_names:
-#         normalized_a_diff_ = normalized_a_diff_to_plot.loc[
-#             normalized_a_diff_to_plot['model'] == model_name,
-#             'normalized_a_diff',
-#         ]
-#
-#         print(f'Model: {model_name}')
-#         print(f'Mean: {np.mean(normalized_a_diff_)}')
-#         print(f'Std: {np.std(normalized_a_diff_)}')
-#
-#     fig, ax = plt.subplots(constrained_layout=True, figsize=(4,2.5))
-#     sns.histplot(
-#         data=normalized_a_diff_to_plot,
-#         x='normalized_a_diff',
-#         hue='model',
-#         hue_order=photocenter_model_names,
-#         element='step',
-#         fill=False,
-#         bins='auto',
-#         stat='density',
-#         common_norm=False,
-#         common_bins=False,
-#         ax=ax,
-#     )
-#     x = np.linspace(-10, 10, 500)
-#     pdf = (1 / np.sqrt(2 * np.pi)) * np.exp(-0.5 * x ** 2)
-#     sns.lineplot(x=x, y=pdf, label='N(0,1)', linestyle='--', color='red', ax=ax)
-#     ax.set_xlim(left=-6,right=6)
-#     ax.set_xlabel(r'$(a_{short} - a_{long}) / \sigma_{a,short}$')
-#     ax.set_ylabel('Probability density')
-#
-#     fig.savefig(FIG_SAVE_DIR/save_as)
-
 def plot_state_biases(results_batch: dict,
                       save_sma_deviations_as: str = "sma_deviations.pdf",
                       save_mahalanobis_offsets_as: str = "mahalanobis_offsets.pdf",):
-    """Plot deviation in state against formal error. Semi-major axis against uncertainty and full Mahalanobis distance
-    between solutions, taking into account full covariance."""
+    """Plot biases in initial state. Both pure position change (semi-major axis) and Mahalanobis offset"""
     points_to_plot = []
 
     for mpc_number, results_for_asteroid in results_batch.items():
@@ -428,6 +282,7 @@ def plot_state_biases(results_batch: dict,
         diameter_group = _get_diameter_group(
             diameter
         )
+        axial_ratio = _get_axial_ratio(results_for_asteroid['none']) # Same for all models
         states_and_covars = {}
 
         # Collect results per model
@@ -436,25 +291,24 @@ def plot_state_biases(results_batch: dict,
             state = results.estimated_parameters
             parameter_covariance = results.parameter_covariance
             epoch = results.config['estimation_epoch']
+            kepler_elems = state_cart_to_kepler(state, epoch, True)
+            kepler_covariance = covariance_cart_to_kepler(parameter_covariance, state, epoch)
 
             states_and_covars[model.name.lower()] = {
                 'state': state,
+                'kepler': kepler_elems,
+                'covariance_kepler': kepler_covariance,
                 'covariance': parameter_covariance,
                 'epoch': epoch,
-                'kepler': state_cart_to_kepler(state, epoch),
-                'covariance_kepler': covariance_cart_to_kepler(parameter_covariance, state, epoch)
             }
 
 
         # Compute bias between model choices for this asteroid
         for name, (m0, m1) in model_comparisons.items():
-
-            orbit_element_diff = states_and_covars[m1]['kepler'] - states_and_covars[m0]['kepler']
-            a_diff = abs(orbit_element_diff[0])
-            covariance_kep = states_and_covars[m1]['covariance_kepler']
-            sigma_a = np.sqrt(covariance_kep[0, 0])
-
             state_diff = states_and_covars[m1]['state'] - states_and_covars[m0]['state']
+            kepler_diff = states_and_covars[m1]['kepler'] - states_and_covars[m0]['kepler']
+            kepler_covariance = states_and_covars[m1]['covariance_kepler']
+            sigma_a = np.sqrt(kepler_covariance[0,0]) # sqrt(sigma_a^2)
             state_covariance = states_and_covars[m1]['covariance']
             mahalanobis = np.sqrt(state_diff.T @ np.linalg.inv(state_covariance) @ state_diff)
 
@@ -462,251 +316,71 @@ def plot_state_biases(results_batch: dict,
                 {
                     'model_comparison': name,
                     'diameter_group': diameter_group,
-                    'a_diff': a_diff,
+                    'a_diff': abs(kepler_diff[0]),
                     'sigma_a': sigma_a,
                     'diameter': diameter,
                     'mahalanobis': mahalanobis,
+                    'axial_ratio': axial_ratio,
                 }
             )
 
     points_to_plot = pd.DataFrame(points_to_plot)
 
-    g1 = sns.relplot(
+    g1 = sns.relplot( # semi-major axis uncertainty vs change
         points_to_plot,
         x='sigma_a',
         y='a_diff',
         hue='diameter_group',
-        hue_order=diameter_groups,
         col='model_comparison',
-        col_order=list(model_comparisons.keys()),
         facet_kws={'legend_out': False},
         kind='scatter',
         s=10,
         rasterized=True,
     )
-    g2 = sns.relplot(
+
+    # Colorbar for the axial ratios
+    norm = plt.Normalize(points_to_plot["axial_ratio"].min(), 2)
+    sm = plt.cm.ScalarMappable(cmap=blue_cmap, norm=norm)
+    sm.set_array([])
+
+    g2 = sns.relplot( # Mahalanobis distance between solutions vs diameter
         points_to_plot,
         x='diameter',
         y='mahalanobis',
-        hue='diameter_group',
-        hue_order=diameter_groups,
+        hue='axial_ratio',
+        hue_norm = norm,
+        palette=blue_cmap,
         col='model_comparison',
         col_order=list(model_comparisons.keys()),
-        facet_kws={'legend_out': False},
+        legend=False,
         kind='scatter',
         rasterized=True,
         s=10,
     )
+    cbar = plt.colorbar(sm, ax=g2.axes.flat[1], extend='max')
+    cbar.set_label("Axial ratio (a/b)")
+
+    for ax in g1.axes.flat:
+        ax.axline((1,1), slope=1, color='red', linestyle='--', linewidth=1)
+    g2.refline(y=2.7, color='red', linestyle='--')
+
     g1.set(
-        xscale='log', yscale='log', aspect='equal',
-        xlabel=r'$\sigma_a$ (m)', ylabel=r'$\Delta a$ (m)',
+        xscale='log',yscale='log', xlabel=r'$\sigma_a$ (m)', ylabel=r'$\Delta a$ (m)'
     )
     g2.set(
         xscale='log', yscale='log',
         xlabel=r'Diameter (m)', ylabel='Mahalanobis distance',
     )
-    g2.refline(y=2.7, color='red', linestyle='--')
+
+    g1.set_titles(col_template='{col_name}')
+    g2.set_titles(col_template='{col_name}')
     sns.move_legend(g1, loc='center right', frameon=True, title='', fontsize='x-small')
-    sns.move_legend(g2, loc='center right', frameon=True, title='', fontsize='x-small')
 
-def plot_normalized_residual_histogram2d(results_batch:dict):
-    """Plot Normalized residuals vs. diameter"""
-    fig, ax = plt.subplots(constrained_layout=True, figsize=(6, 4))
-    residuals_to_plot = []
-
-    # Collect residuals per model
-    for mpc_number, results_for_asteroid in results_batch.items():
-
-        #diameter_group = _get_diameter_group(results_for_asteroid['none'])
-        diameter = load_diameter(mpc_number)
-
-        for model in PhotocenterModel:
-
-            results_object = results_for_asteroid[model.name.lower()]
-            residual_array = results_object.residuals_al_ac
-            outlier_rejection_flags = results_object.outlier_rejection_flags
-
-            # Normalize by uncertainty
-            residual_array = normalize_residuals(residual_array, results_object.astrometry_table)
-
-            # Filter out rejected outliers
-            residual_array = residual_array[outlier_rejection_flags]
-
-            residuals_to_plot.append(
-                pd.DataFrame({
-                    'diameter': diameter,
-                    'residuals': residual_array[:,1],
-                })
-            )
-
-    residuals_to_plot = pd.concat(residuals_to_plot)
-
-    # Plot histogram
-    sns.histplot(
-        residuals_to_plot,
-        x='diameter',
-        y='residuals',
-        ax=ax,
-        cbar=True,
-        cbar_kws={'label': 'count'}
-    )
-
-
-
-def plot_normalized_residual_histograms(results_batch:dict,
-                                        save_as: str = 'normalized_residuals.pdf',):
-    """Plot normalized residuals of the fits"""
-    residuals_to_plot = []
-
-    # Collect residuals per model
-    for mpc_number, results_for_asteroid in results_batch.items():
-
-        diameter_group = _get_diameter_group(results_for_asteroid['none'])
-
-        for model, model_name in zip(PhotocenterModel, photocenter_model_names):
-            results_object = results_for_asteroid[model.name.lower()]
-            residual_array = results_object.residuals_al_ac
-            outlier_rejection_flags = results_object.outlier_rejection_flags
-
-            # Normalize by uncertainty
-            residual_array = normalize_residuals(residual_array, results_object.astrometry_table)
-
-            # Filter out rejected outliers
-            residual_array = residual_array[outlier_rejection_flags]
-
-            residuals_to_plot.append(
-                pd.DataFrame({
-                    'model': model_name,
-                    'diameter_group': diameter_group,
-                    'residual': residual_array[:, 1],
-                })
-            )
-
-    # Plot histogram
-    residuals_to_plot = pd.concat(residuals_to_plot, ignore_index=True)
-    grid = sns.displot(
-        data=residuals_to_plot,
-        x='residual',
-        hue='diameter_group',
-        hue_order=diameter_groups,
-        col='model',
-        col_order=photocenter_model_names,
-        kind='hist',
-        element='step',
-        fill=False,
-        bins='auto',
-        stat='density',
-        common_norm=False,
-        common_bins=False,
-        height=4,
-        aspect=0.5,
-        facet_kws={'sharex': True, 'sharey': True},
-    )
-    x_normal = np.linspace(-10,10, 100)
-    y_normal = (1 / np.sqrt(2 * np.pi)) * np.exp(-0.5 * x_normal**2)
-    for ax in grid.axes.flat:
-        sns.lineplot(x=x_normal, y=y_normal, color='red', linewidth=.5, ax=ax)
-    grid.set(xlim=(-5, 5), xlabel='Normalized residuals', ylabel='Probability density')
-    grid.set_titles('{col_name}')
-    grid.savefig(FIG_SAVE_DIR / save_as)
-
-
-def plot_propagation_difference_after_5_yr(results_batch: dict,
-                                           save_as: str = 'propagation_diff_after_5_yr.pdf'):
-    """Plot the difference in propagation after 5 yrs, per orbit group
-    ECDF of absolute position changes after 5 yrs per group + Mahalanobis distance between two solutions"""
-    points_to_plot = []
-
-    for mpc_number, results_for_asteroid in results_batch.items():
-
-        diameter = load_diameter(mpc_number)
-        diameter_group = _get_diameter_group(results_for_asteroid['none'])
-        covariance_per_model = []
-        state_per_model = [] # epoch + state vector
-
-        for model in PhotocenterModel:
-            results = results_for_asteroid[model.name.lower()]
-            state_history = results.state_history
-            propagated_covariance = results.parameter_covariance_over_time
-
-            # Save final components
-            state_per_model.append(state_history[-1])
-            covariance_per_model.append(propagated_covariance[-6:, :])
-
-        for i, comparison in enumerate(model_comparisons):
-
-            assert state_per_model[i+1][0] == state_per_model[i][0], 'Epoch mismatch'
-
-            state_diff = (state_per_model[i+1] - state_per_model[i])[1:]
-            position_change = np.linalg.norm(state_diff[:3],)
-            kepler_elements = state_cart_to_kepler(cartesian_state=state_per_model[i+1][1:],
-                                                   epoch = state_per_model[i+1][0],
-                                                   ecliptic_frame=True)
-            a = kepler_elements[0]
-            mahalanobis_distance = np.sqrt(state_diff.T @ np.linalg.inv(covariance_per_model[i+1]) @ state_diff)
-            points_to_plot.append(
-                {
-                    'comparison': comparison,
-                    'diameter_group': diameter_group,
-                    'position_change': position_change,
-                    'diameter': diameter,
-                    'mahalanobis': mahalanobis_distance,
-                }
-            )
-
-    points_to_plot = pd.DataFrame(points_to_plot)
-    ecdf_grid = sns.displot(
-        data=points_to_plot,
-        x='position_change',
-        hue='diameter_group',
-        hue_order=diameter_groups,
-        col='comparison',
-        col_order=model_comparisons,
-        kind='ecdf',
-    )
-    mahalanobis_grid = sns.relplot(
-        data=points_to_plot,
-        x='diameter',
-        y='mahalanobis',
-        hue='diameter_group',
-        hue_order=diameter_groups,
-        col='comparison',
-        col_order=model_comparisons,
-        kind='scatter',
-        s=10,
-    )
-    ecdf_grid.set(xscale='log')
-    mahalanobis_grid.set(xscale='log', yscale='log')
 
 if __name__ == '__main__':
     nominal_results = collect_estimation_result_objects(
         output_dir=OUTPUT_DIR / 'photocenter_analysis_nominal',
     )
-    #plot_photocenter_offset_magnitudes(nominal_results)
-    plot_residual_rms_change(nominal_results)
-    plot_residual_change_rms(nominal_results)
-    plot_residual_hist(nominal_results)
-    #plot_propagation_difference_after_5_yr(nominal_results)
-    #plot_propagation_difference_after_5_yr(nominal_results)
-    #plot_normalized_residuals(nominal_results)
-    # #plot_normalized_residual_histogram2d(nominal_results)
-    # plot_photocenter_offset_magnitudes(
-    #     results_batch=collect_estimation_result_objects(OUTPUT_DIR / 'photocenter_analysis_nominal')
-    # )
-
-    # plot_formal_error_consistency(
-    #     results_batch_long_arc=collect_estimation_result_objects(OUTPUT_DIR / 'photocenter_analysis_nominal'),
-    #     results_batch_short_arc=collect_estimation_result_objects(OUTPUT_DIR / 'photocenter_analysis_dr3_span'),
-    # )
-    # plot_propagation_difference_after_5_yr(
-    #     results_batch=collect_estimation_result_objects(OUTPUT_DIR / 'photocenter_analysis_10yr')
-    # )
-    # plot_normalized_residual_histograms(
-    #     results_batch=collect_estimation_result_objects(OUTPUT_DIR / 'photocenter_analysis_nominal')
-    # )
-    #
-    # plot_state_biases(
-    #     results_batch=collect_estimation_result_objects(OUTPUT_DIR / 'photocenter_analysis_nominal')
-    # )
+    plot_state_biases(nominal_results)
     plt.show()
     pass
