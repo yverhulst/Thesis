@@ -62,7 +62,7 @@ def gaia_table() -> pd.DataFrame:
     minor_to_major = {minor: major for major, minors in MAJOR_ORBIT_GROUPS.items() for minor in minors}
     table = table.assign(major_class=table['class'].map(minor_to_major))
 
-    return table
+    return table.dropna()
 
 
 def get_orbit_group(mpc_number: int) -> str:
