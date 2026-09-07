@@ -1,14 +1,10 @@
 from dataclasses import replace
-from data.damit import find_best_models, DamitModel
-from postprocessing.helpers import state_cart_to_kepler
+from data.damit import find_best_models
 from simulations.config import EstimationConfig, PhotocenterModel
 from analysis.runner import EstimationJob, run_jobs
 import numpy as np
-from analysis.utils import gaia_table, collect_estimation_input_objects, collect_estimation_result_objects
-from data.jpl import load_diameter, sbdb_local
+from analysis.utils import gaia_table, collect_estimation_input_objects
 from pathlib import Path
-import pandas as pd
-from tudatpy.astro.element_conversion import cartesian_to_keplerian
 from tudatpy.astro.time_representation import DateTime
 
 
@@ -128,7 +124,7 @@ def create_jobs_photocenter_analysis_prefit(results_batch: dict) -> list[Estimat
 
 if __name__ == "__main__":
     #sample_photocenter_analysis()
-    jobs_list = create_jobs_photocenter_analysis_short_span()
-    run_jobs(jobs_list, Path.cwd() / 'output' / 'pca_short')
+    jobs_list = create_jobs_photocenter_analysis_long_propagation()
+    run_jobs(jobs_list, Path.cwd() / 'output' / 'pca_long')
 
     # pass

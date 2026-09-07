@@ -439,7 +439,7 @@ def plot_propagation_accuracy(results_batch):
     )
     g2 = sns.relplot(
         mahalanobis_to_plot,
-        x='diameter', 
+        x='diameter',
         y='mahalanobis_distance',
         kind='scatter',
         col='comparison',
@@ -467,5 +467,10 @@ if __name__ == '__main__':
     #         OUTPUT_DIR / 'pca_long'
     #     )
     # )
+    plot_state_biases(
+        results_batch=collect_estimation_result_objects(
+            output_dir=OUTPUT_DIR /'pca_nom'
+        )
+    )
     plt.show()
     pass

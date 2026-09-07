@@ -7,4 +7,4 @@ old/
 output/
 validation/jpl_ephemeris_tables
 CLAUDE.md
-data/sbdb.csv
+data/sbdb_old.csv
