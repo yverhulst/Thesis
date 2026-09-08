@@ -553,7 +553,7 @@ class EstimationSetup:
         if self.config.photocenter_model is PhotocenterModel.NONE:
             body_dimensions = None
         elif self.config.photocenter_model is PhotocenterModel.SPHERICAL:
-            body_dimensions = self.inputs.diameter / 2 if self.inputs.diameter else None
+            body_dimensions = self.inputs.diameter / 2
         else:
             body_dimensions = self.inputs.semi_axes
 
