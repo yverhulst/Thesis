@@ -156,19 +156,19 @@ def state_from_sbdb(mpc_number : int,) -> tuple[float, np.ndarray]:
     if any(np.isnan(num) for num in (a, e, i, om, w, ma, epoch)):
         raise LookupError(f'No state found in JPL SBDB for {mpc_number}')
 
-    ta = mean_to_true_anomaly(e, ma)
+    ta = mean_to_true_anomaly(e, np.deg2rad(ma))
     epoch = julian_day_to_seconds_since_epoch(epoch) # JD -> S
     a *= ASTRONOMICAL_UNIT # AU -> m
     kepler_elements = np.array((a, e, i, w, om, ta))
-    kepler_elements[2:] = np.deg2rad(kepler_elements[2:])
+    kepler_elements[2:5] = np.deg2rad(kepler_elements[2:5]) # TA is already rad
     state = keplerian_to_cartesian(
         keplerian_elements=kepler_elements,
         gravitational_parameter=1.32712440042e20
     )
 
     # Convert to J2000
-    state[:3] = state[:3] @ eclipj2000_to_j2000()
-    state[3:] = state[3:] @ eclipj2000_to_j2000()
+    state[:3] =  eclipj2000_to_j2000() @ state[:3]
+    state[3:] = eclipj2000_to_j2000() @ state[3:]
 
     # Convert to barycentric
     sun_state = spice.get_body_cartesian_state_at_epoch(
