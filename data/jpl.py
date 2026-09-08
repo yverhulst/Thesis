@@ -5,7 +5,10 @@ import numpy as np
 #import requests
 import pandas as pd
 from pathlib import Path
-
+from tudatpy.astro.element_conversion import mean_to_true_anomaly, keplerian_to_cartesian, eclipj2000_to_j2000
+from tudatpy.interface import spice
+from tudatpy.astro.time_representation import julian_day_to_seconds_since_epoch
+from tudatpy.constants import ASTRONOMICAL_UNIT
 
 @cache
 def sbdb_local() -> pd.DataFrame:
@@ -82,7 +85,7 @@ def load_asteroid_ephemeris(mpc_number : int | str,
 #     """Query the API to store the entire database locally"""
 #     url = 'https://ssd-api.jpl.nasa.gov/sbdb_query.api'
 #     params = {
-#         'fields': 'full_name,pdes,diameter,H',
+#         'fields': 'full_name,pdes,diameter,H,a,e,i,om,w,ma,epoch',
 #         'sb-ns': 'n', # Numbered bodies
 #         'sb-kind': 'a', # asteroids only
 #         'full-prec': 'true'
@@ -130,4 +133,48 @@ def load_diameter(mpc_number : int,
         raise LookupError('No diameter data in JPL SBDB')
 
     return diameter * 1e3
+
+def state_from_sbdb(mpc_number : int,) -> tuple[float, np.ndarray]:
+    """
+    Retrieve state vector from JPL SBDB. It is assumed the JPL orbit elements
+    are heliocentric ecliptic. Spice kernel needs to be loaded
+
+    Parameters
+    ----------
+    mpc_number
+
+    Returns
+    -------
+    float
+        Epoch since J2000
+    np.ndarray
+        State vector in SI, barycentric J2000
+    """
+    a, e, i, om, w, ma, epoch = sbdb_local().loc[
+        mpc_number, ['a', 'e', 'i', 'om', 'w', 'ma', 'epoch']]
+
+    if any(np.isnan(num) for num in (a, e, i, om, w, ma, epoch)):
+        raise LookupError(f'No state found in JPL SBDB for {mpc_number}')
+
+    ta = mean_to_true_anomaly(e, ma)
+    epoch = julian_day_to_seconds_since_epoch(epoch) # JD -> S
+    a *= ASTRONOMICAL_UNIT # AU -> m
+    kepler_elements = np.array((a, e, i, w, om, ta))
+    kepler_elements[2:] = np.deg2rad(kepler_elements[2:])
+    state = keplerian_to_cartesian(
+        keplerian_elements=kepler_elements,
+        gravitational_parameter=1.32712440042e20
+    )
+
+    # Convert to J2000
+    state[:3] = state[:3] @ eclipj2000_to_j2000()
+    state[3:] = state[3:] @ eclipj2000_to_j2000()
+
+    # Convert to barycentric
+    sun_state = spice.get_body_cartesian_state_at_epoch(
+        'Sun', 'SSB', 'J2000', 'NONE', epoch
+    )
+    state += sun_state
+
+    return epoch, state
 
