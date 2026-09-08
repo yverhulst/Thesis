@@ -11,7 +11,6 @@ from data.gaia import GaiaAstrometry
 #Constants
 RAD2MAS = 206264.8 * 1000
 MU = 1.32712440042e20  # Gravitational parameter of the sun
-spice.load_kernel('data/ephemerides/de440.bsp')
 
 def radec_to_alac(position_angle_scan: float,
                   declination: float,) -> np.ndarray:
