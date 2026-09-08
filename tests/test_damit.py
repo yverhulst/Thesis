@@ -63,10 +63,19 @@ def test_raises_when_model_id_not_found():
         DamitModel(mpc_number=1, model_id=6000)
 
 
-def test_damit_diameter_used_over_custom_parameter():
-    """Test that always the known DAMIT diameter is used over custom diameter"""
-    damit_model = DamitModel(mpc_number = 1, diameter = -1000)
+def test_provided_diameter_used_over_damit_size():
+    """Test that a provided diameter is used over the size known on DAMIT"""
+    damit_model = DamitModel(mpc_number = 1, diameter = 500000)
+
+    expected_volume = (4/3) * np.pi * (500000/2) **3
+
+    assert np.isclose(damit_model.mesh.volume, expected_volume, rtol=1e-2)
+
+
+def test_damit_size_used_without_provided_diameter():
+    """Test that the size known on DAMIT is used when no diameter is provided"""
+    damit_model = DamitModel(mpc_number = 1)
 
     expected_volume = (4/3) * np.pi * (938000/2) **3
 
-    assert np.isclose(damit_model.mesh.volume,expected_volume, rtol=1e-2)
+    assert np.isclose(damit_model.mesh.volume, expected_volume, rtol=1e-2)

@@ -79,7 +79,7 @@ class DamitModel:
         model_id : int
             Model ID to retrieve. If not provided, best model (highest quality flag) is retrieved for this asteroid
         diameter : float | None
-            Diameter that is used in case no size data is available on DAMIT
+            Volume-equivalent diameter (m) to scale the model to. The DAMIT size is only used if this is not given
         """
         self.mpc_number = mpc_number
 
@@ -114,20 +114,19 @@ class DamitModel:
 
         # Scale mesh lengths to meters
         is_calibrated = self.model['calibrated_size']
-        if not np.isnan(is_calibrated) and is_calibrated:
-            scale_factor = 1e3 # Model lengths are in km
+        if diameter is None: # Only without a provided diameter is the DAMIT size used
+            if not np.isnan(is_calibrated) and is_calibrated:
+                mesh.apply_scale(1e3) # Model lengths are in km
+                assert mesh.volume > 0, 'Volume is negative'
+                return mesh
 
-        else: # Uncalibrated models have unit volume and are sized with the volume-equivalent diameter
-            if not np.isnan(self.model['equiv_diameter']):
-                diameter = self.model['equiv_diameter'] * 1e3 # DAMIT diameter is always chosen over optional provided diameter
-            if diameter is None:
+            if np.isnan(self.model['equiv_diameter']):
                 raise LookupError(f"Model {self.model['id']} has no calibrated size and no equivalent diameter")
+            diameter = self.model['equiv_diameter'] * 1e3
 
-            # Volume of the mesh must be the same as sphere with equivalent diameter
-            required_volume = 4/3 * np.pi * (diameter/2) ** 3
-            scale_factor = np.cbrt(required_volume / mesh.volume)
-
-        mesh.apply_scale(scale_factor)
+        # Volume of the mesh must be the same as sphere with equivalent diameter
+        required_volume = 4/3 * np.pi * (diameter/2) ** 3
+        mesh.apply_scale(np.cbrt(required_volume / mesh.volume))
         assert mesh.volume > 0, 'Volume is negative'
 
         return mesh
