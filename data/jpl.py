@@ -85,7 +85,7 @@ def load_asteroid_ephemeris(mpc_number : int | str,
 #     """Query the API to store the entire database locally"""
 #     url = 'https://ssd-api.jpl.nasa.gov/sbdb_query.api'
 #     params = {
-#         'fields': 'full_name,pdes,diameter,H,a,e,i,om,w,ma,epoch',
+#         'fields': 'full_name,pdes,diameter,class,H,a,e,i,om,w,ma,epoch',
 #         'sb-ns': 'n', # Numbered bodies
 #         'sb-kind': 'a', # asteroids only
 #         'full-prec': 'true'
@@ -107,7 +107,7 @@ def load_diameter(mpc_number : int,
     """
     Load diameter from JPL SBDB by asteroid's MPC
 
-    !!SBDB retrieved on 7 aug 2026
+    !!SBDB retrieved on 9 sep 2026
 
     Parameters
     ----------
