@@ -23,7 +23,7 @@ photocenter_model_names = {'none': 'None', 'spherical': 'Spherical', 'ellipsoida
 model_comparisons = {
     'Spherical | None': ('none', 'spherical'),
     'Ellipsoidal | Spherical' : ('spherical', 'ellipsoidal'),}
-blue_cmap = sns.color_palette('crest', as_cmap=True)
+blue_cmap = sns.color_palette('mako_r', as_cmap=True)
 diameter_group_order = ['0-25 KM', '25-50 KM', '50-75 KM', '75-100 KM', '100+ KM']
 
 
@@ -127,7 +127,7 @@ def plot_photocenter_offset_magnitudes(results_batch: dict,
         extend='max',
         label=r'Axial ratio $(a/b)$'
     )
-    ax.set(xlabel='Diameter (km)', ylabel=r'RMS $\Delta_{total, sph.}$ / RMS $\Delta_{total, ell.}$',
+    ax.set(xlabel='Diameter (km)', ylabel=r'RMS $\Delta_{total, ell.}$ / RMS $\Delta_{total, sph.}$',
            ylim=(0.5,1.5), xlim=(0,200))
     ax.axhline(y=1, linestyle='--', color='red', zorder=0, linewidth=1)
     fig.savefig(FIG_SAVE_DIR/relative_plot_save_as,dpi=300, bbox_inches='tight')
@@ -143,16 +143,17 @@ def plot_residual_rms_change(results_batch: dict,
     for mpc_number, results_for_asteroid in results_batch.items():
 
         diameter_group = gaia_table().loc[mpc_number, 'diameter_group']
+        diameter = load_diameter(mpc_number)
+        axial_ratio = _get_axial_ratio(results_for_asteroid['none'])
         residuals_rms = {}
 
         for model in PhotocenterModel:
 
             results_object = results_for_asteroid[model.name.lower()]
             residual_array = results_object.residuals_al_ac
-            outlier_rejection_flags = results_object.outlier_rejection_flags
 
             # Filter out rejected outliers
-            residual_array = residual_array[outlier_rejection_flags,1] # Take AL component only
+            residual_array = residual_array[:,1] # Take AL component only
 
             residuals_rms[model.name.lower()] = np.sqrt(np.mean(np.square(residual_array)))
 
@@ -163,6 +164,8 @@ def plot_residual_rms_change(results_batch: dict,
                     'model_comparison': name,
                     'rms_change': residuals_rms[m1] / residuals_rms[m0], # Better model / worse model
                     'diameter_group': diameter_group,
+                    'diameter': diameter / 1e3,
+                    'axial_ratio': axial_ratio,
                 }
             )
 
@@ -180,6 +183,87 @@ def plot_residual_rms_change(results_batch: dict,
     g.refline(y=1, linestyle='--', color='red', linewidth=1)
     g.set_titles(col_template="{col_name}")
     g.savefig(FIG_SAVE_DIR/save_as, dpi=300, bbox_inches='tight')
+
+    # Plot the RMS change vs axial ratio for the spherical/ellipsoid comparison
+    fig, ax = plt.subplots(figsize=(5,3),constrained_layout=True)
+    norm = plt.Normalize(points_to_plot['diameter'].min(), 200) # Cutoff at 200 km
+    sns.scatterplot(
+        points_to_plot[points_to_plot['model_comparison'] == 'Ellipsoidal | Spherical'],
+        x='axial_ratio',
+        y='rms_change',
+        hue='diameter',
+        hue_norm=norm,
+        palette=blue_cmap,
+        legend=False,
+        ax=ax,
+    )
+    fig.colorbar(
+        mpl.colorizer.ColorizingArtist(
+            mpl.colorizer.Colorizer(
+                norm=norm,
+                cmap=blue_cmap,
+            )
+        ),
+        ax=ax,
+        extend='max',
+        label=r'Diameter (km)')
+    ax.set(xlim=(1,2.5), xlabel=r'Axial ratio $(a/b)$', ylabel=r'$RMS (\Delta AL)_{+} / RMS (\Delta AL)_{-}$')
+
+def plot_outlier_count(results_batch: dict, ):
+    """Plot the number of outliers between the photocenter model  options"""
+    points_to_plot = []
+
+    for mpc_number, results_for_asteroid in results_batch.items():
+
+        diameter = load_diameter(mpc_number)
+        outlier_counts = {}
+
+        for model in PhotocenterModel:
+            results_object = results_for_asteroid[model.name.lower()]
+            outlier_flags = results_object.outlier_rejection_flags
+            outlier_counts[model.name.lower()] = np.sum(~outlier_flags)
+
+        for name, (m0, m1) in model_comparisons.items():
+            points_to_plot.append(
+                {
+                    'model_comparison': name,
+                    'outlier_count_better': outlier_counts[m1],
+                    'outlier_count_worse': outlier_counts[m0],
+                    'diameter': diameter / 1e3,
+                }
+            )
+
+    points_to_plot = pd.DataFrame(points_to_plot)
+
+    norm = plt.Normalize(points_to_plot['diameter'].min(), 200)
+    g = sns.relplot(
+        points_to_plot,
+        x='outlier_count_worse',
+        y='outlier_count_better',
+        hue='diameter',
+        hue_norm=norm,
+        palette=blue_cmap,
+        legend=False,
+        kind='scatter',
+        col='model_comparison',
+    )
+    for ax in g.axes.flat:
+        ax.axline((0,0), slope=1, linestyle='--', color='red', linewidth=1)
+    g.figure.colorbar(
+        mpl.colorizer.ColorizingArtist(
+            mpl.colorizer.Colorizer(
+                cmap=blue_cmap,
+                norm=norm
+            )
+        ),
+        label='Diameter (km)',
+        extend='max',
+        ax=g.axes
+    )
+    g.set_axis_labels('Outlier count (worse model)', 'Outlier count (better model)')
+    g.set_titles(col_template="{col_name}")
+
+
 
 
 def plot_residual_change_rms(results_batch: dict,
@@ -237,6 +321,7 @@ def plot_residual_change_rms(results_batch: dict,
         extend='max',
         label=r"Axial ratio $(a/b)$")
 
+    g.set(xlim=(0,200))
     g.set_axis_labels('Diameter (km)', r'$RMS \delta (\Delta AL / \sigma_{AL})$')
     g.set_titles(col_template="{col_name}")
     g.savefig(FIG_SAVE_DIR/save_as, dpi=300, bbox_inches='tight')
@@ -364,37 +449,23 @@ def plot_state_biases(results_batch: dict,
         label=r'Axial ratio $(a/b)$',
         extend='max'
     )
-
-    g2 = sns.relplot( # Mahalanobis distance between solutions vs diameter
+    g2 = sns.catplot(
         points_to_plot,
-        x='diameter',
+        x='diameter_group',
         y='mahalanobis',
-        hue='axial_ratio',
-        hue_norm = norm,
-        palette=blue_cmap,
         col='model_comparison',
-        legend=False,
-        kind='scatter',
-    )
-    g2.refline(y=2.7, color='red', linestyle='--')
-    g2.figure.colorbar(
-        mpl.colorizer.ColorizingArtist(
-            mpl.colorizer.Colorizer(
-                norm=norm,
-                cmap=blue_cmap,
-            )
-        ),
-        ax = g2.axes.flatten(),
-        label=r'Axial ratio $(a/b)$',
-        extend='max'
+        order=diameter_group_order,
+        kind='box'
+
     )
 
+    g2.refline(y=2.7, color='red', linestyle='--')
     g1.set(
         yscale='log', xlabel=r'Diameter (km)', ylabel=r'$\Delta r$ (m)'
     )
     g2.set(
         yscale='log',
-        xlabel=r'Diameter (km)', ylabel='Mahalanobis distance',
+        xlabel=r'Diameter', ylabel='Mahalanobis distance',
     )
 
     g1.set_titles(col_template='{col_name}')
@@ -446,6 +517,7 @@ def plot_propagation_accuracy(results_batch):
             mahalanobis_to_plot.append(
                 {'comparison': name,
                  'diameter': diameter / 1e3, # to KM
+                 'diameter_group': diameter_group,
                  'mahalanobis_distance': mahalanobis_distance,
                  'axial_ratio': axial_ratio,}
             )
@@ -475,36 +547,23 @@ def plot_propagation_accuracy(results_batch):
         hue='diameter_group',
         hue_order=diameter_group_order,
         col='comparison',
+        estimator='median',
         facet_kws=dict(sharey=False, legend_out=False),
         kind='line',
     )
-    norm = plt.Normalize(mahalanobis_to_plot['axial_ratio'].min(), 1.5) # Show up to 1.5
 
-    g2 = sns.relplot(
+    g2 = sns.catplot(
         mahalanobis_to_plot,
-        x='diameter',
+        x='diameter_group',
         y='mahalanobis_distance',
-        hue='axial_ratio',
-        hue_norm = norm,
-        palette=blue_cmap,
-        legend=False,
-        kind='scatter',
+        order=diameter_group_order,
+        kind='box',
         col='comparison',
     )
-    g2.figure.colorbar(
-        mpl.colorizer.ColorizingArtist(
-            mpl.colorizer.Colorizer(
-                cmap=blue_cmap,
-                norm=norm,
-            )
-        ),
-        label='Axial ratio $(a/b)$',
-        extend='max',
-        ax=g2.axes
-    )
 
+    g2.refline(y=2.7, linestyle='--', color='red', linewidth=1)
     g1.set_axis_labels('Epoch (yr)', r'$\Delta r (m)$')
-    g2.set_axis_labels('Diameter (km)','Mahalanobis distance')
+    g2.set_axis_labels('Diameter','Mahalanobis distance')
     g2.set(yscale='log')
     g1.set_titles(col_template='{col_name}')
     g2.set_titles(col_template='{col_name}')
@@ -516,6 +575,7 @@ if __name__ == '__main__':
     nominal_results = collect_estimation_result_objects(
         output_dir=OUTPUT_DIR / 'pca_nom'
     )
+    plot_outlier_count(nominal_results)
     plot_photocenter_offset_magnitudes(
         nominal_results
     )
