@@ -8,6 +8,7 @@ from postprocessing.helpers import RAD2MAS, covariance_cart_to_kepler, state_car
 from analysis.utils import collect_estimation_result_objects, gaia_table
 from simulations import EstimationResults
 from simulations.config import PhotocenterModel
+import matplotlib as mpl
 import seaborn as sns
 import pandas as pd
 from scipy.stats import norm
@@ -29,13 +30,18 @@ diameter_group_order = ['0-25 KM', '25-50 KM', '50-75 KM', '75-100 KM', '100+ KM
 def _get_axial_ratio(results: EstimationResults) -> float:
     """Get a/b axial ratio from a results object"""
     semi_axes = list(results.metadata['asteroid_semi_axes'])
-    return semi_axes[0] / semi_axes[1]
+    ratio = semi_axes[0] / semi_axes[1]
+    assert ratio >= 1
+
+    return ratio
 
 
 def plot_photocenter_offset_magnitudes(results_batch: dict,
                                        absolute_plot_save_as: str = 'correction_magnitudes_absolute.pdf',
                                        relative_plot_save_as: str = 'correction_magnitudes_relative.pdf',):
-    """Plot the (RMS) magnitudes of the spherical and ellipsoidal photocenter offset corrections, colored by axial ratio"""
+    """Plot the RMS of the photocenter offset magnitudes for both spherical and ellipsoidal models.
+    First the absolute sizes of the  corrections, compared with diameter. Then the relative size, compared with
+    diameter and axial ratio"""
     points_to_plot = []
 
     for mpc_number, results_for_asteroid in results_batch.items():
@@ -69,13 +75,8 @@ def plot_photocenter_offset_magnitudes(results_batch: dict,
     ).reset_index()
     points_to_plot['corr_ratio'] = points_to_plot['ellipsoidal'] / points_to_plot['spherical']
 
-    fig, ax = plt.subplots(figsize=(4,2.5),constrained_layout=True)
+    fig, ax = plt.subplots(figsize=(5,3),constrained_layout=True)
     norm = plt.Normalize(points_to_plot["diameter"].min(), 250) # Shows diameter up to 250 km
-    sm = plt.cm.ScalarMappable(cmap=blue_cmap, norm=norm)
-    sm.set_array([])
-
-    cbar = plt.colorbar(sm, ax=ax, extend='max')
-    cbar.set_label("Diameter (km)")
 
     sns.scatterplot( # Plot spherical vs ellipsoidal correction colored by diameter
         points_to_plot,
@@ -86,19 +87,25 @@ def plot_photocenter_offset_magnitudes(results_batch: dict,
         palette=blue_cmap,
         legend=False,
         ax=ax,
-        s=10
+    )
+    fig.colorbar(
+        mpl.colorizer.ColorizingArtist(
+            mpl.colorizer.Colorizer(
+                norm=norm,
+                cmap=blue_cmap,
+            )
+        ),
+        ax=ax,
+        extend='max',
+        label='Diameter (km)'
     )
     ax.axline((0, 0), slope=1, color="red", linestyle="--", linewidth=1, zorder=0)
-    ax.set(xlabel=r'$RMS_{corr,sph}$ (mas)', ylabel=r'$RMS_{corr,ell}$ (mas)')
+    ax.set(xlabel=r'RMS $\Delta_{total, sph.}$ (mas)', ylabel=r'RMS $\Delta_{total, ell.}$ (mas)')
     fig.savefig(FIG_SAVE_DIR/absolute_plot_save_as,dpi=300, bbox_inches='tight')
 
-    fig, ax = plt.subplots(figsize=(4,2.5),constrained_layout=True)
+    fig, ax = plt.subplots(figsize=(5,3),constrained_layout=True)
     norm = plt.Normalize(points_to_plot["axial_ratio"].min(), 1.5) # Cut-off at 1.5 axial ratio
-    sm = plt.cm.ScalarMappable(cmap=blue_cmap, norm=norm)
-    sm.set_array([])
 
-    cbar = plt.colorbar(sm, ax=ax, extend='max')
-    cbar.set_label(r"Axial ratio ($a/b$)")
     sns.scatterplot( # Plot comparing spherical and ellipsoid correction sizes
         points_to_plot,
         x='diameter',
@@ -108,19 +115,28 @@ def plot_photocenter_offset_magnitudes(results_batch: dict,
         hue_norm=norm,
         legend=False,
         ax=ax,
-        s=10
     )
-    ax.set_xlabel('Diameter (km)')
-    ax.set_ylabel(r'$RMS_{corr,ell} / RMS_{corr,sph}$')
-    ax.set_ylim(0.5, 1.5)
-    ax.set_xlim(0, 100)
-
+    fig.colorbar(
+        mpl.colorizer.ColorizingArtist(
+            mpl.colorizer.Colorizer(
+                norm=norm,
+                cmap=blue_cmap,
+            )
+        ),
+        ax=ax,
+        extend='max',
+        label=r'Axial ratio $(a/b)$'
+    )
+    ax.set(xlabel='Diameter (km)', ylabel=r'RMS $\Delta_{total, sph.}$ / RMS $\Delta_{total, ell.}$',
+           ylim=(0.5,1.5), xlim=(0,200))
     ax.axhline(y=1, linestyle='--', color='red', zorder=0, linewidth=1)
     fig.savefig(FIG_SAVE_DIR/relative_plot_save_as,dpi=300, bbox_inches='tight')
 
 
-def plot_residual_rms_change(results_batch: dict,):
-    """Plot the change in RMS of the residuals between subsequent photocenter model options"""
+def plot_residual_rms_change(results_batch: dict,
+                             save_as: str = 'photocenter_change_rms.pdf'):
+    """Plot the change in RMS of the residuals between subsequent photocenter model options.
+    Shows if residuals have improved (ratio < 1) or worsened (ratio > 1) between the different models."""
     points_to_plot = []
 
     # Collect residual RMS per asteroid, per model
@@ -134,9 +150,6 @@ def plot_residual_rms_change(results_batch: dict,):
             results_object = results_for_asteroid[model.name.lower()]
             residual_array = results_object.residuals_al_ac
             outlier_rejection_flags = results_object.outlier_rejection_flags
-
-            # Normalize by uncertainty
-            residual_array = normalize_residuals(residual_array, results_object.astrometry_table)
 
             # Filter out rejected outliers
             residual_array = residual_array[outlier_rejection_flags,1] # Take AL component only
@@ -160,28 +173,33 @@ def plot_residual_rms_change(results_batch: dict,):
         y='rms_change',
         order=diameter_group_order,
         col='model_comparison',
+        sharey=False,
         kind='box',
     )
-    g.set(xlabel='Diameter (km)',ylabel=r'$RMS (\Delta AL / \sigma_{AL})_{+} / RMS (\Delta AL / \sigma_{AL})_{-}$')
+    g.set_axis_labels('Diameter', r'$RMS (\Delta AL)_{+} / RMS (\Delta AL)_{-}$')
     g.refline(y=1, linestyle='--', color='red', linewidth=1)
     g.set_titles(col_template="{col_name}")
+    g.savefig(FIG_SAVE_DIR/save_as, dpi=300, bbox_inches='tight')
 
 
-def plot_residual_change_rms(results_batch: dict,):
-    """This plots the RMS of the change in residuals between models, showing by how much residuals move"""
+def plot_residual_change_rms(results_batch: dict,
+                             save_as: str = 'photocenter_rms_of_change.pdf'):
+    """This plots the RMS of the change in normalized residuals between models, showing by how much the
+    residual values move around with different model options. Note: outliers are INCLUDED in the computation of the RMS"""
     points_to_plot = []
 
     # Collect residual RMS per asteroid, per model
     for mpc_number, results_for_asteroid in results_batch.items():
 
-        diameter_group = gaia_table().loc[mpc_number, 'diameter_group']
-        residual_arrays = {} # Normalized residuals per model
+        axial_ratio = _get_axial_ratio(results_for_asteroid['none'])
+        diameter = load_diameter(mpc_number)
+        residual_arrays = {} #  residuals per model
 
         for model in PhotocenterModel:
             results_object = results_for_asteroid[model.name.lower()]
             residual_array = results_object.residuals_al_ac
-            normalized_residual_array = normalize_residuals(residual_array, results_object.astrometry_table)
-            residual_arrays[model.name.lower()] = normalized_residual_array[:,1] # AL component only
+            residual_array = normalize_residuals(residual_array, results_object.astrometry_table)
+            residual_arrays[model.name.lower()] = residual_array[:,1] # AL component only
 
         for name, (m0, m1) in model_comparisons.items():
             residual_diff = residual_arrays[m1] - residual_arrays[m0]
@@ -191,25 +209,41 @@ def plot_residual_change_rms(results_batch: dict,):
                 {
                     'model_comparison': name,
                     'rms_change': residual_diff_rms,
-                    'diameter_group': diameter_group,
+                    'diameter': diameter / 1e3, # to KM
+                    'axial_ratio': axial_ratio,
                 }
             )
 
     points_to_plot = pd.DataFrame(points_to_plot)
+    norm = plt.Normalize(points_to_plot["axial_ratio"].min(), 1.5)  # Cut-off at 1.5 axial ratio
 
-    g = sns.displot(
+    g = sns.relplot(
         points_to_plot,
-        x='rms_change',
-        hue='diameter_group',
+        x='diameter',
+        y='rms_change',
+        hue='axial_ratio',
+        hue_norm=norm,
+        palette=blue_cmap,
         col='model_comparison',
-        kind='ecdf',
+        legend=False,
+        facet_kws=dict(sharey=False),
+        kind='scatter'
     )
-    g.set(xscale='log', xlabel=r'$RMS$ $\delta (\Delta AL / \sigma_{AL}))$')
-    sns.move_legend(g, loc='center right', title='', frameon=True)
+
+    g.figure.colorbar(
+        mpl.colorizer.ColorizingArtist(
+            mpl.colorizer.Colorizer(norm=norm, cmap=blue_cmap)),
+        ax=g.axes.flatten(),
+        extend='max',
+        label=r"Axial ratio $(a/b)$")
+
+    g.set_axis_labels('Diameter (km)', r'$RMS \delta (\Delta AL / \sigma_{AL})$')
     g.set_titles(col_template="{col_name}")
+    g.savefig(FIG_SAVE_DIR/save_as, dpi=300, bbox_inches='tight')
 
 
-def plot_residual_hist(results_batch: dict,):
+def plot_residual_hist(results_batch: dict,
+                       save_as: str = 'photocenter_residuals_hist.pdf'):
     """Plot Histogram of residuals (spherical correction only)"""
     points_to_plot = []
 
@@ -235,13 +269,14 @@ def plot_residual_hist(results_batch: dict,):
 
     points_to_plot = pd.concat(points_to_plot)
 
-    fig, ax = plt.subplots(constrained_layout=True, figsize=(4,2.5))
+    fig, ax = plt.subplots(constrained_layout=True, figsize=(5,3))
     sns.histplot(
         points_to_plot,
         x='residuals',
         element='step',
         fill=False,
         hue='diameter_group',
+        hue_order = diameter_group_order,
         ax=ax,
         stat='density',
         common_norm=False,
@@ -257,12 +292,13 @@ def plot_residual_hist(results_batch: dict,):
     )
     ax.set(xlabel=r'$\Delta AL / \sigma_{AL}$')
     sns.move_legend(ax, loc='center right', title='', frameon=True, fontsize='x-small')
+    fig.savefig(FIG_SAVE_DIR/save_as, dpi=300, bbox_inches='tight')
 
 
 def plot_state_biases(results_batch: dict,
-                      save_sma_deviations_as: str = "sma_deviations.pdf",
-                      save_mahalanobis_offsets_as: str = "mahalanobis_offsets.pdf",):
-    """Plot biases in initial state. Both pure position change (semi-major axis) and Mahalanobis offset"""
+                      save_position_change_as: str = "photocenter_bias_position_changes.pdf",
+                      save_mahalanobis_offsets_as: str = "photocenter_bias_mahalanobis.pdf",):
+    """Plot biases in initial state. Both pure position change and Mahalanobis offset"""
     points_to_plot = []
 
     for mpc_number, results_for_asteroid in results_batch.items():
@@ -278,34 +314,26 @@ def plot_state_biases(results_batch: dict,
             state = results.estimated_parameters
             parameter_covariance = results.parameter_covariance
             epoch = results.config['estimation_epoch']
-            kepler_elems = state_cart_to_kepler(state, epoch, True)
-            kepler_covariance = covariance_cart_to_kepler(parameter_covariance, state, epoch)
 
             states_and_covars[model.name.lower()] = {
                 'state': state,
-                'kepler': kepler_elems,
-                'covariance_kepler': kepler_covariance,
                 'covariance': parameter_covariance,
                 'epoch': epoch,
             }
 
-
         # Compute bias between model choices for this asteroid
         for name, (m0, m1) in model_comparisons.items():
             state_diff = states_and_covars[m1]['state'] - states_and_covars[m0]['state']
-            kepler_diff = states_and_covars[m1]['kepler'] - states_and_covars[m0]['kepler']
-            kepler_covariance = states_and_covars[m1]['covariance_kepler']
-            sigma_a = np.sqrt(kepler_covariance[0,0]) # sqrt(sigma_a^2)
-            state_covariance = states_and_covars[m1]['covariance']
+            position_diff = np.linalg.norm(state_diff[:3])
+            state_covariance = states_and_covars[m1]['covariance'] # Take better model covariance
             mahalanobis = np.sqrt(state_diff.T @ np.linalg.inv(state_covariance) @ state_diff)
 
             points_to_plot.append(
                 {
                     'model_comparison': name,
                     'diameter_group': diameter_group,
-                    'a_diff': abs(kepler_diff[0]),
-                    'sigma_a': sigma_a,
-                    'diameter': diameter,
+                    'position_diff': position_diff,
+                    'diameter': diameter / 1e3, # to KM
                     'mahalanobis': mahalanobis,
                     'axial_ratio': axial_ratio,
                 }
@@ -313,22 +341,29 @@ def plot_state_biases(results_batch: dict,
 
     points_to_plot = pd.DataFrame(points_to_plot)
 
-    g1 = sns.relplot( # semi-major axis uncertainty vs change
+    norm = plt.Normalize(points_to_plot["axial_ratio"].min(), 1.5)
+    g1 = sns.relplot( # Pure position shift at estimation epoch
         points_to_plot,
-        x='sigma_a',
-        y='a_diff',
-        hue='diameter_group',
+        x='diameter',
+        y='position_diff',
+        hue='axial_ratio',
+        hue_norm = norm,
+        palette=blue_cmap,
         col='model_comparison',
-        facet_kws={'legend_out': False},
+        legend=False,
         kind='scatter',
-        s=10,
-        rasterized=True,
     )
-
-    # Colorbar for the axial ratios
-    norm = plt.Normalize(points_to_plot["axial_ratio"].min(), 2)
-    sm = plt.cm.ScalarMappable(cmap=blue_cmap, norm=norm)
-    sm.set_array([])
+    g1.figure.colorbar(
+        mpl.colorizer.ColorizingArtist(
+            mpl.colorizer.Colorizer(
+                norm=norm,
+                cmap=blue_cmap,
+            )
+        ),
+        ax = g1.axes.flatten(),
+        label=r'Axial ratio $(a/b)$',
+        extend='max'
+    )
 
     g2 = sns.relplot( # Mahalanobis distance between solutions vs diameter
         points_to_plot,
@@ -338,30 +373,32 @@ def plot_state_biases(results_batch: dict,
         hue_norm = norm,
         palette=blue_cmap,
         col='model_comparison',
-        col_order=list(model_comparisons.keys()),
         legend=False,
         kind='scatter',
-        rasterized=True,
-        s=10,
     )
-    cbar = plt.colorbar(sm, ax=g2.axes.flat[1], extend='max')
-    cbar.set_label("Axial ratio (a/b)")
-
-    for ax in g1.axes.flat:
-        ax.axline((1,1), slope=1, color='red', linestyle='--', linewidth=1)
     g2.refline(y=2.7, color='red', linestyle='--')
+    g2.figure.colorbar(
+        mpl.colorizer.ColorizingArtist(
+            mpl.colorizer.Colorizer(
+                norm=norm,
+                cmap=blue_cmap,
+            )
+        ),
+        ax = g2.axes.flatten(),
+        label=r'Axial ratio $(a/b)$',
+        extend='max'
+    )
 
     g1.set(
-        xscale='log',yscale='log', xlabel=r'$\sigma_a$ (m)', ylabel=r'$\Delta a$ (m)'
+        yscale='log', xlabel=r'Diameter (km)', ylabel=r'$\Delta r$ (m)'
     )
     g2.set(
-        xscale='log', yscale='log',
-        xlabel=r'Diameter (m)', ylabel='Mahalanobis distance',
+        yscale='log',
+        xlabel=r'Diameter (km)', ylabel='Mahalanobis distance',
     )
 
     g1.set_titles(col_template='{col_name}')
     g2.set_titles(col_template='{col_name}')
-    sns.move_legend(g1, loc='center right', frameon=True, title='', fontsize='x-small')
 
 
 def plot_propagation_accuracy(results_batch):
@@ -372,14 +409,16 @@ def plot_propagation_accuracy(results_batch):
 
     epochs_interpolation = np.linspace(
         DateTime(2020, 1, 1, 0, 0, 0).epoch(),
-        DateTime(2024, 12, 1, 0, 0, 0).epoch(),
+        DateTime(2025, 1, 1, 0, 0, 0).epoch(),
         100
     )
+    epochs_to_years = lambda epoch: (epoch / (365.25*86400)) + 2000
 
     for mpc_number, results_for_asteroid in results_batch.items():
 
         diameter = load_diameter(mpc_number)
         diameter_group = gaia_table().loc[mpc_number, 'diameter_group']
+        axial_ratio = _get_axial_ratio(results_for_asteroid['none'])
         final_states = {}
         final_covars = {}
         states_at_common_epochs = {}
@@ -406,8 +445,9 @@ def plot_propagation_accuracy(results_batch):
 
             mahalanobis_to_plot.append(
                 {'comparison': name,
-                 'diameter': diameter,
-                 'mahalanobis_distance': mahalanobis_distance, }
+                 'diameter': diameter / 1e3, # to KM
+                 'mahalanobis_distance': mahalanobis_distance,
+                 'axial_ratio': axial_ratio,}
             )
 
             # Compute position differences at the common epochs
@@ -418,7 +458,7 @@ def plot_propagation_accuracy(results_batch):
                 pd.DataFrame(
                     {
                         'diameter_group':diameter_group,
-                        'epochs': epochs_interpolation,
+                        'epochs': epochs_to_years(epochs_interpolation),
                         'comparison': name,
                         'position_diffs': position_diffs,
                     }
@@ -433,51 +473,72 @@ def plot_propagation_accuracy(results_batch):
         x='epochs',
         y='position_diffs',
         hue='diameter_group',
+        hue_order=diameter_group_order,
         col='comparison',
         facet_kws=dict(sharey=False, legend_out=False),
         kind='line',
     )
+    norm = plt.Normalize(mahalanobis_to_plot['axial_ratio'].min(), 1.5) # Show up to 1.5
+
     g2 = sns.relplot(
         mahalanobis_to_plot,
         x='diameter',
         y='mahalanobis_distance',
+        hue='axial_ratio',
+        hue_norm = norm,
+        palette=blue_cmap,
+        legend=False,
         kind='scatter',
         col='comparison',
-        s=10
     )
-    g1.set( xlabel='Epoch',ylabel=r'$\Delta r (m)$')
-    g2.set(yscale='log', xlabel='Diameter (m)',ylabel='Mahalanobis distance')
-    sns.move_legend(g1, loc='upper left', bbox_to_anchor=(0.05,.95), frameon=True, title='', fontsize='x-small')
+    g2.figure.colorbar(
+        mpl.colorizer.ColorizingArtist(
+            mpl.colorizer.Colorizer(
+                cmap=blue_cmap,
+                norm=norm,
+            )
+        ),
+        label='Axial ratio $(a/b)$',
+        extend='max',
+        ax=g2.axes
+    )
+
+    g1.set_axis_labels('Epoch (yr)', r'$\Delta r (m)$')
+    g2.set_axis_labels('Diameter (km)','Mahalanobis distance')
+    g2.set(yscale='log')
+    g1.set_titles(col_template='{col_name}')
+    g2.set_titles(col_template='{col_name}')
+    sns.move_legend(g1, loc='upper left', bbox_to_anchor=(0.08,.92), frameon=True, title='', fontsize='x-small')
 
 
 
 if __name__ == '__main__':
+    nominal_results = collect_estimation_result_objects(
+        output_dir=OUTPUT_DIR / 'pca_nom'
+    )
+    plot_photocenter_offset_magnitudes(
+        nominal_results
+    )
+
     plot_residual_rms_change(
-        results_batch=collect_estimation_result_objects(
-            output_dir=OUTPUT_DIR /'pca_nom'
-        )
+        nominal_results
     )
     plot_residual_change_rms(
         results_batch=collect_estimation_result_objects(
             output_dir=OUTPUT_DIR /'pca_nom'
         )
     )
-    # plot_state_biases(nominal_results)
-    # plt.show()
-    # plot_residual_hist(
-    #     results_batch=collect_estimation_result_objects(
-    #         output_dir=OUTPUT_DIR / 'pca_nom'
-    #     )
-    # )
-    # plot_deviation_after_5yrs(
-    #     results_batch=collect_estimation_result_objects(
-    #         OUTPUT_DIR / 'pca_long'
-    #     )
-    # )
-    # plot_state_biases(
-    #     results_batch=collect_estimation_result_objects(
-    #         output_dir=OUTPUT_DIR /'pca_nom'
-    #     )
-    # )
+    plot_residual_hist(
+        nominal_results
+    )
+    plot_state_biases(
+        nominal_results
+    )
+    plot_propagation_accuracy(
+        results_batch=collect_estimation_result_objects(
+            OUTPUT_DIR / 'pca_long'
+        )
+    )
+
     plt.show()
     pass
