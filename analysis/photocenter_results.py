@@ -23,6 +23,7 @@ model_comparisons = {
     'Spherical | None': ('none', 'spherical'),
     'Ellipsoidal | Spherical' : ('spherical', 'ellipsoidal'),}
 blue_cmap = sns.color_palette('crest', as_cmap=True)
+diameter_group_order = ['0-25 KM', '25-50 KM', '50-75 KM', '75-100 KM', '100+ KM']
 
 
 def _get_axial_ratio(results: EstimationResults) -> float:
@@ -153,17 +154,16 @@ def plot_residual_rms_change(results_batch: dict,):
             )
 
     points_to_plot = pd.DataFrame(points_to_plot)
-    g = sns.displot(
+    g = sns.catplot(
         points_to_plot,
-        x='rms_change',
-        hue='diameter_group',
+        x='diameter_group',
+        y='rms_change',
+        order=diameter_group_order,
         col='model_comparison',
-        kind='kde',
-        common_norm=False,
-        facet_kws=(dict(sharey=False, legend_out=False))
+        kind='box',
     )
-    g.set(xlabel=r'$RMS (\Delta AL / \sigma_{AL})_{+} / RMS (\Delta AL / \sigma_{AL})_{-}$', xlim=(0.9,1.1))
-    sns.move_legend(g, loc='center right', title='', frameon=True)
+    g.set(xlabel='Diameter (km)',ylabel=r'$RMS (\Delta AL / \sigma_{AL})_{+} / RMS (\Delta AL / \sigma_{AL})_{-}$')
+    g.refline(y=1, linestyle='--', color='red', linewidth=1)
     g.set_titles(col_template="{col_name}")
 
 
@@ -452,25 +452,32 @@ def plot_propagation_accuracy(results_batch):
 
 
 if __name__ == '__main__':
-    nominal_results = collect_estimation_result_objects(
-        output_dir=OUTPUT_DIR / 'photocenter_analysis_nominal',
+    plot_residual_rms_change(
+        results_batch=collect_estimation_result_objects(
+            output_dir=OUTPUT_DIR /'pca_nom'
+        )
+    )
+    plot_residual_change_rms(
+        results_batch=collect_estimation_result_objects(
+            output_dir=OUTPUT_DIR /'pca_nom'
+        )
     )
     # plot_state_biases(nominal_results)
     # plt.show()
-    plot_residual_hist(
-        results_batch=collect_estimation_result_objects(
-            output_dir=OUTPUT_DIR / 'pca_nom'
-        )
-    )
+    # plot_residual_hist(
+    #     results_batch=collect_estimation_result_objects(
+    #         output_dir=OUTPUT_DIR / 'pca_nom'
+    #     )
+    # )
     # plot_deviation_after_5yrs(
     #     results_batch=collect_estimation_result_objects(
     #         OUTPUT_DIR / 'pca_long'
     #     )
     # )
-    plot_state_biases(
-        results_batch=collect_estimation_result_objects(
-            output_dir=OUTPUT_DIR /'pca_nom'
-        )
-    )
+    # plot_state_biases(
+    #     results_batch=collect_estimation_result_objects(
+    #         output_dir=OUTPUT_DIR /'pca_nom'
+    #     )
+    # )
     plt.show()
     pass
