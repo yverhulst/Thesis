@@ -1,12 +1,15 @@
 from dataclasses import replace
 from data.damit import find_best_models
-from simulations.config import EstimationConfig, PhotocenterModel
 from analysis.runner import EstimationJob, run_jobs
 import numpy as np
 from analysis.utils import gaia_table, collect_estimation_input_objects
 from pathlib import Path
 from tudatpy.astro.time_representation import DateTime
-
+from data.gaia import GaiaAstrometry
+from data.damit import DamitModel
+from data.jpl import state_from_sbdb, load_diameter
+from simulations import Estimation, PhotocenterModel, EstimationInputs, EstimationConfig, EstimationResults
+from tudatpy.interface import spice
 
 def sample_photocenter_analysis(size: int = 50):
     """Get sample for photocenter analysis
@@ -120,11 +123,40 @@ def create_jobs_photocenter_analysis_prefit(results_batch: dict) -> list[Estimat
 
     return jobs
 
+def run_eros_fits():
+    """Do full fit on 433 Eros with the all photocenter models and save output """
+    spice.load_kernel('data/ephemerides/de440.bsp') # For SBDB state translation
+    output_dir = Path.cwd() / 'output' / 'pca_eros'
+
+    eros_mpc = 433
+    eros_model = DamitModel(eros_mpc)
+    initial_epoch, initial_state = state_from_sbdb(eros_mpc) # State from SBDB because no entry in Gaia catalog
+    inputs = EstimationInputs(
+        mpc_number=eros_mpc,
+        astrometry=GaiaAstrometry.load_from_local_archive(
+            Path.cwd() / 'data' / 'SsoObservation' / 'gaia_astrometry_archive.parquet',
+            [eros_mpc],
+        ),
+        initial_time=initial_epoch,
+        initial_state=initial_state,
+        diameter=load_diameter(eros_mpc),
+        **eros_model.params()
+    )
+
+    for model in PhotocenterModel:
+        config = EstimationConfig(photocenter_model=model)
+        estimation = Estimation(config, inputs)
+
+        results = estimation.run_estimation(raise_on_non_converged_estimation=True)
+
+        results.save(output_dir / model.name.lower())
+
 
 
 if __name__ == "__main__":
-    #sample_photocenter_analysis()
-    jobs_list = create_jobs_photocenter_analysis_long_propagation()
-    run_jobs(jobs_list, Path.cwd() / 'output' / 'pca_long')
-
-    # pass
+    run_eros_fits()
+    # #sample_photocenter_analysis()
+    # jobs_list = create_jobs_photocenter_analysis_long_propagation()
+    # run_jobs(jobs_list, Path.cwd() / 'output' / 'pca_long')
+    #
+    # # pass

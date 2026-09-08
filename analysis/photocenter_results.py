@@ -4,10 +4,9 @@ import matplotlib.pyplot as plt
 from tudatpy.constants import ASTRONOMICAL_UNIT
 from data.jpl import load_diameter
 from postprocessing.helpers import RAD2MAS, covariance_cart_to_kepler, state_cart_to_kepler, normalize_residuals, \
-    interpolate_state_history_arrays
+    interpolate_state_history_arrays, epochs_to_years
 from analysis.utils import collect_estimation_result_objects, gaia_table
-from simulations import EstimationResults
-from simulations.config import PhotocenterModel
+from simulations import EstimationResults, PhotocenterModel
 import matplotlib as mpl
 import seaborn as sns
 import pandas as pd
@@ -569,36 +568,73 @@ def plot_propagation_accuracy(results_batch):
     g2.set_titles(col_template='{col_name}')
     sns.move_legend(g1, loc='upper left', bbox_to_anchor=(0.08,.92), frameon=True, title='', fontsize='x-small')
 
+def plot_eros_fit_comparison():
+    """Plot spherical/ellipsoid fits for 433 EROS. Runs the entire fit"""
+    output_dir = OUTPUT_DIR / 'pca_eros'
+
+    residuals_to_plot = []
+    for model in PhotocenterModel:
+
+        results = EstimationResults.load(output_dir / model.name.lower())
+
+        residuals_to_plot.append(
+            pd.DataFrame(
+                {
+                    'model': model.name.title(),
+                    'epochs': epochs_to_years(results.residuals_al_ac[:, 0]),
+                    'residuals': results.residuals_al_ac[:, 1] * RAD2MAS,
+                    'outlier_flags': np.where(results.outlier_rejection_flags, 'Accepted', 'Rejected'),
+                }
+            )
+        )
+
+    residuals_to_plot = pd.concat(residuals_to_plot)
+
+    g = sns.relplot(
+        residuals_to_plot,
+        x='epochs',
+        y='residuals',
+        style='outlier_flags',
+        hue='outlier_flags',
+        col='model',
+        kind='scatter',
+        markers={'Accepted': 'o', 'Rejected': 'X'},
+    )
+    g.set_titles(col_template='{col_name}')
+    g.set_axis_labels('Epochs (yr)', r'$\Delta AL$ (mas)')
+    sns.move_legend(g, loc='upper right', bbox_to_anchor=(.95, .95), frameon=True, title='', fontsize='x-small')
+
 
 
 if __name__ == '__main__':
-    nominal_results = collect_estimation_result_objects(
-        output_dir=OUTPUT_DIR / 'pca_nom'
-    )
-    plot_outlier_count(nominal_results)
-    plot_photocenter_offset_magnitudes(
-        nominal_results
-    )
+    # nominal_results = collect_estimation_result_objects(
+    #     output_dir=OUTPUT_DIR / 'pca_nom'
+    # )
+    # plot_outlier_count(nominal_results)
+    # plot_photocenter_offset_magnitudes(
+    #     nominal_results
+    # )
+    #
+    # plot_residual_rms_change(
+    #     nominal_results
+    # )
+    # plot_residual_change_rms(
+    #     results_batch=collect_estimation_result_objects(
+    #         output_dir=OUTPUT_DIR /'pca_nom'
+    #     )
+    # )
+    # plot_residual_hist(
+    #     nominal_results
+    # )
+    # plot_state_biases(
+    #     nominal_results
+    # )
+    # plot_propagation_accuracy(
+    #     results_batch=collect_estimation_result_objects(
+    #         OUTPUT_DIR / 'pca_long'
+    #     )
+    # )
 
-    plot_residual_rms_change(
-        nominal_results
-    )
-    plot_residual_change_rms(
-        results_batch=collect_estimation_result_objects(
-            output_dir=OUTPUT_DIR /'pca_nom'
-        )
-    )
-    plot_residual_hist(
-        nominal_results
-    )
-    plot_state_biases(
-        nominal_results
-    )
-    plot_propagation_accuracy(
-        results_batch=collect_estimation_result_objects(
-            OUTPUT_DIR / 'pca_long'
-        )
-    )
-
+    plot_eros_fit_comparison()
     plt.show()
     pass
