@@ -46,7 +46,7 @@ def gaia_table() -> pd.DataFrame:
         )
     )
 
-    # Add constrained-ness factor
+    # Add constrained-ness factor from Gaia data
     orbit_elements = table['h_state_vector'].map(
         lambda state: cartesian_to_keplerian(state, 1.32712440042e20))
     a = orbit_elements.map(
@@ -57,18 +57,12 @@ def gaia_table() -> pd.DataFrame:
     )
     table = table.assign(constr=sigma_a / a)
 
-    # Add orbit class
+    # Add JPL SBDB orbit class and major classes
     table = table.join(sbdb_local()[['class']])  # Joined on index
     minor_to_major = {minor: major for major, minors in MAJOR_ORBIT_GROUPS.items() for minor in minors}
     table = table.assign(major_class=table['class'].map(minor_to_major))
 
     return table.dropna()
-
-
-def get_orbit_group(mpc_number: int) -> str:
-    """Retrieve the orbit group of an asteroid queried by MPC"""
-    return gaia_table()['major_orbit_group'].get(mpc_number)
-
 
 
 def collect_estimation_result_objects(output_dir: Path,) -> dict[int, dict[str, EstimationResults]]:
@@ -110,14 +104,16 @@ def collect_estimation_input_objects(
         load_shape_models: dict | None = None,
 ):
     """
-    Collect EstimationInputs objects and store in dict keyed by MPC number.
+    Collect EstimationInputs objects and store in dict keyed by MPC number. (to prevent duplicate loading for every
+    estimation, and RAM overloads)
 
     Parameters
     ----------
     mpc_numbers : list
         MPC numbers of asteroids
     load_shape_models : dict
-        dict as {mpc: model_id} to load ellipsoid parameters into the asteroid data
+        dict as {mpc: model_id} to load ellipsoid parameters into the asteroid data. Always uses the JPL diameter
+        instead of the Damit size!!
 
     Returns
     -------
@@ -140,8 +136,8 @@ def collect_estimation_input_objects(
                 mpc, catalog_file_path, frame_origin='SSB'
             )
 
-            # Diameter from JPL
-            diameter = load_diameter(mpc)
+            # Diameter from JPL, or estimated diameter if no diameter is present
+            diameter = load_diameter(mpc, magnitude_fallback=True, raise_on_missing_data=True)
 
             # Ellipsoid data
             if load_shape_models:
