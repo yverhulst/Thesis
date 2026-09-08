@@ -268,7 +268,9 @@ def reduced_chi2(residuals_array,
 
     return residual_flattened.T @ weight_matrix @ residual_flattened / nu
 
-
+def epochs_to_years(epochs: float| np.ndarray):
+    """Convert epochs since J2000 to years for plotting"""
+    return epochs / (365.25 * 86400) + 2000
 
 
 
