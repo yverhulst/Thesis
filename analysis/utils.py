@@ -29,7 +29,9 @@ MAJOR_ORBIT_GROUPS = { # Keyed by major orbit group, values are the minor groups
 
 @cache
 def gaia_table() -> pd.DataFrame:
-    """Load Gaia object table and cache + diameter, orbit class and constrainedness factor columns"""
+    """Load Gaia object table and save in cache for faster loading.
+    Also adds orbit elements (heliocentric J2000), converted from state vector + diameter from SBDB +
+    constrained-ness factor sigma_a / a"""
     #Load complete table
     table = gaia_object_catalog(catalog_file_path)
 
@@ -56,6 +58,7 @@ def gaia_table() -> pd.DataFrame:
         lambda x: np.sqrt(x[0, 0])
     )
     table = table.assign(constr=sigma_a / a)
+    table = table.assign(orbit_elements=orbit_elements)
 
     # Add JPL SBDB orbit class and major classes
     table = table.join(sbdb_local()[['class']])  # Joined on index
