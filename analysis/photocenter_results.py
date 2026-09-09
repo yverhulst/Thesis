@@ -151,7 +151,6 @@ def plot_residual_rms_change(results_batch: dict,
             results_object = results_for_asteroid[model.name.lower()]
             residual_array = results_object.residuals_al_ac
 
-            # Filter out rejected outliers
             residual_array = residual_array[:,1] # Take AL component only
 
             residuals_rms[model.name.lower()] = np.sqrt(np.mean(np.square(residual_array)))
@@ -186,7 +185,8 @@ def plot_residual_rms_change(results_batch: dict,
     g.savefig(FIG_SAVE_DIR/save_as, dpi=300, bbox_inches='tight')
 
 
-def plot_outlier_count(results_batch: dict, ):
+def plot_outlier_count(results_batch: dict,
+                       save_as: str = 'photocenter_outlier_count.pdf'):
     """Plot the number of outliers between the photocenter model  options"""
     points_to_plot = []
 
@@ -239,8 +239,7 @@ def plot_outlier_count(results_batch: dict, ):
     )
     g.set_axis_labels('Outlier count (worse model)', 'Outlier count (better model)')
     g.set_titles(col_template="{col_name}")
-
-
+    g.savefig(FIG_SAVE_DIR/save_as, dpi=300, bbox_inches='tight')
 
 
 def plot_residual_change_rms(results_batch: dict,
@@ -372,8 +371,8 @@ def plot_residual_hist(results_batch: dict,
 
 
 def plot_state_biases(results_batch: dict,
-                      save_position_change_as: str = "photocenter_bias_position_changes.pdf",
-                      save_mahalanobis_offsets_as: str = "photocenter_bias_mahalanobis.pdf",):
+                      save_bias_plot_as:str = 'photocenter_position_bias.pdf',
+                      save_mahalanobis_as: str = 'photocenter_mahalanobis.pdf'):
     """Plot biases in initial state. Both pure position change and Mahalanobis offset"""
     points_to_plot = []
 
@@ -494,8 +493,12 @@ def plot_state_biases(results_batch: dict,
     g1.set(yscale='log')
     g2.set(yscale='log')
 
+    g1.savefig(FIG_SAVE_DIR / save_bias_plot_as,dpi=300, bbox_inches='tight')
+    g2.savefig(FIG_SAVE_DIR / save_mahalanobis_as,dpi=300, bbox_inches='tight')
 
-def plot_propagation_accuracy(results_batch):
+
+def plot_propagation_accuracy(results_batch,
+                              save_as: str = 'photocenter_propagation_accuracy.pdf',):
     """Plots firstly the divergence of solutions in the 5 year propagation (median deviation over the batch) and also
     the mahalanobis distance between solutions at the end of the propagation."""
     mahalanobis_to_plot = []
@@ -560,7 +563,7 @@ def plot_propagation_accuracy(results_batch):
                 )
             )
 
-    mahalanobis_to_plot = pd.DataFrame(mahalanobis_to_plot)
+    #mahalanobis_to_plot = pd.DataFrame(mahalanobis_to_plot)
     state_diffs_to_plot = pd.concat(state_diffs_to_plot)
 
     g1 = sns.relplot(
@@ -578,24 +581,11 @@ def plot_propagation_accuracy(results_batch):
     g1.set_titles(col_template='{col_name}')
     sns.move_legend(g1, loc='upper left', bbox_to_anchor=(0.08, .92), frameon=True, title='', fontsize='x-small')
 
-    # g2 = sns.catplot(
-    #     mahalanobis_to_plot,
-    #     x='diameter_group',
-    #     y='mahalanobis_distance',
-    #     order=diameter_group_order,
-    #     kind='box',
-    #     col='comparison',
-    # )
-    #
-    # g2.refline(y=2.7, linestyle='--', color='red', linewidth=1)
-
-    # g2.set_axis_labels('Diameter','Mahalanobis distance')
-    # g2.set(yscale='log')
-
-    #g2.set_titles(col_template='{col_name}')
+    g1.savefig(FIG_SAVE_DIR/save_as, dpi=300, bbox_inches='tight')
 
 
-def plot_eros_fit_comparison():
+def plot_eros_fit_comparison(save_residuals_as: str = 'eros_residuals.pdf',
+                             save_propagation_as: str = 'eros_propagation.pdf',):
     """Plot spherical/ellipsoid fits for 433 EROS"""
     output_dir = OUTPUT_DIR / 'pca_eros'
 
@@ -695,7 +685,7 @@ def plot_eros_fit_comparison():
             fontsize='x-small',
             bbox={'boxstyle': 'square', 'facecolor': 'white'}
         )
-
+    g.savefig(FIG_SAVE_DIR / save_residuals_as, dpi=300, bbox_inches='tight')
 
     # Plot divergence over time of states
     fig, ax = plt.subplots(constrained_layout=True, figsize = (5, 3))
@@ -708,6 +698,9 @@ def plot_eros_fit_comparison():
     )
     ax.set(xlabel='Epochs (yr)', ylabel=r'$\Delta r$ (m)')
     sns.move_legend(ax, title='', fontsize='x-small', frameon=True, loc='upper left')
+
+    fig.savefig(FIG_SAVE_DIR/save_propagation_as, dpi=300, bbox_inches='tight')
+
 
 if __name__ == '__main__':
     nominal_results = collect_estimation_result_objects(
