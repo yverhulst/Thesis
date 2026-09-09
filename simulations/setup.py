@@ -415,7 +415,8 @@ class EstimationSetup:
         # Propagate the initial state using the dynamics configuration to get a reference ephemeris
         bodies = self.dynamics.build_system_of_bodies()
         termination_condition = non_sequential_termination(
-            time_termination(self.config.propagation_end), time_termination(self.config.propagation_start)
+            time_termination(self.config.propagation_end, terminate_exactly_on_final_condition=True),
+            time_termination(self.config.propagation_start, terminate_exactly_on_final_condition=True)
         )
         propagator_settings = self.dynamics.build_propagator_settings(
             bodies, self.inputs.initial_state, self.inputs.initial_time, termination_condition, False
