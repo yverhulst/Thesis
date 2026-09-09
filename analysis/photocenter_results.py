@@ -478,9 +478,9 @@ def plot_propagation_accuracy(results_batch):
     state_diffs_to_plot = []
 
     epochs_interpolation = np.linspace(
-        DateTime(2020, 1, 1, 0, 0, 0).epoch(),
+        DateTime(2015, 1, 1, 0, 0, 0).epoch(),
         DateTime(2025, 1, 1, 0, 0, 0).epoch(),
-        100
+        200
     )
     epochs_to_years = lambda epoch: (epoch / (365.25*86400)) + 2000
 
@@ -501,7 +501,7 @@ def plot_propagation_accuracy(results_batch):
             final_states[model.name.lower()] = state_history[-1] # Epoch + state vector
             final_covars[model.name.lower()] = propagated_covariance[-6:, :] # 6x6
             states_at_common_epochs[model.name.lower()] = interpolate_state_history_arrays(
-                state_history, epochs_interpolation, allow_boundary_interpolation=True
+                state_history, epochs_interpolation,order=8, allow_boundary_interpolation=True
             )
 
 
@@ -569,26 +569,75 @@ def plot_propagation_accuracy(results_batch):
     sns.move_legend(g1, loc='upper left', bbox_to_anchor=(0.08,.92), frameon=True, title='', fontsize='x-small')
 
 def plot_eros_fit_comparison():
-    """Plot spherical/ellipsoid fits for 433 EROS. Runs the entire fit"""
+    """Plot spherical/ellipsoid fits for 433 EROS"""
     output_dir = OUTPUT_DIR / 'pca_eros'
 
     residuals_to_plot = []
+    states_to_plot = []
+
+    interpolation_epochs = np.linspace(
+        DateTime(2015,1,1,0,0,0).epoch(),
+        DateTime(2025,1,1,0,0,0).epoch(),
+        200
+    )
+    state_estimates = {} # Estimated state per model
+    interpolated_states = {} # Array of states at interpolation epoch per model
     for model in PhotocenterModel:
 
-        results = EstimationResults.load(output_dir / model.name.lower())
+        results = EstimationResults.load(output_dir / model.name.lower()) # Regular propagation
+        results_long = EstimationResults.load(output_dir / (model.name.lower() + '_long')) # Long propagation
+        state_estimates[model.name.lower()] = results.estimated_parameters # Half-way observational arc approx.
 
         residuals_to_plot.append(
             pd.DataFrame(
                 {
                     'model': model.name.title(),
                     'epochs': epochs_to_years(results.residuals_al_ac[:, 0]),
-                    'residuals': results.residuals_al_ac[:, 1] * RAD2MAS,
+                    'residuals': results.residuals_al_ac[:, 1] * RAD2MAS, # AL component only
                     'outlier_flags': np.where(results.outlier_rejection_flags, 'Accepted', 'Rejected'),
                 }
             )
         )
 
+        interpolated_states[model.name.lower()] = interpolate_state_history_arrays(
+            results_long.state_history,
+            interpolation_epochs,
+            order=8,
+            allow_boundary_interpolation=True
+        )
+
+
+    for name, (m0, m1) in model_comparisons.items():
+
+        bias = state_estimates[m1] - state_estimates[m0]
+        position_diff = np.linalg.norm(bias[:3])
+        velocity_diff = np.linalg.norm(bias[3:])
+        print(f'Model comparison {name}')
+        print(f'Bias: {bias} (m, m/s)')
+        print(f'Position Diff: {position_diff} m')
+        print(f'Velocity Diff: {velocity_diff} m/s \n')
+
+        interp_states_better = interpolated_states[m1]
+        interp_states_worse = interpolated_states[m0]
+        assert np.array_equal(interp_states_worse[:,0], interp_states_better[:,0])
+        propagation_diff = np.linalg.norm(
+            (interp_states_better[:,1:4] - interp_states_worse[:,1:4]), # Position difference between two propagations
+            axis=1
+        )
+        states_to_plot.append(
+            pd.DataFrame(
+                {
+                    'model_comparison': name,
+                    'epochs': epochs_to_years(interp_states_better[:, 0]),
+                    'position_diff': propagation_diff,
+                }
+            )
+        )
+
+
+    # Plot residuals per model vs epochs
     residuals_to_plot = pd.concat(residuals_to_plot)
+    states_to_plot = pd.concat(states_to_plot)
 
     g = sns.relplot(
         residuals_to_plot,
@@ -602,9 +651,36 @@ def plot_eros_fit_comparison():
     )
     g.set_titles(col_template='{col_name}')
     g.set_axis_labels('Epochs (yr)', r'$\Delta AL$ (mas)')
-    sns.move_legend(g, loc='upper right', bbox_to_anchor=(.95, .95), frameon=True, title='', fontsize='x-small')
+    sns.move_legend(g, loc='upper right', bbox_to_anchor=(.92, .92), frameon=True, title='', fontsize='x-small')
+
+    # Add residual standard deviation and mean (includes outliers)
+    for ax, model in zip(g.axes.flatten(), photocenter_model_names.values()):
+        residuals = residuals_to_plot[residuals_to_plot['model'] == model]
+        mean = residuals['residuals'].mean()
+        std = residuals['residuals'].std()
+        ax.text(
+            0.15,
+            0.95,
+            f'Mean: {mean:.3f}\nStdev: {std:.3f}',
+            transform=ax.transAxes,
+            ha='right',
+            va='top',
+            fontsize='x-small',
+            bbox={'boxstyle': 'square', 'facecolor': 'white'}
+        )
 
 
+    # Plot divergence over time of states
+    fig, ax = plt.subplots(constrained_layout=True, figsize = (5, 3))
+    sns.lineplot(
+        states_to_plot,
+        x='epochs',
+        y='position_diff',
+        hue='model_comparison',
+        ax=ax,
+    )
+    ax.set(xlabel='Epochs (yr)', ylabel=r'$\Delta r$ (m)')
+    sns.move_legend(ax, title='', fontsize='x-small', frameon=True, loc='upper left')
 
 if __name__ == '__main__':
     # nominal_results = collect_estimation_result_objects(
