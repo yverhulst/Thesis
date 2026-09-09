@@ -555,7 +555,7 @@ class EstimationSetup:
         elif self.config.photocenter_model is PhotocenterModel.SPHERICAL:
             body_dimensions = self.inputs.diameter / 2
         else:
-            body_dimensions = self.inputs.semi_axes
+            body_dimensions = list(self.inputs.semi_axes)
 
         astrometry.apply_corrections(
             bodies = bodies,
