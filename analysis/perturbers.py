@@ -1,81 +1,39 @@
 """Find sensitivity of asteroid orbits to modeling of main belt perturbers"""
 from dataclasses import replace
 import numpy as np
-from analysis.runner import EstimationJob
+from pathlib import Path
+from analysis.runner import EstimationJob, run_jobs
 from analysis.utils import collect_estimation_input_objects, gaia_table
-from tudatpy.astro.element_conversion import cartesian_to_keplerian, j2000_to_eclipj2000
-from tudatpy.constants import ASTRONOMICAL_UNIT
-from matplotlib import pyplot as plt
+from tudatpy.astro.time_representation import DateTime
 from simulations import (EstimationConfig,
                          SmallBodyPerturbations,
                          SmallBodyEphemerisType,
                          DynamicsConfig)
 
 
-def sample_constrained_orbits(number_per_class: int,
-                              show_scatter=False) -> list[int]:
-    """From each major orbit class, choose N asteroids that have a \sigma_a / a below the median of that class.
-    This randomly selects a sample of asteroids which have the most accurate orbit data in the catalog. Returns
-    a list of MPC numbers"""
-    # Load in gaia-derived orbit data
-    all_data = gaia_table().copy()
-
-    # Compute orbit accuracy metric
-    all_data = all_data.assign(
-        a=lambda x: x['h_state_vector'].apply(
-            lambda state: cartesian_to_keplerian(
-                np.concatenate((j2000_to_eclipj2000() @ state[:3],
-                                j2000_to_eclipj2000() @ state[3:])),
-                gravitational_parameter=1.32712440042e20,
-            )[0]
-        )
-    )
-    all_data = all_data.assign(
-        sigma_a = lambda x: np.sqrt(
-            np.vstack(x['orbital_elements_var_covar_matrix'])[::6, 0]
-        )
-    )
-    all_data = all_data.assign( # Measure for accuracy (how constrained an orbit is)
-        orbit_accuracy=lambda x: x.sigma_a / x.a
-    )
-    all_data = all_data.dropna()
-
-    test_cases = [] # MPC numbers of selected test-case asteroids
+def sample_perturbers_orbits(number = 50) -> list[int]:
+    """Select sample to use for perturbers analysis
+    Candidates are the best constrained orbits (constrained-ness factor below median of that group).
+    Pick N from each major orbit class at random.
+    """
+    table = gaia_table().copy()
+    sample = []
     rng = np.random.default_rng(42)
 
-    for orbit_class, data in all_data.groupby('orbit_class'):
-        if orbit_class == 'AST':
-            continue # Skip asteroids which don't belong in any orbit class
+    for _, group in table.groupby(by='major_class'):
+        thresh = group['constr'].median()
+        candidates = group.loc[group['constr'] <= thresh, 'number_mp']
 
-        threshold = np.median(data['orbit_accuracy'])
-        candidate_mpc_numbers = data.loc[data['orbit_accuracy'] <= threshold, 'number_mp'].to_numpy()
-        number_per_class_ = min(number_per_class, len(candidate_mpc_numbers))
-
-        test_cases += list(rng.choice(candidate_mpc_numbers, size=number_per_class_, replace=False))
-
-    if show_scatter:
-        fig, ax = plt.subplots()
-        test_case_data = all_data[all_data['number_mp'].isin(test_cases)]
-        ax.scatter(all_data['a'] / ASTRONOMICAL_UNIT, all_data['orbit_accuracy'], label='Gaia FPR data', s=5,alpha=.2,
-                   rasterized=True)
-        ax.scatter(test_case_data['a'] / ASTRONOMICAL_UNIT, test_case_data['orbit_accuracy'], label='Test cases', s=5,
-                   rasterized=True)
-        ax.set_yscale('log')
-        ax.set_xscale('log')
-        ax.set_xlabel('a (au)')
-        ax.set_ylabel(r'$\sigma_a$/$a$')
-        ax.legend()
-        plt.show()
-
-    return test_cases
+        sample += list(
+            rng.choice(a=candidates, size=min(number, len(candidates)), replace=False)
+        )
+    return sample
 
 
 def create_jobs_perturber_analysis_nominal() -> list[EstimationJob]:
     """One estimation per small body perturbation model, over the full observation arc"""
-    print('Selecting test cases...')
-    test_cases = sample_constrained_orbits(number_per_class=100, show_scatter=True)
+    test_cases = sample_perturbers_orbits()
 
-    print('Fetching estimation input data...')
     estimation_inputs = collect_estimation_input_objects(test_cases)
 
     jobs = []
@@ -126,6 +84,18 @@ def create_jobs_perturber_analysis_prefit(results_batch: dict) -> list[Estimatio
 
     return jobs
 
+def create_jobs_perturber_analysis_long() -> list[EstimationJob]:
+    """Create estimation jobs where the propagation is continued until 2025 jan 1"""
+    jobs = create_jobs_perturber_analysis_nominal()
+    end_time = DateTime(2025, 1, 1, 0, 0, 0).epoch()
+
+    for job in jobs:
+        job.config = replace(job.config, propagation_end = end_time)
+
+    return jobs
 
 if __name__ == "__main__":
+    jobs = create_jobs_perturber_analysis_nominal()
+    run_jobs(jobs, Path.cwd() / 'output' / 'sbp_nom')
+
     pass
