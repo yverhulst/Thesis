@@ -150,7 +150,7 @@ def plot_residual_rms_change(results_batch: dict,
 
             results_object = results_for_asteroid[model.name.lower()]
             residual_array = results_object.residuals_al_ac
-
+            residual_array = normalize_residuals(residual_array, results_object.astrometry_table) # Normalize
             residual_array = residual_array[:,1] # Take AL component only
 
             residuals_rms[model.name.lower()] = np.sqrt(np.mean(np.square(residual_array)))
@@ -180,7 +180,8 @@ def plot_residual_rms_change(results_batch: dict,
     for ax in g.axes.flat:
         ax.axhline(y=1, linestyle='--', color='red')
 
-    g.set_axis_labels('Diameter (km)', r'$RMS (\Delta AL)_{better} / RMS (\Delta AL)_{worse}$')
+    g.set_axis_labels(
+        'Diameter (km)', r'$RMS (\Delta AL/\sigma_{AL})_{better} / RMS (\Delta AL/\sigma_{AL})_{worse}$')
     g.set_titles(col_template="{col_name}")
     g.savefig(FIG_SAVE_DIR/save_as, dpi=300, bbox_inches='tight')
 
