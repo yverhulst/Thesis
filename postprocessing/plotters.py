@@ -4,10 +4,9 @@ Functionality for plotting
 import matplotlib
 import matplotlib.pyplot as plt
 import numpy as np
-from postprocessing.helpers import RAD2MAS, normalize_residuals
+from postprocessing.helpers import RAD2MAS, normalize_residuals, epochs_to_years
 from tudatpy.astro.frame_conversion import inertial_to_rsw_rotation_matrix
 from simulations import EstimationResults
-
 
 def _show_stats(ax: matplotlib.axes.Axes,
                mean: float,
@@ -153,74 +152,14 @@ def scatter_residuals_over_time_from_result(results_object: EstimationResults,
 
     return ax
 
-# def plot_residual_scatter(residuals_array,
-#                           outlier_rejection_flags: np.ndarray,
-#                           al_ac = True,
-#                           axs = None):
-#     """
-#     Scatter residuals in AL/AC or RA/DEC
-#
-#     Args:
-#         residuals_array (np.ndarray): Array of residuals as [time, r1, r2]
-#         outlier_rejection_flags (np.ndarray): Flags of outlier rejection
-#         al_ac (bool): If residual array is of type AL/AC (true) or RA/Dec (false)
-#
-#     """
-#     if axs is None:
-#         fig, axs = plt.subplots()
-#
-#     residuals_accepted = residuals_array[outlier_rejection_flags] * RAD2MAS
-#     residuals_rejected = residuals_array[~outlier_rejection_flags] * RAD2MAS
-#
-#     axs.scatter(
-#         residuals_accepted[:,1],
-#         residuals_accepted[:,2],
-#         marker = 'o',
-#         color = 'green',
-#         label = 'Accepted',
-#         facecolors='none'
-#     )
-#     if len(residuals_rejected) > 0:
-#         axs.scatter(
-#             residuals_rejected[:,1] ,
-#             residuals_rejected[:,2],
-#             marker = 'x',
-#             color = 'red',
-#             label = 'Rejected',
-#         )
-#     axs.set_xlabel('Residual AL (mas)' if al_ac else 'Residual RA (mas)')
-#     axs.set_ylabel('Residual AC (mas)' if al_ac else 'Residual DEC (mas)')
-#     axs.legend()
-#     #ax.set_aspect('equal')
-#
-#     return axs
+def enable_minor_grid(axes, which_axis='both'):
+    """Enable minor grid on plots"""
+    if not isinstance(axes, np.ndarray):
+        axes = np.array([axes])
 
-def plot_residual_histogram(residuals_to_plot: np.ndarray,
-                            normalized: bool = False,
-                            show_stats: bool = False,
-                            ax = None,
-                            *hist_args,
-                            **hist_kwargs):
-    """
-    Plot histogram of residuals.
-    """
-    if ax is None:
-        fig, ax = plt.subplots(constrained_layout=True)
+    for ax in axes.flatten():
+        ax.grid(True, which='minor', axis=which_axis, linestyle='--', linewidth=.4)
 
-    ax.hist(residuals_to_plot if normalized else residuals_to_plot * RAD2MAS,
-            *hist_args,
-            **hist_kwargs)
-
-    if show_stats:
-        mean, std = np.mean(residuals_to_plot), np.std(residuals_to_plot)
-        _show_stats(
-            ax,
-            mean if normalized else mean * RAD2MAS,
-            std if normalized else std * RAD2MAS,
-            units = '' if normalized else 'mas',
-        )
-
-    return ax
 
 
 def plot_position_diff(state_history1:np.ndarray,
