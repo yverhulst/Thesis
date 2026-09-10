@@ -6,6 +6,7 @@ from data.jpl import load_diameter
 from postprocessing.helpers import RAD2MAS, covariance_cart_to_kepler, state_cart_to_kepler, normalize_residuals, \
     interpolate_state_history_arrays, epochs_to_years
 from analysis.utils import collect_estimation_result_objects, gaia_table
+from postprocessing.plotters import enable_minor_grid
 from simulations import EstimationResults, PhotocenterModel
 import matplotlib as mpl
 import seaborn as sns
@@ -22,7 +23,7 @@ photocenter_model_names = {'none': 'None', 'spherical': 'Spherical', 'ellipsoida
 model_comparisons = {
     'Spherical | None': ('none', 'spherical'),
     'Ellipsoidal | Spherical' : ('spherical', 'ellipsoidal'),}
-blue_cmap = sns.color_palette('mako_r', as_cmap=True)
+palette = sns.color_palette('viridis_r', as_cmap=True)
 diameter_group_order = ['0-25 KM', '25-50 KM', '50-75 KM', '75-100 KM', '100+ KM']
 
 
@@ -83,7 +84,7 @@ def plot_photocenter_offset_magnitudes(results_batch: dict,
         y='ellipsoidal',
         hue='diameter',
         hue_norm=norm,
-        palette=blue_cmap,
+        palette=palette,
         legend=False,
         ax=ax,
     )
@@ -91,7 +92,7 @@ def plot_photocenter_offset_magnitudes(results_batch: dict,
         mpl.colorizer.ColorizingArtist(
             mpl.colorizer.Colorizer(
                 norm=norm,
-                cmap=blue_cmap,
+                cmap=palette,
             )
         ),
         ax=ax,
@@ -110,7 +111,7 @@ def plot_photocenter_offset_magnitudes(results_batch: dict,
         x='diameter',
         y='corr_ratio',
         hue='axial_ratio',
-        palette=blue_cmap,
+        palette=palette,
         hue_norm=norm,
         legend=False,
         ax=ax,
@@ -119,7 +120,7 @@ def plot_photocenter_offset_magnitudes(results_batch: dict,
         mpl.colorizer.ColorizingArtist(
             mpl.colorizer.Colorizer(
                 norm=norm,
-                cmap=blue_cmap,
+                cmap=palette,
             )
         ),
         ax=ax,
@@ -168,17 +169,32 @@ def plot_residual_rms_change(results_batch: dict,
             )
 
     points_to_plot = pd.DataFrame(points_to_plot)
-    g = sns.lmplot(
+    norm = plt.Normalize(points_to_plot['axial_ratio'].min(), 2.5)
+
+    g = sns.relplot(
         points_to_plot,
         x='diameter',
         y='rms_change',
+        hue='axial_ratio',
+        hue_norm=norm,
+        palette=palette,
         col='model_comparison',
+        legend=False,
         facet_kws=dict(sharey=False),
-        scatter_kws=dict(s=10),
-        lowess=True
+        kind='scatter',
     )
-    for ax in g.axes.flat:
-        ax.axhline(y=1, linestyle='--', color='red')
+    g.refline(y=1, linestyle='--', color='red')
+    g.figure.colorbar(
+        mpl.colorizer.ColorizingArtist(
+            mpl.colorizer.Colorizer(
+                norm=norm,
+                cmap=palette,
+            )
+        ),
+        label='Axial ratio',
+        extend='max',
+        ax=g.axes,
+    )
 
     g.set_axis_labels(
         'Diameter (km)', r'$RMS (\Delta AL/\sigma_{AL})_{better} / RMS (\Delta AL/\sigma_{AL})_{worse}$')
@@ -220,7 +236,7 @@ def plot_outlier_count(results_batch: dict,
         y='outlier_count_better',
         hue='diameter',
         hue_norm=norm,
-        palette=blue_cmap,
+        palette=palette,
         legend=False,
         kind='scatter',
         col='model_comparison',
@@ -230,7 +246,7 @@ def plot_outlier_count(results_batch: dict,
     g.figure.colorbar(
         mpl.colorizer.ColorizingArtist(
             mpl.colorizer.Colorizer(
-                cmap=blue_cmap,
+                cmap=palette,
                 norm=norm
             )
         ),
@@ -285,26 +301,15 @@ def plot_residual_change_rms(results_batch: dict,
         hue='axial_ratio',
         hue_norm=norm,
         legend=False,
-        palette=blue_cmap,
+        palette=palette,
         col='model_comparison',
-        facet_kws=dict(sharey=False),
         kind='scatter',
     )
-    for ax, model_comparison in zip(g.axes.flatten(), model_comparisons.keys()):
-        sns.regplot(
-            points_to_plot[points_to_plot['model_comparison'] == model_comparison],
-            x='diameter',
-            y='rms_change',
-            ax=ax,
-            color='black',
-            scatter=False,
-            lowess=True,
-        )
 
     g.figure.colorbar(
         mpl.colorizer.ColorizingArtist(
             mpl.colorizer.Colorizer(
-                cmap=blue_cmap,
+                cmap=palette,
                 norm=norm
             )
         ),
@@ -312,9 +317,10 @@ def plot_residual_change_rms(results_batch: dict,
         extend='max',
         ax=g.axes
     )
-
+    g.set(yscale='log')
+    enable_minor_grid(g.axes, which_axis='y')
     g.set_titles(col_template="{col_name}")
-    g.set_axis_labels('Diameter (km)', r'$RMS \delta (\Delta AL / \sigma_{AL})$')
+    g.set_axis_labels('Diameter (km)', r'RMS $\delta (\Delta AL / \sigma_{AL})$')
     g.savefig(FIG_SAVE_DIR/save_as, dpi=300, bbox_inches='tight')
 
 
@@ -424,26 +430,15 @@ def plot_state_biases(results_batch: dict,
         y='position_diff',
         col='model_comparison',
         hue='axial_ratio',
-        palette=blue_cmap,
+        palette=palette,
         hue_norm=norm,
         legend=False,
-        facet_kws=dict(sharey=False),
         kind='scatter',
     )
-    for ax, model_comparison in zip(g1.axes.flatten(), model_comparisons.keys()):
-        sns.regplot(
-            points_to_plot[points_to_plot['model_comparison'] == model_comparison],
-            x='diameter',
-            y='position_diff',
-            ax=ax,
-            color='black',
-            scatter=False,
-            lowess=True,
-        )
     g1.figure.colorbar(
         mpl.colorizer.ColorizingArtist(
             mpl.colorizer.Colorizer(
-                cmap=blue_cmap,
+                cmap=palette,
                 norm=norm,
             )
         ),
@@ -458,28 +453,17 @@ def plot_state_biases(results_batch: dict,
         y='mahalanobis',
         col='model_comparison',
         hue='axial_ratio',
-        palette=blue_cmap,
+        palette=palette,
         hue_norm=norm,
         legend=False,
-        facet_kws=dict(sharey=False),
         kind='scatter',
     )
     g2.refline(y=2.7, color='red', linestyle='dashed')
 
-    for ax, model_comparison in zip(g2.axes.flatten(), model_comparisons.keys()):
-        sns.regplot(
-            points_to_plot[points_to_plot['model_comparison'] == model_comparison],
-            x='diameter',
-            y='mahalanobis',
-            ax=ax,
-            color='black',
-            scatter=False,
-            lowess=True,
-        )
     g2.figure.colorbar(
         mpl.colorizer.ColorizingArtist(
             mpl.colorizer.Colorizer(
-                cmap=blue_cmap,
+                cmap=palette,
                 norm=norm,
             )
         ),
@@ -493,6 +477,8 @@ def plot_state_biases(results_batch: dict,
     g2.set_titles(col_template='{col_name}')
     g1.set(yscale='log')
     g2.set(yscale='log')
+    enable_minor_grid(g1.axes, which_axis='y')
+    enable_minor_grid(g2.axes, which_axis='y')
 
     g1.savefig(FIG_SAVE_DIR / save_bias_plot_as,dpi=300, bbox_inches='tight')
     g2.savefig(FIG_SAVE_DIR / save_mahalanobis_as,dpi=300, bbox_inches='tight')
@@ -707,31 +693,31 @@ if __name__ == '__main__':
     nominal_results = collect_estimation_result_objects(
         output_dir=OUTPUT_DIR / 'pca_nom'
     )
-    plot_outlier_count(nominal_results)
-    plot_photocenter_offset_magnitudes(
-        nominal_results
-    )
-
-    plot_residual_rms_change(
-        nominal_results
-    )
-    plot_residual_change_rms(
-        results_batch=collect_estimation_result_objects(
-            output_dir=OUTPUT_DIR /'pca_nom'
-        )
-    )
-    plot_residual_hist(
-        nominal_results
-    )
+    # plot_outlier_count(nominal_results)
+    # plot_photocenter_offset_magnitudes(
+    #     nominal_results
+    # )
+    #
+    # plot_residual_rms_change(
+    #     nominal_results
+    # )
+    # plot_residual_change_rms(
+    #     results_batch=collect_estimation_result_objects(
+    #         output_dir=OUTPUT_DIR /'pca_nom'
+    #     )
+    # )
+    # plot_residual_hist(
+    #     nominal_results
+    # )
     plot_state_biases(
         nominal_results
     )
-    plot_propagation_accuracy(
-        results_batch=collect_estimation_result_objects(
-            OUTPUT_DIR / 'pca_long'
-        )
-    )
-
-    plot_eros_fit_comparison()
+    # plot_propagation_accuracy(
+    #     results_batch=collect_estimation_result_objects(
+    #         OUTPUT_DIR / 'pca_long'
+    #     )
+    # )
+    #
+    # plot_eros_fit_comparison()
     plt.show()
     pass
