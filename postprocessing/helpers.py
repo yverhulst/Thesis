@@ -1,6 +1,7 @@
 import pandas as pd
 import numpy as np
 from tudatpy.astro.element_conversion import cartesian_to_keplerian as c2k
+from tudatpy.astro.frame_conversion import inertial_to_rsw_rotation_matrix
 from tudatpy.math.interpolators import (create_one_dimensional_vector_interpolator, lagrange_interpolation,
 BoundaryInterpolationType, LagrangeInterpolatorBoundaryHandling)
 from tudatpy.interface import spice
@@ -273,6 +274,33 @@ def epochs_to_years(epochs: float| np.ndarray):
     return epochs / (365.25 * 86400) + 2000
 
 
+def get_position_diff_for_plots(
+        state_history1: np.ndarray,
+        state_history2: np.ndarray,
+) -> pd.DataFrame:
+    """Compute RSW  position differences and return in a dataframe ready for plotting"""
+    assert np.array_equal(state_history1[:,0], state_history2[:,0])
+    epochs = epochs_to_years(state_history1[:,0])
+
+    rotation_matrices = [inertial_to_rsw_rotation_matrix(state) for state in state_history1[:,1:]]
+
+    points_to_plot = []
+
+    for i in range(len(epochs)):
+        mat = rotation_matrices[i]
+        position_diff = state_history2[i,1:4] - state_history1[i,1:4]
+        rsw_diff = mat @ position_diff
+
+        for diff, component in zip(rsw_diff, ('Radial', 'Along-track', 'Cross-track')):
+            points_to_plot.append(
+                {
+                    'epochs': epochs[i],
+                    'diff': diff,
+                    'component': component,
+                }
+            )
+
+    return pd.DataFrame(points_to_plot)
 
 
 

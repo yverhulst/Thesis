@@ -4,7 +4,7 @@ import matplotlib.pyplot as plt
 from tudatpy.constants import ASTRONOMICAL_UNIT
 from data.jpl import load_diameter
 from postprocessing.helpers import RAD2MAS, covariance_cart_to_kepler, state_cart_to_kepler, normalize_residuals, \
-    interpolate_state_history_arrays, epochs_to_years
+    interpolate_state_history_arrays, epochs_to_years, get_position_diff_for_plots
 from analysis.utils import collect_estimation_result_objects, gaia_table
 from postprocessing.plotters import enable_minor_grid
 from simulations import EstimationResults, PhotocenterModel
@@ -556,7 +556,6 @@ def plot_eros_fit_comparison(save_residuals_as: str = 'eros_residuals.pdf',
     output_dir = OUTPUT_DIR / 'pca_eros'
 
     residuals_to_plot = []
-    states_to_plot = []
 
     interpolation_epochs = np.linspace(
         DateTime(2015,1,1,0,0,0).epoch(),
@@ -589,39 +588,9 @@ def plot_eros_fit_comparison(save_residuals_as: str = 'eros_residuals.pdf',
             allow_boundary_interpolation=True
         )
 
-
-    for name, (m0, m1) in model_comparisons.items():
-
-        bias = state_estimates[m1] - state_estimates[m0]
-        position_diff = np.linalg.norm(bias[:3])
-        velocity_diff = np.linalg.norm(bias[3:])
-        print(f'Model comparison {name}')
-        print(f'Bias: {bias} (m, m/s)')
-        print(f'Position Diff: {position_diff} m')
-        print(f'Velocity Diff: {velocity_diff} m/s \n')
-
-        interp_states_better = interpolated_states[m1]
-        interp_states_worse = interpolated_states[m0]
-        assert np.array_equal(interp_states_worse[:,0], interp_states_better[:,0])
-        propagation_diff = np.linalg.norm(
-            (interp_states_better[:,1:4] - interp_states_worse[:,1:4]), # Position difference between two propagations
-            axis=1
-        )
-        states_to_plot.append(
-            pd.DataFrame(
-                {
-                    'model_comparison': name,
-                    'epochs': epochs_to_years(interp_states_better[:, 0]),
-                    'position_diff': propagation_diff,
-                }
-            )
-        )
-
+    residuals_to_plot = pd.concat(residuals_to_plot)
 
     # Plot residuals per model vs epochs
-    residuals_to_plot = pd.concat(residuals_to_plot)
-    states_to_plot = pd.concat(states_to_plot)
-
     g = sns.relplot(
         residuals_to_plot,
         x='epochs',
@@ -653,19 +622,31 @@ def plot_eros_fit_comparison(save_residuals_as: str = 'eros_residuals.pdf',
         )
     g.savefig(FIG_SAVE_DIR / save_residuals_as, dpi=300, bbox_inches='tight')
 
-    # Plot divergence over time of states
-    fig, ax = plt.subplots(constrained_layout=True, figsize = (5, 3))
-    sns.lineplot(
-        states_to_plot,
-        x='epochs',
-        y='position_diff',
-        hue='model_comparison',
-        ax=ax,
+    # Plot RSW differences
+    rsw_to_plot = pd.concat(
+        (
+            get_position_diff_for_plots(interpolated_states['none'], interpolated_states['spherical']).assign(
+                comparison='Spherical | None'
+            ),
+            get_position_diff_for_plots(interpolated_states['spherical'], interpolated_states['ellipsoidal']).assign(
+                comparison='Ellipsoidal | Spherical'
+            )
+        )
     )
-    ax.set(xlabel='Epochs (yr)', ylabel=r'$\Delta r$ (m)')
-    sns.move_legend(ax, title='', fontsize='x-small', frameon=True, loc='upper left')
-
-    fig.savefig(FIG_SAVE_DIR/save_propagation_as, dpi=300, bbox_inches='tight')
+    g2 = sns.relplot(
+        rsw_to_plot,
+        x='epochs',
+        y='diff',
+        row='component',
+        hue='comparison',
+        kind='line',
+        height=2,
+        aspect=3,
+        facet_kws=dict(legend_out=False, sharey=False)
+    )
+    sns.move_legend(g2, loc='upper right', frameon=True, title='', fontsize='x-small')
+    g2.set_titles(row_template='{row_name}')
+    g2.set_axis_labels('Epochs (yr)', r'$\Delta r$ (m)')
 
 
 if __name__ == '__main__':

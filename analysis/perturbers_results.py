@@ -7,8 +7,8 @@ from tudatpy.astro.time_representation import DateTime
 from tudatpy.interface import spice
 import pandas as pd
 from postprocessing.helpers import state_cart_to_kepler, covariance_cart_to_kepler, normalize_residuals, \
-    interpolate_state_history_arrays, epochs_to_years, RAD2MAS
-from postprocessing.plotters import enable_minor_grid
+    interpolate_state_history_arrays, epochs_to_years, RAD2MAS, get_position_diff_for_plots
+from postprocessing.plotters import enable_minor_grid, plot_rsw_differences
 from simulations import SmallBodyPerturbations, EstimationResults
 import numpy as np
 from tudatpy.constants import ASTRONOMICAL_UNIT
@@ -288,12 +288,12 @@ def plot_close_approach_asteroid(results_batch: dict,
         ax=ax,
     )
     min_dist_row = distances_to_plot[distances_to_plot['distance'] == distances_to_plot['distance'].min()].iloc[0]
-    min_dist_vesta = min_dist_row['epoch']
-    ax.axvline(x=min_dist_vesta, color='black', linestyle='--', linewidth=0.5)
+    min_dist_vesta_epoch = min_dist_row['epoch']
     sns.move_legend(ax, loc='upper left', frameon=True, title='', fontsize='x-small')
     ax.set(xlabel='Epoch (yr)', ylabel='Distance (au)')
 
     points_to_plot = []
+
     # Plot residuals for this asteroid, None and 16 MBA models
     for model_name in ('none', 'most_massive_16'):
         results = results_for_asteroid[model_name]
@@ -321,10 +321,10 @@ def plot_close_approach_asteroid(results_batch: dict,
         ax=ax,
     )
     ax.set(xlabel='Epoch (yr)', ylabel=r'$\Delta AL$ (mas)')
-    ax.axvline(x=min_dist_vesta, color='black', linestyle='--', linewidth=0.5)
+    ax.axvline(x=min_dist_vesta_epoch, color='black', linestyle='-', linewidth=0.5) # Close approach epoch for reference
     sns.move_legend(ax, loc='upper right', frameon=True, title='', fontsize='x-small')
 
-    # Plot long-term deviation
+    # Plot RSW diff over propagation
     results_for_asteroid_long = results_batch_long[mpc_number]
     common_epochs = np.linspace(
         DateTime(2015, 1, 1, 0, 0, 0).epoch(),
@@ -332,29 +332,36 @@ def plot_close_approach_asteroid(results_batch: dict,
         200
     )
     states_at_common_epochs = {}
-    for model_name in ('none', 'most_massive_16'):
+    for model_name in ('none', 'most_massive_16'): # Interpolate at a set of common epochs
         results = results_for_asteroid_long[model_name]
         state_history = results.state_history
         states_at_common_epochs[model_name] = interpolate_state_history_arrays(
             state_history, common_epochs, order=8, allow_boundary_interpolation=True
         )
 
-    assert np.array_equal(states_at_common_epochs['none'][:,0], states_at_common_epochs['most_massive_16'][:,0])
-    epochs = epochs_to_years(states_at_common_epochs['none'][:,0])
-    state_diff = states_at_common_epochs['most_massive_16'] - states_at_common_epochs['none']
-    position_diff = np.linalg.norm(state_diff[:,1:4], axis=1)
+    rsw_to_plot = get_position_diff_for_plots(
+        states_at_common_epochs['most_massive_16'],
+        states_at_common_epochs['none'],
+    )
+
+    g = sns.relplot(
+        rsw_to_plot,
+        x='epochs',
+        y='diff',
+        row='component',
+        kind='line',
+        height=2,
+        aspect=3,
+        facet_kws=dict(sharey=False),
+    )
+    g.set_axis_labels('Epoch (yr)', r'$\Delta r$ (m)')
+    g.set_titles(row_template='{row_name}')
 
     table = results_for_asteroid_long['none'].astrometry_table
     final_obs = epochs_to_years(table['epoch'].max())
-    fig, ax = plt.subplots(constrained_layout=True)
-    sns.lineplot(
-        x=epochs,
-        y=position_diff,
-        ax=ax,
-    )
-    ax.axvline(x=final_obs, color='black', linestyle='--', linewidth=0.5)
-    ax.set(xlabel='Epoch (yr)', ylabel=r'$\Delta r$ (m)')
 
+    g.refline(x=min_dist_vesta_epoch, color='black', linewidth=0.5, linestyle='-') # Vesta close-approach epoch
+    g.refline(x=final_obs, linestyle='--', color='black', linewidth=0.5)  # Time of final observation
 
 
 def plot_propagation_accuracy(results_batch,
@@ -398,7 +405,7 @@ def plot_propagation_accuracy(results_batch,
                 )
             )
 
-    state_diffs_to_plot = pd.concat(state_diffs_to_plot)
+    state_diffs_to_plot = pd.concat(state_diffs_to_plot, ignore_index=True)
 
     g1 = sns.relplot(
         state_diffs_to_plot,
@@ -417,6 +424,9 @@ def plot_propagation_accuracy(results_batch,
     g1.set_titles(col_template='{col_name}')
     sns.move_legend(g1, loc='upper right', title='', fontsize='x-small')
 
+    final_obs_epoch = epochs_to_years(DateTime(2020, 1, 20, 0, 0, 0).epoch()) # Final Gaia observations
+    g1.refline(x=final_obs_epoch, color='black', linewidth=0.5, linestyle='--')
+
     g1.savefig(FIG_SAVE_DIR/save_as, dpi=300, bbox_inches='tight')
 
 
@@ -426,14 +436,14 @@ if __name__ == '__main__':
             OUTPUT_DIR / 'sbp_long'
         )
     )
-    # plot_close_approach_asteroid(
-    #     results_batch=collect_estimation_result_objects(
-    #         OUTPUT_DIR /'sbp_nom'
-    #     ),
-    #     results_batch_long=collect_estimation_result_objects(
-    #         OUTPUT_DIR /'sbp_long'
-    #     )
-    # )
+    plot_close_approach_asteroid(
+        results_batch=collect_estimation_result_objects(
+            OUTPUT_DIR /'sbp_nom'
+        ),
+        results_batch_long=collect_estimation_result_objects(
+            OUTPUT_DIR /'sbp_long'
+        )
+    )
     # plot_residual_rms_change(
     #     results_batch=collect_estimation_result_objects(
     #         OUTPUT_DIR / 'sbp_nom'
