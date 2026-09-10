@@ -27,7 +27,7 @@ palette = sns.color_palette('viridis_r', as_cmap=True)
 diameter_group_order = ['0-25 KM', '25-50 KM', '50-75 KM', '75-100 KM', '100+ KM']
 
 
-def _get_axial_ratio(results: EstimationResults) -> float:
+def get_axial_ratio(results: EstimationResults) -> float:
     """Get  axial ratio from a results object"""
     semi_axes = list(results.metadata['asteroid_semi_axes'])
     ratio = max(semi_axes) / min(semi_axes)
@@ -47,7 +47,7 @@ def plot_photocenter_offset_magnitudes(results_batch: dict,
     for mpc_number, results_for_asteroid in results_batch.items():
 
         # Get asteroid shape params
-        axial_ratio = _get_axial_ratio(results_for_asteroid['ellipsoidal']) # Same for every model
+        axial_ratio = get_axial_ratio(results_for_asteroid['ellipsoidal']) # Same for every model
         diameter = load_diameter(mpc_number)
 
         for model in PhotocenterModel:
@@ -127,8 +127,7 @@ def plot_photocenter_offset_magnitudes(results_batch: dict,
         extend='max',
         label=r'Axial ratio'
     )
-    ax.set(xlabel='Diameter (km)', ylabel=r'RMS $\Delta_{total, ell.}$ / RMS $\Delta_{total, sph.}$',
-           ylim=(0.5,1.5), )
+    ax.set(xlabel='Diameter (km)', ylabel=r'RMS $\Delta_{total, ell.}$ / RMS $\Delta_{total, sph.}$')
     ax.axhline(y=1, linestyle='--', color='red', zorder=0, linewidth=1)
     fig.savefig(FIG_SAVE_DIR/relative_plot_save_as,dpi=300, bbox_inches='tight')
 
@@ -141,11 +140,9 @@ def plot_residual_rms_change(results_batch: dict,
 
     # Collect residual RMS per asteroid, per model
     for mpc_number, results_for_asteroid in results_batch.items():
-
-        diameter_group = gaia_table().loc[mpc_number, 'diameter_group']
         diameter = load_diameter(mpc_number)
-        axial_ratio = _get_axial_ratio(results_for_asteroid['none'])
-        residuals_rms = {}
+        axial_ratio = get_axial_ratio(results_for_asteroid['none'])
+        residuals_rms = {} # RMS per model for this asteroid
 
         for model in PhotocenterModel:
 
@@ -162,7 +159,6 @@ def plot_residual_rms_change(results_batch: dict,
                 {
                     'model_comparison': name,
                     'rms_change': residuals_rms[m1] / residuals_rms[m0], # Better model / worse model
-                    'diameter_group': diameter_group,
                     'diameter': diameter / 1e3,
                     'axial_ratio': axial_ratio,
                 }
@@ -267,8 +263,7 @@ def plot_residual_change_rms(results_batch: dict,
 
     # Collect residual RMS per asteroid, per model
     for mpc_number, results_for_asteroid in results_batch.items():
-
-        axial_ratio = _get_axial_ratio(results_for_asteroid['none'])
+        axial_ratio = get_axial_ratio(results_for_asteroid['none'])
         diameter = load_diameter(mpc_number)
         residual_arrays = {} #  residuals per model
 
@@ -387,7 +382,7 @@ def plot_state_biases(results_batch: dict,
 
         diameter = load_diameter(mpc_number)
         diameter_group = gaia_table().loc[mpc_number, 'diameter_group']
-        axial_ratio = _get_axial_ratio(results_for_asteroid['none']) # Same for all models
+        axial_ratio = get_axial_ratio(results_for_asteroid['none']) # Same for all models
         states_and_covars = {}
 
         # Collect results per model
@@ -405,6 +400,7 @@ def plot_state_biases(results_batch: dict,
 
         # Compute bias between model choices for this asteroid
         for name, (m0, m1) in model_comparisons.items():
+            assert states_and_covars[m1]['epoch'] == states_and_covars[m0]['epoch']
             state_diff = states_and_covars[m1]['state'] - states_and_covars[m0]['state']
             position_diff = np.linalg.norm(state_diff[:3])
             state_covariance = states_and_covars[m1]['covariance'] # Take better model covariance
@@ -488,7 +484,6 @@ def plot_propagation_accuracy(results_batch,
                               save_as: str = 'photocenter_propagation_accuracy.pdf',):
     """Plots firstly the divergence of solutions in the 5 year propagation (median deviation over the batch) and also
     the mahalanobis distance between solutions at the end of the propagation."""
-    mahalanobis_to_plot = []
     state_diffs_to_plot = []
 
     epochs_interpolation = np.linspace(
@@ -496,45 +491,21 @@ def plot_propagation_accuracy(results_batch,
         DateTime(2025, 1, 1, 0, 0, 0).epoch(),
         200
     )
-    epochs_to_years = lambda epoch: (epoch / (365.25*86400)) + 2000
 
     for mpc_number, results_for_asteroid in results_batch.items():
-
-        diameter = load_diameter(mpc_number)
         diameter_group = gaia_table().loc[mpc_number, 'diameter_group']
-        axial_ratio = _get_axial_ratio(results_for_asteroid['none'])
-        final_states = {}
-        final_covars = {}
         states_at_common_epochs = {}
 
         for model in PhotocenterModel:
             results = results_for_asteroid[model.name.lower()]
             state_history = results.state_history
-            propagated_covariance = results.parameter_covariance_over_time
 
-            final_states[model.name.lower()] = state_history[-1] # Epoch + state vector
-            final_covars[model.name.lower()] = propagated_covariance[-6:, :] # 6x6
             states_at_common_epochs[model.name.lower()] = interpolate_state_history_arrays(
                 state_history, epochs_interpolation,order=8, allow_boundary_interpolation=True
             )
 
-
         for name, (m0, m1) in model_comparisons.items():
-            assert final_states[m1][0] == final_states[m0][0], 'epoch mismatch'
-            assert final_states[m1][0] == DateTime(2025, 1, 1, 0,0, 0).epoch()
-
-            # Compute Mahalanobis distance between two solutions at the end of the propagation (on 1 jan 2025)
-            final_state_diff = (final_states[m1] - final_states[m0])[1:]
-            mahalanobis_distance = np.sqrt(final_state_diff.T @ np.linalg.inv(final_covars[m1]) @ final_state_diff)
-
-            mahalanobis_to_plot.append(
-                {'comparison': name,
-                 'diameter': diameter / 1e3, # to KM
-                 'diameter_group': diameter_group,
-                 'mahalanobis_distance': mahalanobis_distance,
-                 'axial_ratio': axial_ratio,}
-            )
-
+            assert np.array_equal(states_at_common_epochs[m0][:,0], states_at_common_epochs[m1][:,0])
             # Compute position differences at the common epochs
             state_diffs = states_at_common_epochs[m1] - states_at_common_epochs[m0]
             position_diffs = np.linalg.norm(state_diffs[:,1:4], axis=1) # Absolute position difference
@@ -550,10 +521,9 @@ def plot_propagation_accuracy(results_batch,
                 )
             )
 
-    #mahalanobis_to_plot = pd.DataFrame(mahalanobis_to_plot)
-    state_diffs_to_plot = pd.concat(state_diffs_to_plot)
+    state_diffs_to_plot = pd.concat(state_diffs_to_plot, ignore_index=True)
 
-    g1 = sns.relplot(
+    g = sns.relplot(
         state_diffs_to_plot,
         x='epochs',
         y='position_diffs',
@@ -561,14 +531,23 @@ def plot_propagation_accuracy(results_batch,
         hue_order=diameter_group_order,
         col='comparison',
         estimator='median',
-        facet_kws=dict(sharey=False, legend_out=False),
+        facet_kws=dict(legend_out=False),
         kind='line',
     )
-    g1.set_axis_labels('Epoch (yr)', r'$\Delta r (m)$')
-    g1.set_titles(col_template='{col_name}')
-    sns.move_legend(g1, loc='upper left', bbox_to_anchor=(0.08, .92), frameon=True, title='', fontsize='x-small')
+    end_of_obs = epochs_to_years(DateTime(2020, 1, 20, 0, 0, 0).epoch())
+    g.refline(
+        x=end_of_obs,  # Signal end of observations
+        linestyle='--',
+        color='black',
+        linewidth=.5
+    )
+    g.set_axis_labels('Epoch (yr)', r'$\Delta r (m)$')
+    g.set_titles(col_template='{col_name}')
+    sns.move_legend(g, loc='upper right', frameon=True, title='', fontsize='x-small')
+    g.set(yscale='log')
+    enable_minor_grid(g.axes, which_axis='y')
 
-    g1.savefig(FIG_SAVE_DIR/save_as, dpi=300, bbox_inches='tight')
+    g.savefig(FIG_SAVE_DIR/save_as, dpi=300, bbox_inches='tight')
 
 
 def plot_eros_fit_comparison(save_residuals_as: str = 'eros_residuals.pdf',
@@ -655,7 +634,7 @@ def plot_eros_fit_comparison(save_residuals_as: str = 'eros_residuals.pdf',
     )
     g.set_titles(col_template='{col_name}')
     g.set_axis_labels('Epochs (yr)', r'$\Delta AL$ (mas)')
-    sns.move_legend(g, loc='upper right', bbox_to_anchor=(.92, .92), frameon=True, title='', fontsize='x-small')
+    sns.move_legend(g, loc='upper right', frameon=True, title='', fontsize='x-small')
 
     # Add residual standard deviation and mean (includes outliers)
     for ax, model in zip(g.axes.flatten(), photocenter_model_names.values()):
@@ -693,31 +672,31 @@ if __name__ == '__main__':
     nominal_results = collect_estimation_result_objects(
         output_dir=OUTPUT_DIR / 'pca_nom'
     )
-    # plot_outlier_count(nominal_results)
-    # plot_photocenter_offset_magnitudes(
-    #     nominal_results
-    # )
-    #
-    # plot_residual_rms_change(
-    #     nominal_results
-    # )
-    # plot_residual_change_rms(
-    #     results_batch=collect_estimation_result_objects(
-    #         output_dir=OUTPUT_DIR /'pca_nom'
-    #     )
-    # )
-    # plot_residual_hist(
-    #     nominal_results
-    # )
+    plot_outlier_count(nominal_results)
+    plot_photocenter_offset_magnitudes(
+        nominal_results
+    )
+
+    plot_residual_rms_change(
+        nominal_results
+    )
+    plot_residual_change_rms(
+        results_batch=collect_estimation_result_objects(
+            output_dir=OUTPUT_DIR /'pca_nom'
+        )
+    )
+    plot_residual_hist(
+        nominal_results
+    )
     plot_state_biases(
         nominal_results
     )
-    # plot_propagation_accuracy(
-    #     results_batch=collect_estimation_result_objects(
-    #         OUTPUT_DIR / 'pca_long'
-    #     )
-    # )
-    #
-    # plot_eros_fit_comparison()
+    plot_propagation_accuracy(
+        results_batch=collect_estimation_result_objects(
+            OUTPUT_DIR / 'pca_long'
+        )
+    )
+
+    plot_eros_fit_comparison()
     plt.show()
     pass
