@@ -4,7 +4,8 @@ import matplotlib.pyplot as plt
 from tudatpy.constants import ASTRONOMICAL_UNIT
 from data.jpl import load_diameter
 from postprocessing.helpers import RAD2MAS, covariance_cart_to_kepler, state_cart_to_kepler, normalize_residuals, \
-    interpolate_state_history_arrays, epochs_to_years, get_position_diff_for_plots
+    interpolate_state_history_arrays, epochs_to_years, get_position_diff_for_plots, get_alac_uncertainties, \
+    radec_to_alac
 from analysis.utils import collect_estimation_result_objects, gaia_table
 from postprocessing.plotters import enable_minor_grid
 from simulations import EstimationResults, PhotocenterModel
@@ -13,7 +14,6 @@ import seaborn as sns
 import pandas as pd
 from scipy.stats import norm
 from tudatpy.astro.time_representation import DateTime
-from analysis.photocenter import sample_photocenter_analysis
 
 OUTPUT_DIR = Path.cwd() / 'output' / 'photocenter'
 sns.set_theme(context='paper', style='darkgrid')
@@ -36,39 +36,61 @@ def get_axial_ratio(results: EstimationResults) -> float:
 
     return ratio
 
-def plot_sample():
+def plot_sample(results_batch: dict,
+                save_as: str = 'photocenter_sample.pdf',):
     """Plot the sample (semi-major axis vs diameter with axial ratio colorbar)"""
-    sample = sample_photocenter_analysis()
-
     points_to_plot = []
-    fig, ax = plt.subplots(figsize=(5,3),constrained_layout=True)
+    fig, ax = plt.subplots(figsize=(4,2.5),constrained_layout=True)
 
-    for mpc_number in sample:
+    for mpc_number, results_for_asteroid in results_batch.items():
 
         points_to_plot.append(
             {
                 'semi_major_axis': gaia_table().loc[
                     mpc_number,'orbit_elements'][0] / ASTRONOMICAL_UNIT,
-                'diameter': gaia_table().loc[mpc_number, 'diameter'] # Meter
+                'diameter': gaia_table().loc[mpc_number, 'diameter'] / 1e3, # Meter
+                'axial_ratio': get_axial_ratio(results_for_asteroid['ellipsoidal']),
             }
         )
 
     points_to_plot = pd.DataFrame(points_to_plot)
 
+    norm = plt.Normalize(points_to_plot["axial_ratio"].min(), 2.5)
     sns.scatterplot(
         points_to_plot,
         x='semi_major_axis',
         y='diameter',
+        hue='axial_ratio',
+        hue_norm = norm,
+        palette=palette,
+        legend=False,
+        ax=ax
     )
+
+    fig.colorbar(
+        mpl.colorizer.ColorizingArtist(
+            mpl.colorizer.Colorizer(
+                norm=norm,
+                cmap=palette
+            )
+        ),
+        ax=ax,
+        extend='max',
+        label='Axial ratio'
+    )
+
+    ax.set(xlabel='Semi-major axis (au)', ylabel='Diameter (km)')
+
+    fig.savefig(FIG_SAVE_DIR / save_as, bbox_inches='tight', dpi=300)
 
 
 
 def plot_photocenter_offset_magnitudes(results_batch: dict,
-                                       absolute_plot_save_as: str = 'correction_magnitudes_absolute.pdf',
-                                       relative_plot_save_as: str = 'correction_magnitudes_relative.pdf',):
-    """Plot the RMS of the photocenter offset magnitudes for both spherical and ellipsoidal models.
-    First the absolute sizes of the  corrections, compared with diameter. Then the relative size, compared with
-    diameter and axial ratio"""
+                                       relative_plot_save_as: str = 'correction_magnitudes_relative.pdf',
+                                       comparison_plot_save_as: str = 'correction_magnitudes_comparison.pdf'):
+    """This function plots firstly the relative correction magnitude (along-scan components only, RMS) between
+    the spherical and ellipsoidal approximations of the photocenter model. It also plots the sizes of the corrections
+    normalized by the observation uncertainty"""
     points_to_plot = []
 
     for mpc_number, results_for_asteroid in results_batch.items():
@@ -78,63 +100,61 @@ def plot_photocenter_offset_magnitudes(results_batch: dict,
         diameter = load_diameter(mpc_number)
 
         for model in PhotocenterModel:
+
+            if model == PhotocenterModel.NONE:
+                continue # No photocenter information for this model
+
+            # Retrieve corrections
             results = results_for_asteroid[model.name.lower()]
             astrometry_table = results.astrometry_table
-            ra_corr = astrometry_table['photocenter_corr_ra'] # RAD
-            dec_corr = astrometry_table['photocenter_corr_dec']
-            cos_dec = np.cos(astrometry_table['dec'])
-            total_corr = np.sqrt((ra_corr * cos_dec) **2 + dec_corr**2) # Total correction all observations
-            total_corr_rms = np.sqrt(np.mean(np.square(total_corr))) # RMS of correction size for this asteroid
+            ra_dec_corrections = astrometry_table[['photocenter_corr_ra', 'photocenter_corr_dec']].to_numpy()
+
+            # Rotate corrections to AL/AC
+            rotation_matrices = [radec_to_alac(pa, dec)
+                        for pa, dec in zip(astrometry_table['position_angle_scan'],astrometry_table['dec'])]
+            al_ac_corr = np.array([mat @ radec_corr for mat, radec_corr in
+                       zip(rotation_matrices, ra_dec_corrections)])
+
+            # Retrieve observation uncertainties
+            alac_uncertainty = get_alac_uncertainties(astrometry_table)
+
+            # Get Along-scan correction divided by uncertainty, RMS
+            al_corr_norm = np.sqrt(
+                np.mean(
+                    np.square(
+                        al_ac_corr[:,0] / alac_uncertainty[:,0]
+                    )
+                )
+            )
+            al_corr = np.sqrt(
+                np.mean(
+                    np.square(al_ac_corr[:,0]) # unnormalized
+                )
+            )
 
             points_to_plot.append(
                 {
                     'model': model.name.lower(),
-                    'rms_corr': total_corr_rms * RAD2MAS, # 0 for model none
                     'axial_ratio': axial_ratio,
                     'diameter': diameter / 1e3, # km
+                    'al_corr_norm': al_corr_norm,
+                    'al_corr': al_corr,
                 }
             )
 
-    points_to_plot = pd.DataFrame(points_to_plot).pivot(
+    points_to_plot = pd.DataFrame(points_to_plot)
+    pivot = points_to_plot.pivot( # Make the different models columns in the pivot
         index=['diameter', 'axial_ratio'],
         columns='model',
-        values='rms_corr',
+        values='al_corr',
     ).reset_index()
-    points_to_plot['corr_ratio'] = points_to_plot['ellipsoidal'] / points_to_plot['spherical']
+    pivot['corr_ratio'] = pivot['ellipsoidal'] / pivot['spherical']
 
-    fig, ax = plt.subplots(figsize=(5,3),constrained_layout=True)
-    norm = plt.Normalize(points_to_plot["diameter"].min(), 250) # Shows diameter up to 250 km
-
-    sns.scatterplot( # Plot spherical vs ellipsoidal correction colored by diameter
-        points_to_plot,
-        x='spherical',
-        y='ellipsoidal',
-        hue='diameter',
-        hue_norm=norm,
-        palette=palette,
-        legend=False,
-        ax=ax,
-    )
-    fig.colorbar(
-        mpl.colorizer.ColorizingArtist(
-            mpl.colorizer.Colorizer(
-                norm=norm,
-                cmap=palette,
-            )
-        ),
-        ax=ax,
-        extend='max',
-        label='Diameter (km)'
-    )
-    ax.axline((0, 0), slope=1, color="red", linestyle="--", linewidth=1, zorder=0)
-    ax.set(xlabel=r'RMS $\Delta_{total, sph.}$ (mas)', ylabel=r'RMS $\Delta_{total, ell.}$ (mas)')
-    fig.savefig(FIG_SAVE_DIR/absolute_plot_save_as,dpi=300, bbox_inches='tight')
-
-    fig, ax = plt.subplots(figsize=(5,3),constrained_layout=True)
-    norm = plt.Normalize(points_to_plot["axial_ratio"].min(), 2.5) # Cut-off at 2 axial ratio
+    fig, ax = plt.subplots(figsize=(4,2.5),constrained_layout=True)
+    norm = plt.Normalize(pivot["axial_ratio"].min(), 2.5) # Cut-off at 2 axial ratio
 
     sns.scatterplot( # Plot comparing spherical and ellipsoid correction sizes
-        points_to_plot,
+        pivot,
         x='diameter',
         y='corr_ratio',
         hue='axial_ratio',
@@ -154,9 +174,24 @@ def plot_photocenter_offset_magnitudes(results_batch: dict,
         extend='max',
         label=r'Axial ratio'
     )
-    ax.set(xlabel='Diameter (km)', ylabel=r'RMS $\Delta_{total, ell.}$ / RMS $\Delta_{total, sph.}$')
-    ax.axhline(y=1, linestyle='--', color='red', zorder=0, linewidth=1)
+    ax.set(xlabel='Equivalent diameter (km)', ylabel=r'RMS $\delta AL_{pc,ell}$ / RMS $\delta AL_{pc,sph}$')
+    ax.axhline(y=1, linestyle='--', color='red',  linewidth=1)
     fig.savefig(FIG_SAVE_DIR/relative_plot_save_as,dpi=300, bbox_inches='tight')
+
+    fig, ax = plt.subplots(figsize=(4,2.5),constrained_layout=True)
+
+    sns.scatterplot(
+        points_to_plot[points_to_plot['model'] == 'spherical'],
+        x='diameter',
+        y='al_corr_norm',
+        ax=ax,
+    )
+
+    ax.set(xlabel='Equivalent diameter (km)', ylabel=r'RMS $\delta AL_{pc} / \sigma_{AL}$',yscale='log',xscale='log')
+    ax.axhline(y=1, linestyle='--', color='red',linewidth=1)
+    enable_minor_grid(ax)
+
+    fig.savefig(FIG_SAVE_DIR / comparison_plot_save_as,dpi=300, bbox_inches='tight')
 
 
 def plot_residual_rms_change(results_batch: dict,
@@ -677,34 +712,34 @@ def plot_eros_fit_comparison(save_residuals_as: str = 'eros_residuals.pdf',
 
 
 if __name__ == '__main__':
-    # plot_sample()
-    # plt.show()
+
     nominal_results = collect_estimation_result_objects(
         output_dir=OUTPUT_DIR / 'nominal'
     )
-    plot_outlier_count(nominal_results)
+    # plot_sample(nominal_results)
+    # plot_outlier_count(nominal_results)
     plot_photocenter_offset_magnitudes(
         nominal_results
     )
 
-    plot_residual_rms_change(
-        nominal_results
-    )
-    plot_residual_change_rms(
-        nominal_results
-    )
-    plot_residual_hist(
-        nominal_results
-    )
-    plot_state_biases(
-        nominal_results
-    )
-    plot_propagation_accuracy(
-        results_batch=collect_estimation_result_objects(
-            OUTPUT_DIR / 'long'
-        )
-    )
-
-    #plot_eros_fit_comparison()
+    # plot_residual_rms_change(
+    #     nominal_results
+    # )
+    # plot_residual_change_rms(
+    #     nominal_results
+    # )
+    # plot_residual_hist(
+    #     nominal_results
+    # )
+    # plot_state_biases(
+    #     nominal_results
+    # )
+    # plot_propagation_accuracy(
+    #     results_batch=collect_estimation_result_objects(
+    #         OUTPUT_DIR / 'long'
+    #     )
+    # )
+    #
+    # plot_eros_fit_comparison()
     plt.show()
     pass

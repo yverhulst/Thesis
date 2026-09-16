@@ -52,25 +52,18 @@ def residuals_radec_to_alac(residuals_array,
     return np.column_stack((epochs, residuals_alac))
 
 
-def normalize_residuals(residuals_array : np.ndarray,
-                        astrometry_table : pd.DataFrame,) ->np.ndarray:
+def get_alac_uncertainties(astrometry_table : pd.DataFrame,) -> np.ndarray:
     """
-    Normalize set of AL/AC residuals by uncertainty
+    Get the along/across scan uncertainties and their correlation for every observation in a table.
+    The RA/DEC covariance (random + systematic component) is rotated into the AL/AC frame.
 
     Args:
-        residuals_array (np.ndarray): Nx3 array of time + AL,AC residuals
         astrometry_table (pd.DataFrame): Table that contains observations, scan angles and uncertainty
 
     Returns:
-        np.ndarray: New Nx3 of [time, dAL/sig_AL, dAC/sig_AC]
+        np.ndarray: Nx3 array of [sig_AL, sig_AC, corr_AL_AC], in the same order as the input table
     """
-    # Check inputs
-    if not residuals_array.shape[1] == 3:
-        raise ValueError('Residuals array must have 3 columns')
-    if not np.array_equal(residuals_array[:,0], astrometry_table.epoch.values):
-        raise ValueError('Astrometry table rows do not align with residual array')
-
-    sigma_array = [] # Nx2 with AL/AC sigmas
+    uncertainty_array = []
     for i in range(len(astrometry_table)):
         # Extract covariance for current observation
         to_cov = lambda ra, dec, corr: np.array([[ra**2, ra*dec*corr],[ra*dec*corr, dec**2]])
@@ -90,13 +83,38 @@ def normalize_residuals(residuals_array : np.ndarray,
                             astrometry_table_row['dec'])
         cov_alac = jac @ cov_radec @ jac.T
 
-        # Save along/across scan uncertainties
-        sigma_array.append(
-            np.sqrt(np.diag(cov_alac)))
+        # Save along/across scan uncertainties and their correlation
+        sigma_al, sigma_ac = np.sqrt(np.diag(cov_alac))
+        uncertainty_array.append(
+            [sigma_al, sigma_ac, cov_alac[0,1] / (sigma_al * sigma_ac)])
+
+    return np.array(uncertainty_array)
+
+
+def normalize_residuals(residuals_array : np.ndarray,
+                        astrometry_table : pd.DataFrame,) ->np.ndarray:
+    """
+    Normalize set of AL/AC residuals by uncertainty
+
+    Args:
+        residuals_array (np.ndarray): Nx3 array of time + AL,AC residuals
+        astrometry_table (pd.DataFrame): Table that contains observations, scan angles and uncertainty
+
+    Returns:
+        np.ndarray: New Nx3 of [time, dAL/sig_AL, dAC/sig_AC]
+    """
+    # Check inputs
+    if not residuals_array.shape[1] == 3:
+        raise ValueError('Residuals array must have 3 columns')
+    if not np.array_equal(residuals_array[:,0], astrometry_table.epoch.values):
+        raise ValueError('Astrometry table rows do not align with residual array')
+
+    sigma_array = get_alac_uncertainties(astrometry_table)[:,:2] # Nx2 with AL/AC sigmas
 
     residuals_normalized = residuals_array.copy()
-    residuals_normalized[:,1:] /= np.array(sigma_array)
+    residuals_normalized[:,1:] /= sigma_array
     return residuals_normalized
+
 
 def state_cart_to_kepler(
         cartesian_state: np.ndarray,
