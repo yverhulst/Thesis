@@ -23,7 +23,7 @@ def sample_photocenter_analysis(size: int = 50):
 
     # Get asteroid table of main-belt asteroids with shape models
     table = gaia_table()
-    table = table.loc[table['major_class'] == 'Main-belt']
+    table = table.loc[table['class'] == 'MBA']
 
     # Get asteroids which have a shape model
     table = table.join(available_damit_models['id'], how='inner')
@@ -154,9 +154,10 @@ def run_eros_fits():
 
 
 if __name__ == "__main__":
-    run_eros_fits()
+    #run_eros_fits()
     # #sample_photocenter_analysis()
-    # jobs_list = create_jobs_photocenter_analysis_long_propagation()
-    # run_jobs(jobs_list, Path.cwd() / 'output' / 'pca_long')
+    #jobs_list = create_jobs_photocenter_analysis_nominal()
+    jobs_list = create_jobs_photocenter_analysis_long_propagation()
+    run_jobs(jobs_list, Path.cwd() / 'output' / 'photocenter' / 'long')
     #
     # # pass

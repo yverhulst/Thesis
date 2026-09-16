@@ -13,8 +13,9 @@ import seaborn as sns
 import pandas as pd
 from scipy.stats import norm
 from tudatpy.astro.time_representation import DateTime
+from analysis.photocenter import sample_photocenter_analysis
 
-OUTPUT_DIR = Path.cwd() / 'output'
+OUTPUT_DIR = Path.cwd() / 'output' / 'photocenter'
 sns.set_theme(context='paper', style='darkgrid')
 FIG_SAVE_DIR = Path.cwd() / 'output'/'figures'/'photocenter_analysis'
 FIG_SAVE_DIR.mkdir(parents=True, exist_ok=True)
@@ -34,6 +35,32 @@ def get_axial_ratio(results: EstimationResults) -> float:
     assert ratio >= 1
 
     return ratio
+
+def plot_sample():
+    """Plot the sample (semi-major axis vs diameter with axial ratio colorbar)"""
+    sample = sample_photocenter_analysis()
+
+    points_to_plot = []
+    fig, ax = plt.subplots(figsize=(5,3),constrained_layout=True)
+
+    for mpc_number in sample:
+
+        points_to_plot.append(
+            {
+                'semi_major_axis': gaia_table().loc[
+                    mpc_number,'orbit_elements'][0] / ASTRONOMICAL_UNIT,
+                'diameter': gaia_table().loc[mpc_number, 'diameter'] # Meter
+            }
+        )
+
+    points_to_plot = pd.DataFrame(points_to_plot)
+
+    sns.scatterplot(
+        points_to_plot,
+        x='semi_major_axis',
+        y='diameter',
+    )
+
 
 
 def plot_photocenter_offset_magnitudes(results_batch: dict,
@@ -650,8 +677,10 @@ def plot_eros_fit_comparison(save_residuals_as: str = 'eros_residuals.pdf',
 
 
 if __name__ == '__main__':
+    # plot_sample()
+    # plt.show()
     nominal_results = collect_estimation_result_objects(
-        output_dir=OUTPUT_DIR / 'pca_nom'
+        output_dir=OUTPUT_DIR / 'nominal'
     )
     plot_outlier_count(nominal_results)
     plot_photocenter_offset_magnitudes(
@@ -662,9 +691,7 @@ if __name__ == '__main__':
         nominal_results
     )
     plot_residual_change_rms(
-        results_batch=collect_estimation_result_objects(
-            output_dir=OUTPUT_DIR /'pca_nom'
-        )
+        nominal_results
     )
     plot_residual_hist(
         nominal_results
@@ -674,10 +701,10 @@ if __name__ == '__main__':
     )
     plot_propagation_accuracy(
         results_batch=collect_estimation_result_objects(
-            OUTPUT_DIR / 'pca_long'
+            OUTPUT_DIR / 'long'
         )
     )
 
-    plot_eros_fit_comparison()
+    #plot_eros_fit_comparison()
     plt.show()
     pass
