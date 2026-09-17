@@ -382,12 +382,14 @@ def plot_residual_change_rms(results_batch: dict,
 
 
 def plot_residual_hist(results_batch: dict,
-                       save_as: str = 'photocenter_residuals_hist.pdf'):
-    """Plot Histogram of residuals (spherical correction only)"""
+                       normalized_save_as: str = 'photocenter_residuals_hist_normalized.pdf',
+                       unnormalized_save_as: str = 'photocenter_residuals_hist_unnormalized.pdf'):
+    """Plot Histogram of residuals (spherical correction only, no outliers)"""
     points_to_plot = []
 
     for mpc_number, results_for_asteroid in results_batch.items():
 
+        # Retrieve results for fit with spherical model only
         diameter_group = gaia_table().loc[mpc_number, 'diameter_group']
 
         results = results_for_asteroid['spherical']
@@ -395,12 +397,14 @@ def plot_residual_hist(results_batch: dict,
         norm_residuals = normalize_residuals(
             results.residuals_al_ac, results.astrometry_table
         )
-        residuals_al = norm_residuals[outlier_flags,1] # Filter outliers, keep AL component
+        residuals_al_norm = norm_residuals[outlier_flags,1] # Filter outliers, keep AL component
+        residuals_al = results.residuals_al_ac[outlier_flags,1]
 
         points_to_plot.append(
             pd.DataFrame(
                 {
-                    'residuals': residuals_al,
+                    'residuals_norm': residuals_al_norm,
+                    'residuals': residuals_al * RAD2MAS, # mas units
                     'diameter_group': diameter_group,
                 }
             )
@@ -408,10 +412,10 @@ def plot_residual_hist(results_batch: dict,
 
     points_to_plot = pd.concat(points_to_plot)
 
-    fig, ax = plt.subplots(constrained_layout=True, figsize=(5,3))
+    fig, ax = plt.subplots(constrained_layout=True, figsize=(4,2.5))
     sns.histplot(
         points_to_plot,
-        x='residuals',
+        x='residuals_norm',
         element='step',
         fill=False,
         hue='diameter_group',
@@ -431,7 +435,23 @@ def plot_residual_hist(results_batch: dict,
     )
     ax.set(xlabel=r'$\Delta AL / \sigma_{AL}$')
     sns.move_legend(ax, loc='center right', title='', frameon=True, fontsize='x-small')
-    fig.savefig(FIG_SAVE_DIR/save_as, dpi=300, bbox_inches='tight')
+    fig.savefig(FIG_SAVE_DIR/normalized_save_as, dpi=300, bbox_inches='tight')
+
+    fig, ax = plt.subplots(constrained_layout=True, figsize=(4,2.5))
+    sns.histplot(
+        points_to_plot,
+        x='residuals',
+        element='step',
+        fill=False,
+        hue='diameter_group',
+        hue_order = diameter_group_order,
+        ax=ax,
+        stat='density',
+        common_norm=False,
+    )
+    ax.set(xlim=(-10,10), xlabel=r'$\Delta AL$ (mas)')
+    sns.move_legend(ax, loc='center right', title='', frameon=True, fontsize='x-small')
+    fig.savefig(FIG_SAVE_DIR/unnormalized_save_as, dpi=300, bbox_inches='tight')
 
 
 def plot_state_biases(results_batch: dict,
@@ -718,10 +738,10 @@ if __name__ == '__main__':
     )
     # plot_sample(nominal_results)
     # plot_outlier_count(nominal_results)
-    plot_photocenter_offset_magnitudes(
-        nominal_results
-    )
-
+    # plot_photocenter_offset_magnitudes(
+    #     nominal_results
+    # )
+    plot_residual_hist(nominal_results)
     # plot_residual_rms_change(
     #     nominal_results
     # )
