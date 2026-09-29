@@ -180,6 +180,8 @@ class DamitModel:
         }
 
     def plot(self,
+             sphere: bool = False,
+             sphere_diameter: float = None,
              ellipsoid: bool = True,
              ax: plt.Axes | None = None) -> plt.Axes:
         """Plot the polyhedral shape model of the asteroid, together with its fitted ellipsoid
@@ -189,6 +191,10 @@ class DamitModel:
 
         Parameters
         ----------
+        sphere: bool, optional
+            Overlay spherical model
+        sphere_diameter: float, optional
+            Diameter to use for the overlaid spherical model (may be different from that of the mesh)
         ellipsoid : bool
             Overlay the fitted ellipsoid on the polyhedral model
         ax : plt.Axes
@@ -229,6 +235,16 @@ class DamitModel:
 
             # Strides keep the curves smooth without drawing a line for every sample
             ax.plot_wireframe(x, y, z, rstride=3, cstride=5, color='red', linewidth=0.6, label='Fitted ellipsoid')
+
+        if sphere:
+            if sphere_diameter is None:
+                sphere_diameter = np.cbrt(3/(4*np.pi)*self.mesh.volume)
+            r = sphere_diameter / 2
+            limit = max(limit, r)
+            u, v = np.meshgrid(np.linspace(0, 2*np.pi, 61), np.linspace(0, np.pi, 31))
+            x, y, z = r * np.cos(u) * np.sin(v), r * np.sin(u) * np.sin(v), r * np.cos(v)
+
+            ax.plot_wireframe(x,y,z, rstride=3, cstride=5, color='blue', linewidth=0.6, label='Fitted sphere')
 
         # Equal aspect ratio, as the collection of faces does not scale the axes itself
         ax.set(xlim=(-limit, limit), ylim=(-limit, limit), zlim=(-limit, limit))
