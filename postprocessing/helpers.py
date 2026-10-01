@@ -1,7 +1,10 @@
 import pandas as pd
 import numpy as np
-from tudatpy.astro.element_conversion import cartesian_to_keplerian as c2k
+from tudatpy.astro.element_conversion import cartesian_to_keplerian as c2k, cartesian_to_keplerian, \
+    true_to_mean_anomaly, delta_mean_anomaly_to_elapsed_time
 from tudatpy.astro.frame_conversion import inertial_to_rsw_rotation_matrix
+from tudatpy.astro.time_representation import seconds_since_epoch_to_julian_day
+from tudatpy.constants import ASTRONOMICAL_UNIT
 from tudatpy.math.interpolators import (create_one_dimensional_vector_interpolator, lagrange_interpolation,
 BoundaryInterpolationType, LagrangeInterpolatorBoundaryHandling)
 from tudatpy.interface import spice
@@ -169,6 +172,55 @@ def covariance_cart_to_kepler(covariance_matrix:np.ndarray,
     covariance_kepler = jacobian @ covariance_matrix @ jacobian.T
 
     return covariance_kepler
+
+def state_cart_to_cometary(cartesian_state: np.ndarray, epoch: float) -> np.ndarray:
+    """
+    Convert Cartesian equatorial J2000 state vector to ecliptic cometary elements (the format used by JPL SBDB)
+
+    Parameters
+    ----------
+    cartesian_state : np.ndarray
+        Cartesian state vector (SSB J2000)
+    epoch : float
+        Epoch in s since J2000
+
+    Returns
+    -------
+    np.ndarray
+        Ecliptic cometary elements as
+        e: eccentricity
+        q: Perihelion distance (AU)
+        tp: Time of closest pericenter passage (JD)
+        om: RAAN (deg)
+        w: Argument of periapsis (deg)
+        i: Inclination (deg)
+    """
+    # Translate to heliocentric
+    sun_state = spice.get_body_cartesian_state_at_epoch(
+        'Sun',
+        'SSB',
+        'J2000',
+        'NONE',
+        epoch
+    )
+    cartesian_state = cartesian_state - sun_state
+
+    # Rotate state vector to ecliptic frame
+    rotate_eq_to_ec = lambda state: np.concatenate((j2000_to_eclipj2000() @ state[:3], j2000_to_eclipj2000() @ state[3:]))
+    state_ecliptic = rotate_eq_to_ec(cartesian_state)
+
+    # Compute cometary elements
+    a, e, i, w, om, nu = cartesian_to_keplerian(state_ecliptic, MU)
+    q = a * (1 - e) / ASTRONOMICAL_UNIT # Pericenter distance in AU
+    ma = true_to_mean_anomaly(e, nu)
+    dt = delta_mean_anomaly_to_elapsed_time(ma,MU,a) # Seconds
+    tp = seconds_since_epoch_to_julian_day(epoch - dt) # Time of closest pericenter passage in Julian days
+    om = np.rad2deg(om)
+    w  = np.rad2deg(w)
+    i = np.rad2deg(i)
+
+    return np.array((e, q, tp, om, w, i))
+
 
 def interpolate_state_history(state_history:np.ndarray | dict,
                               epochs_output: list | np.ndarray,

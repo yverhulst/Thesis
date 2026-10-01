@@ -9,6 +9,8 @@ from tudatpy.astro.element_conversion import mean_to_true_anomaly, keplerian_to_
 from tudatpy.interface import spice
 from tudatpy.astro.time_representation import julian_day_to_seconds_since_epoch
 from tudatpy.constants import ASTRONOMICAL_UNIT
+from astroquery.jplsbdb import SBDB
+from astropy.units import Quantity
 
 @cache
 def sbdb_local() -> pd.DataFrame:
@@ -177,4 +179,30 @@ def state_from_sbdb(mpc_number : int,) -> tuple[float, np.ndarray]:
     state += sun_state
 
     return epoch, state
+
+
+def get_jpl_sbdb_covariance(mpc_number:int) -> tuple[float, np.ndarray, np.ndarray]:
+    """
+    Retrieve orbital elements and covariance matrix from SBDB. Uses astroquery
+
+    Args:
+        mpc_number (int): MPC number
+
+    Returns:
+        float: Epoch in s since J2000
+        np.ndarray: Orbital elements
+        np.ndarray: Covariance matrix
+    """
+    query = SBDB.query(str(mpc_number),covariance='mat',full_precision=True)
+    cov_data = query['orbit']['covariance']
+    epoch = julian_day_to_seconds_since_epoch(cov_data['epoch'].value)
+    element_labels = ['e', 'q', 'tp', 'om', 'w', 'i']
+    elements = [cov_data['elements'][e] for e in element_labels]
+    elements = np.array([e.value if isinstance(e, Quantity) else float(e) for e in elements ])  # Remove units
+    cov_matrix = cov_data['data'][:6,:6] # Throw away remaining estimated params
+
+    assert elements.size == 6
+    assert cov_matrix.shape == (6, 6)
+
+    return epoch, elements, cov_matrix
 
