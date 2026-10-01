@@ -12,6 +12,8 @@ from scipy.stats import norm
 from dataclasses import replace
 from tudatpy.interface import spice
 from data.gaia import get_state_from_gaia_archive, get_state_covariance_from_gaia_archive
+from scipy.stats import chi, chi2
+import pandas as pd
 
 FIG_SAVE_DIR = Path.cwd() / 'output' / 'figures' / 'vv'
 FIG_SAVE_DIR.mkdir(parents=True, exist_ok=True)
@@ -242,20 +244,20 @@ def plot_comparison_gaia_archive(results_batch: dict,
         gaia_state = get_state_from_gaia_archive(mpc,
                                                  GAIA_ARCHIVE,
                                                  frame_origin='SSB')[1]
-        # Note: Covariance is in heliocentric coordinates, shouldn't matter much since its just a constant frame displacement
-        gaia_covariance = get_state_covariance_from_gaia_archive(mpc,
-                                                                 GAIA_ARCHIVE,)[1]
+        # # Note: Covariance is in heliocentric coordinates, shouldn't matter much since its just a constant frame displacement
+        # gaia_covariance = get_state_covariance_from_gaia_archive(mpc,
+        #                                                          GAIA_ARCHIVE,)[1]
         state_diff = state - gaia_state
-        mahalanobis = np.sqrt(state_diff @ np.linalg.inv(gaia_covariance) @ state_diff.T)
-        data_to_plot.append(mahalanobis)
+        data_to_plot.append(
+            np.linalg.norm(state_diff[:3]) # Absolute position difference
+        )
 
     fig, ax = plt.subplots(constrained_layout=True, figsize=(4,2.5))
     sns.ecdfplot(
         x=data_to_plot,
         ax=ax
     )
-    ax.axvline(x=3.55, color='red', linestyle='dashed')
-    ax.set(xscale='log', xlabel='Mahalanobis distance')
+    ax.set(xscale='log', xlabel=r'$\Delta r$ (m)')
 
     fig.savefig(FIG_SAVE_DIR/save_as, bbox_inches='tight', dpi=300)
 
@@ -280,9 +282,15 @@ def plot_comparison_sbdb(results_batch: dict, sbdb_cache: Path = CACHE_DIR,
     fig, ax = plt.subplots(constrained_layout=True, figsize=(4, 2.5))
     sns.ecdfplot(
         x=data_to_plot,
-        ax=ax
+        ax=ax,
+        label='Data'
     )
-    ax.axvline(x=3.55, color='red', linestyle='dashed')
+    # Plot chi-6 distribution
+    x = np.linspace(0, max(data_to_plot), 100)
+    y = chi.cdf(df=6, x=x)
+    ax.plot(x, y, label=r'$\chi_6$')
+
+    ax.legend(fontsize='x-small')
     ax.set(xlabel='Mahalanobis distance')
 
     fig.savefig(FIG_SAVE_DIR/save_as, bbox_inches='tight', dpi=300)
