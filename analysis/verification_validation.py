@@ -1,9 +1,9 @@
 """Runners and plots for V&V section"""
-import pandas as pd
+import pickle
 from analysis.utils import gaia_table
 import numpy as np
 from analysis.runner import EstimationJob, run_jobs
-from postprocessing.helpers import RAD2MAS, normalize_residuals, state_cart_to_kepler, covariance_cart_to_kepler
+from postprocessing.helpers import normalize_residuals, state_cart_to_kepler, covariance_cart_to_kepler, state_cart_to_cometary
 from simulations import EstimationInputs, EstimationConfig, EstimationResults
 from pathlib import Path
 import matplotlib.pyplot as plt
@@ -11,10 +11,14 @@ import seaborn as sns
 from scipy.stats import norm
 from dataclasses import replace
 from tudatpy.interface import spice
+from data.gaia import get_state_from_gaia_archive, get_state_covariance_from_gaia_archive
 
 FIG_SAVE_DIR = Path.cwd() / 'output' / 'figures' / 'vv'
 FIG_SAVE_DIR.mkdir(parents=True, exist_ok=True)
+GAIA_ARCHIVE = Path.cwd() / 'data' / 'SsoSource' / 'gaia_source_archive.parquet'
 sns.set_theme(context='paper', style='darkgrid')
+spice.load_kernel('data/ephemerides/de440.bsp')
+CACHE_DIR = Path.cwd() / 'output' / 'misc' / 'sbdb_cov.pkl'
 
 def sample_vv(size: int = 1000):
     """Get a sample of well constrained asteroids for the verification/validation plots
@@ -29,33 +33,91 @@ def sample_vv(size: int = 1000):
 
     return rng.choice(table['number_mp'], size=size, replace=False)
 
+# def _store_sbdb_cov(sample: list, output_dir: Path) -> None:
+#     """Pickle SBDB covariance samples because they are slow to load"""
+#     sbdb_covariances = {}
+#     for i, mpc in enumerate(sample):
+#         time.sleep(.5) # Prevent server overload
+#         sbdb_covariances[mpc] = get_jpl_sbdb_covariance(mpc)
+#         print(i)
+#
+#     with open(output_dir / 'sbdb_cov.pkl', 'wb') as f:
+#         pickle.dump(sbdb_covariances, f)
 
-def create_jobs_vv() -> list[EstimationJob]:
+
+def create_jobs_vv(half_span: bool = False) -> list[EstimationJob]:
     """Create EstimationJobs for V/V"""
     sample = sample_vv()
+    default_config = EstimationConfig()
 
     jobs = [EstimationJob(
-        EstimationConfig(),
+        default_config,
         EstimationInputs.load_defaults(mpc),
         str(mpc),
         False,
         True) for mpc in sample]
 
+    if half_span: # Cut nominal observation span in half, to only first half of observations
+        observation_end = (default_config.observation_start + default_config.observation_end)/2
+
+        jobs = [
+            replace(
+                job,
+                config=replace(default_config, observation_end=observation_end),
+            )
+            for job in jobs
+        ]
     return jobs
 
-def create_jobs_vv_prediction_test() -> list[EstimationJob]:
-    """Create EstimationJob objects for V/V prediction test, i.e. using only half of propagations"""
-    sample = sample_vv()
-    basic_config = EstimationConfig()
-    config = replace(basic_config, observation_end=basic_config.estimation_epoch) # Works because estimation_epoch is half-way by default
-    jobs = [EstimationJob(
-        config,
-        EstimationInputs.load_defaults(mpc),
-        str(mpc),
-        False,
-        True) for mpc in sample]
+def create_jobs_vv_sbdb_epoch(sbdb_dir = CACHE_DIR)-> list[EstimationJob]:
+    """Use SBDB epoch for estimations for V&V purposes """
+    nominal_jobs = create_jobs_vv()
+    new_jobs = []
+    with open(sbdb_dir, 'rb') as f:
+        sbdb_cov = pickle.load(f)
 
-    return jobs
+    for job in nominal_jobs:
+        mpc = job.inputs.mpc_number
+        config = EstimationConfig()
+        sbdb_epoch = sbdb_cov[mpc][0]
+
+        # Check if SBDB epoch is later or earlier than nominal propagation span
+        # If so, extend the propagation arc
+        buffer = 86400
+        if sbdb_epoch > config.propagation_end:
+            config = replace(config, propagation_end=sbdb_epoch + buffer)
+        if sbdb_epoch < config.propagation_start:
+            config = replace(config, propagation_start=sbdb_epoch - buffer)
+        config = replace(config, estimation_epoch=sbdb_epoch)
+
+        new_jobs.append(
+            replace(
+                job,
+                config=config,
+            )
+        )
+
+    return new_jobs
+
+def create_jobs_vv_gaia_epoch()-> list[EstimationJob]:
+    """Use Gaia epoch for estimations for V&V purposes """
+    nominal_jobs = create_jobs_vv()
+    new_jobs = []
+
+    for job in nominal_jobs:
+        mpc = job.inputs.mpc_number
+        config = EstimationConfig()
+        gaia_epoch = gaia_table().loc[mpc, 'epoch_state_vector']
+        config = replace(config, estimation_epoch=gaia_epoch)
+
+        new_jobs.append(
+            replace(
+                job,
+                config=config,
+            )
+        )
+
+    return new_jobs
 
 
 def collect_results(results_dir: Path) -> dict:
@@ -125,7 +187,6 @@ def plot_prediction_test(results_batch_short: dict,
                          results_batch_long: dict,
                          save_as: str = 'vv_prediction_test.pdf'):
     """Plot prediction test results"""
-    spice.load_standard_kernels()
     data_to_plot = []
 
     for mpc_number in results_batch_short:
@@ -170,16 +231,70 @@ def plot_prediction_test(results_batch_short: dict,
     fig.savefig(FIG_SAVE_DIR / save_as, bbox_inches='tight', dpi=300)
 
 
+def plot_comparison_gaia_archive(results_batch: dict,
+                                 save_as: str = 'vv_comparison_gaia.pdf'):
+    """Plot comparison gaia archive"""
+    data_to_plot = []
+
+    for mpc, results in results_batch.items():
+
+        state = results.estimated_parameters
+        gaia_state = get_state_from_gaia_archive(mpc,
+                                                 GAIA_ARCHIVE,
+                                                 frame_origin='SSB')[1]
+        # Note: Covariance is in heliocentric coordinates, shouldn't matter much since its just a constant frame displacement
+        gaia_covariance = get_state_covariance_from_gaia_archive(mpc,
+                                                                 GAIA_ARCHIVE,)[1]
+        state_diff = state - gaia_state
+        mahalanobis = np.sqrt(state_diff @ np.linalg.inv(gaia_covariance) @ state_diff.T)
+        data_to_plot.append(mahalanobis)
+
+    fig, ax = plt.subplots(constrained_layout=True, figsize=(4,2.5))
+    sns.ecdfplot(
+        x=data_to_plot,
+        ax=ax
+    )
+    ax.axvline(x=3.55, color='red', linestyle='dashed')
+    ax.set(xscale='log', xlabel='Mahalanobis distance')
+
+    fig.savefig(FIG_SAVE_DIR/save_as, bbox_inches='tight', dpi=300)
+
+def plot_comparison_sbdb(results_batch: dict, sbdb_cache: Path = CACHE_DIR,
+                         save_as: str = 'vv_comparison_sbdb.pdf'):
+    """Plot comparison with SBDB"""
+    data_to_plot = []
+    with open(sbdb_cache, 'rb') as f:
+        sbdb_cov = pickle.load(f)
+
+    for mpc, results in results_batch.items():
+        epoch = results.metadata['estimation_epoch']
+        state = results.estimated_parameters
+        state = state_cart_to_cometary(state,epoch) # In cometary elements
+        sbdb_state = sbdb_cov[mpc][1]
+        sbdb_covariance = sbdb_cov[mpc][2] # Cometary
+
+        state_diff = state - sbdb_state
+        mahalanobis = np.sqrt(state_diff @ np.linalg.inv(sbdb_covariance) @ state_diff.T)
+        data_to_plot.append(mahalanobis)
+
+    fig, ax = plt.subplots(constrained_layout=True, figsize=(4, 2.5))
+    sns.ecdfplot(
+        x=data_to_plot,
+        ax=ax
+    )
+    ax.axvline(x=3.55, color='red', linestyle='dashed')
+    ax.set(xlabel='Mahalanobis distance')
+
+    fig.savefig(FIG_SAVE_DIR/save_as, bbox_inches='tight', dpi=300)
+
+
 if __name__ == '__main__':
-
-    # jobs = create_jobs_vv()
-    #
-    # run_jobs(jobs, Path.cwd() / 'output' / 'vv')
-
-    results_batch = collect_results(Path.cwd() / 'output' / 'vv')
-    results_batch_short = collect_results(Path.cwd() / 'output' / 'vv_short')
-    plot_prediction_test(results_batch_short,results_batch)
-    plot_residuals(results_batch)
+    # jobs = create_jobs_vv_gaia_epoch()
+    # run_jobs(jobs, Path.cwd() / 'output' / 'vv_gaia')
+    plot_comparison_sbdb(
+        collect_results(Path.cwd( )/ 'output' / 'vv_sbdb')
+    )
+    plot_comparison_gaia_archive(
+        collect_results(Path.cwd( )/ 'output' / 'vv_gaia')
+    )
     plt.show()
-
-    # plt.show()
