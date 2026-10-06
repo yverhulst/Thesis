@@ -69,7 +69,7 @@ KERNELS_TO_LOAD = (
 )
 KERNEL_DIRECTORY = Path.cwd() /'data'/'ephemerides'
 PERTURBER_FILE =  Path.cwd() /'data'/'ephemerides' / 'sb441gm.txt'
-SUN_J2 = 2e-7 # source: Rozelot et al. 2017
+SUN_J2 = 2.1961391516529825e-07 # source: JPL tech comments
 
 class DynamicsSetup:
 

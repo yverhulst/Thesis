@@ -113,7 +113,7 @@ class DynamicsConfig:
     relativistic_eom: RelativisticDynamics = RelativisticDynamics.SCHWARZSCHILD
     small_body_perturbations: SmallBodyPerturbations = SmallBodyPerturbations.MOST_MASSIVE_16
     small_body_ephemeris_type: SmallBodyEphemerisType = SmallBodyEphemerisType.DIRECT_SPICE
-    sun_j2: bool = False # only possible without EIH
+    sun_j2: bool = True # only possible without EIH
 
     # Integrator
     integrator: Integrator = field(default_factory=default_integrator)
@@ -145,9 +145,9 @@ class EstimationConfig:
 
     # Model choices
     photocenter_model: PhotocenterModel = PhotocenterModel.SPHERICAL
-    light_bending_bodies: LightDeflection = LightDeflection.SUN_ONLY
-    light_time_correction_type: LightTimeCorrectionType = LightTimeCorrectionType.EUCLIDIAN
-    light_time_correction_bodies: LightTimeCorrectionBodies = LightTimeCorrectionBodies.SUN_ONLY
+    light_bending_bodies: LightDeflection = LightDeflection.ALL_BODIES
+    light_time_correction_type: LightTimeCorrectionType = LightTimeCorrectionType.FIRST_ORDER
+    light_time_correction_bodies: LightTimeCorrectionBodies = LightTimeCorrectionBodies.ALL_BODIES
     gaia_ephemeris: GaiaEphemerisOrigin = GaiaEphemerisOrigin.EARTH
 
     # Outlier rejection
