@@ -36,6 +36,23 @@ from simulations.inputs import EstimationInputs
 from tudatpy.astro.time_representation import DateTime
 from tudatpy.math.interpolators import lagrange_interpolation, LagrangeInterpolatorBoundaryHandling, BoundaryInterpolationType
 
+# Main bodies used for getting default settings
+main_bodies = [
+    "Sun",
+    "Mercury",
+    "Venus",
+    "Earth",
+    "Mars",
+    "Jupiter",
+    "Saturn",
+    "Uranus",
+    "Neptune",
+    "Pluto"
+]
+
+# Barycenters used in propagation
+barycenters = [body + ' Barycenter' for body in main_bodies[1:]]
+
 # SPICE kernels, in order:
 KERNELS_TO_LOAD = (
     'jup348.bsp',
@@ -129,32 +146,6 @@ class DynamicsSetup:
         SystemOfBodies
             Bodies making up the dynamical model.
         """
-        # Planets, pluto and moon
-        main_bodies = [
-            "Sun",
-            "Mercury",
-            "Venus",
-            "Earth",
-            "Moon",
-            "Mars",
-            "Jupiter",
-            "Saturn",
-            "Uranus",
-            "Neptune",
-            "Pluto"
-        ]
-        # Define planetary barycenters
-        barycenters = [
-            'Mercury Barycenter',
-            'Venus Barycenter',
-            'Mars Barycenter',
-            'Jupiter Barycenter',
-            'Saturn Barycenter',
-            'Uranus Barycenter',
-            'Neptune Barycenter',
-            'Pluto Barycenter'
-        ]
-
         body_settings = environment_setup.get_default_body_settings(
             main_bodies, self.global_frame_origin, self.global_frame_orientation  # Retrieves ephemeris from Spice
         )
@@ -307,23 +298,10 @@ class DynamicsSetup:
         central_bodies = [self.global_frame_origin]
         bodies_to_propagate = [str(self.mpc_number)]
 
-        # Define gravitational acceleration of main bodies
-        gravity_main_bodies = ['Sun',
-                               'Mercury Barycenter',
-                               'Venus Barycenter',
-                               'Earth',
-                               'Moon',
-                               'Mars Barycenter',
-                               'Jupiter Barycenter',
-                               'Saturn Barycenter',
-                               'Uranus Barycenter',
-                               'Neptune Barycenter',
-                               'Pluto Barycenter', ]
-
         if self.config.relativistic_eom in (RelativisticDynamics.NONE, RelativisticDynamics.SCHWARZSCHILD):
             accelerations = {
                 body: [propagation_setup.acceleration.point_mass_gravity()]
-                for body in gravity_main_bodies
+                for body in barycenters + ['Sun']
             }
             if self.config.sun_j2:
                 accelerations['Sun'] = [propagation_setup.acceleration.spherical_harmonic_gravity(2, 0)]
@@ -336,7 +314,7 @@ class DynamicsSetup:
         else:  # EIH type
             accelerations = {
                 body: [propagation_setup.acceleration.einstein_infeld_hofmann()]
-                for body in gravity_main_bodies
+                for body in barycenters + ['Sun']
             }
 
         # Add gravitational perturbations from asteroid perturbers
@@ -611,8 +589,7 @@ class EstimationSetup:
         elif self.config.light_bending_bodies is LightDeflection.SUN_ONLY:
             light_bending_bodies = ['Sun']
         else:
-            light_bending_bodies = ['Sun', 'Mercury', 'Venus', 'Earth', 'Moon', 'Mars','Jupiter','Saturn','Uranus',
-                                    'Neptune','Pluto']
+            light_bending_bodies = main_bodies
 
         mpc_number = self.inputs.mpc_number
         if self.config.photocenter_model is PhotocenterModel.NONE:
@@ -658,7 +635,7 @@ class EstimationSetup:
         if self.config.light_time_correction_bodies is LightTimeCorrectionBodies.SUN_ONLY:
             bodies = ['Sun']
         else:
-            bodies = ['Sun','Mercury','Venus','Earth','Moon','Mars','Jupiter','Saturn','Uranus','Neptune','Pluto']
+            bodies = main_bodies
 
         if self.config.light_time_correction_type is LightTimeCorrectionType.FIRST_ORDER:
             light_time_correction_settings.append(
