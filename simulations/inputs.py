@@ -44,8 +44,8 @@ class EstimationInputs:
     initial_rotation_angle: float = None
     initial_rotation_epoch: float = None
 
-    # Covariance of perturber GMs (m^6/s^4), square, ordered as in sb441gm.txt
-    consider_covariance: np.ndarray = None
+    # 1-sigma uncertainty of perturber GMs (m^3/s^2), keyed by body name used in the environment
+    consider_covariance: dict[str, float] = None
 
     def __post_init__(self):
         """Validation"""
@@ -76,11 +76,12 @@ class EstimationInputs:
         if (self.initial_state is None) != (self.initial_time is None):
             raise AttributeError('Initial state or time not provided')
 
-        # Check if consider covariance is a square matrix
+        # Check if consider covariance is a dict of non-negative uncertainties
         if self.consider_covariance is not None:
-            consider_covariance = np.asarray(self.consider_covariance)
-            if consider_covariance.ndim != 2 or consider_covariance.shape[0] != consider_covariance.shape[1]:
-                raise ValueError('Consider covariance must be a square matrix')
+            if not isinstance(self.consider_covariance, dict):
+                raise ValueError('Consider covariance must be a dict of designation: 1-sigma uncertainty')
+            if any(sigma < 0 for sigma in self.consider_covariance.values()):
+                raise ValueError('Consider covariance uncertainties must be non-negative')
 
     @classmethod
     def load_defaults(cls,

@@ -533,8 +533,8 @@ class EstimationSetup:
 
     def build_consider_covariance(self,
                                   bodies) -> np.ndarray:
-        """Select the covariance of the perturber masses that are part of the dynamical model from the full consider
-        covariance in the inputs.
+        """Build the (diagonal) covariance of the perturber masses that are part of the dynamical model from the
+        1-sigma uncertainties in the inputs. Perturbers missing from the inputs get zero covariance.
 
         Parameters
         ----------
@@ -550,15 +550,17 @@ class EstimationSetup:
             return np.zeros((0, 0))
 
         if self.inputs.consider_covariance is None:
-            raise ValueError('Consider covariance enabled, but no consider covariance matrix provided in the inputs')
+            raise ValueError('Consider covariance enabled, but no consider uncertainties provided in the inputs')
 
-        full_consider_covariance = np.asarray(self.inputs.consider_covariance)
-        if full_consider_covariance.shape[0] != len(self.dynamics.perturber_data):
-            raise ValueError(f'Consider covariance must be of size {len(self.dynamics.perturber_data)} '
-                             f'(number of asteroids in SB441 dataset)')
+        sigmas = self.inputs.consider_covariance
+        unknown = set(sigmas) - set(self.dynamics.perturber_data.designation)
+        if unknown:
+            raise ValueError(f'Consider covariance contains designations not in SB441 dataset: {sorted(unknown)}')
 
+        designations = self.dynamics.perturber_data.designation
         indices = self.dynamics.get_perturber_indices(bodies)
-        return full_consider_covariance[np.ix_(indices, indices)]
+        variances = [sigmas.get(designations[i], 0.0) ** 2 for i in indices]
+        return np.diag(variances)
 
     def build_astrometry(self,
                          bodies):
