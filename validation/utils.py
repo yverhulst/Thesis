@@ -1,5 +1,7 @@
 """Read and parse JPL Horizons cartesian state ephemeris files."""
+import re
 import numpy as np
+import pandas as pd
 from tudatpy.astro.time_representation import julian_day_to_seconds_since_epoch, seconds_since_epoch_to_julian_day
 from tudatpy.astro.element_conversion import cartesian_to_keplerian, true_to_mean_anomaly, delta_mean_anomaly_to_elapsed_time
 from tudatpy.constants import ASTRONOMICAL_UNIT, JULIAN_DAY
@@ -12,17 +14,15 @@ MU_SUN = 1.32712440042e20  # Gravitational parameter of the sun
 
 def read_jpl_table(path):
     """
-    Read and parse JPL Horizons vector table results file. The table must be in the format of J2000 state vectors
-    with corresponding uncertainties.
+    Read and parse a JPL Horizons vector table file (e.g. cartesian states with RTN uncertainties).
 
     Args:
         path (str): Path to file
 
     Returns:
-        np.ndarray: state history array with columns as:
-            time (TDB seconds since J2000), x, y, z, vx, vy, vz (SI units)
-        np.ndarray | None: Uncertainty (if available) with columns as:
-            time (TDB seconds since J2000), x_s, y_s, z_s, vx_s, vy_s, vz_s (SI units),
+        pd.DataFrame: Table with the same columns as the Horizons file (except the calendar date). The file is
+            assumed to be in km and s. All values are converted to SI: JDTDB to TDB seconds since J2000, lengths to m,
+            velocities to m/s.
     """
     with open(path) as f:
         lines = f.readlines()
@@ -31,33 +31,27 @@ def read_jpl_table(path):
     start = next(i for i, line in enumerate(lines) if line.strip() == "$$SOE")
     end = next(i for i, line in enumerate(lines) if line.strip() == "$$EOE")
 
+    # Column names are on the line above the asterisk line preceding $$SOE. Names are separated by commas or (between
+    # JDTDB and the calendar date) by whitespace only. A trailing comma yields an empty name.
+    columns = [name.strip() for name in re.split(r",|\s{2,}", lines[start - 2])]
+    columns = [name for name in columns if name]
+
     rows = []
     for line in lines[start + 1:end]:
-        line = line.strip()
-        if not line:
-            continue
-        # Split on commas; columns are JDTDB, Calendar Date, then the 12
-        # numeric fields. A trailing comma yields an empty final element.
         fields = [field.strip() for field in line.split(",")]
-        jd = float(fields[0])
-        # fields[1] is the calendar date string, which we drop.
-        values = [float(field) for field in fields[2:14] if field != 'n.a.']
-        rows.append([jd] + values)
+        if len(fields) < len(columns):
+            continue
+        rows.append(fields[:len(columns)])
 
-    data = np.array(rows)
+    df = pd.DataFrame(rows, columns=columns)
+    df = df.drop(columns=[col for col in columns if col.startswith("Calendar Date")])
+    df = df.apply(pd.to_numeric, errors="coerce")  # 'n.a.' becomes NaN
 
-    # Convert time (JDTDB) to TDB seconds since J2000, and states/uncertainty to SI
-    data[:,0] = np.array([julian_day_to_seconds_since_epoch(jd) for jd in data[:, 0]])
-    data[:,1:] *= 1000
+    # Convert time to seconds since J2000 and km, km/s to m, m/s
+    df["JDTDB"] = [julian_day_to_seconds_since_epoch(jd) for jd in df["JDTDB"]]
+    df.loc[:, df.columns != "JDTDB"] *= 1000
 
-    state_history = data[:, :7]
-    if data.shape[1] > 7: # Data contains uncertainty values
-        uncertainty = np.column_stack((data[:,0], data[:,7:]))
-
-    else:
-        uncertainty = None
-
-    return state_history, uncertainty
+    return df
 
 
 def cartesian_to_cometary_elements(cartesian_state: np.ndarray, epoch):
