@@ -102,28 +102,28 @@ class DynamicsSetup:
     def _load_perturber_data(self):
         """Load the perturbing asteroids from the SB441 dataset, with their designations and masses in SI units."""
         # Load into dataframe
-        perturbers = pd.read_csv(PERTURBER_FILE,
-                                 delimiter=' ',
-                                 names=['designation', 'mpc_number', 'spkid', 'gm'],)
-        perturbers['gm'] *= ASTRONOMICAL_UNIT ** 3 / 86400 ** 2  # Convert to SI
-        self.perturber_data = perturbers
+        perturbers_frame = pd.read_csv(
+            PERTURBER_FILE,
+            delimiter=' ',
+            names=['designation', 'mpc_number', 'spkid', 'gm']
+        )
+        perturbers_frame['gm'] *= ASTRONOMICAL_UNIT ** 3 / 86400 ** 2  # Convert to SI
+        self.perturber_data = perturbers_frame.set_index('designation') # Use designation as it is unique
 
-    def get_perturber_indices(self,
-                              bodies) -> list[int]:
-        """Get the indices (in order of the SB441 dataset) of the perturbing asteroids present in the environment.
 
-        Parameters
-        ----------
-        bodies : SystemOfBodies
-            Bodies making up the dynamical model.
+    def small_body_perturbers(self) -> list[str]:
+        """Get list of small-body perturbers based on configuration used"""
+        if self.config.small_body_perturbations is SmallBodyPerturbations.NONE:
+            return []
 
-        Returns
-        -------
-        list[int]
-            Row indices in perturber_data of the perturbers that are part of the dynamical model.
-        """
-        bodies_in_model = set(bodies.list_of_bodies())
-        return [i for i, designation in enumerate(self.perturber_data.designation) if designation in bodies_in_model]
+        perturber_table = self.perturber_data
+        if self.config.small_body_perturbations is SmallBodyPerturbations.MOST_MASSIVE_16:
+            perturber_table = perturber_table.iloc[:16] # Already sorted mass decreasing with MBA first
+
+        # Remove body being estimated
+        perturber_table = perturber_table[perturber_table['mpc_number'] != self.mpc_number]
+
+        return list(perturber_table.index)
 
 
     def build_system_of_bodies(self,
@@ -181,51 +181,44 @@ class DynamicsSetup:
             )
 
         # Add perturbers
-        if self.config.small_body_perturbations is not SmallBodyPerturbations.NONE:
+        for body in self.small_body_perturbers():
 
-            max_idx = (16 if self.config.small_body_perturbations is SmallBodyPerturbations.MOST_MASSIVE_16
-                       else len(self.perturber_data))
+            body_settings.add_empty_settings(body)
 
-            for i in range(max_idx):
-
-                designation, mpc_number, spkid, gm = self.perturber_data.iloc[i]
-
-                if int(mpc_number) == self.mpc_number:
-                    continue  # Body is being estimated
-
-                body_settings.add_empty_settings(designation)
-
-                # Add ephemeris directly from spice
-                if self.config.small_body_ephemeris_type is SmallBodyEphemerisType.DIRECT_SPICE:
-                    body_settings.get(designation).ephemeris_settings = environment_setup.ephemeris.direct_spice(
-                        self.global_frame_origin, self.global_frame_orientation, str(spkid))
-
-                # Use interpolated ephemerides
-                else:
-                    # Valid for large timespan around Gaia observation span
-                    initial_time = DateTime(2005, 1, 1, 0, 0, 0).epoch()
-                    final_time = DateTime(2030, 1, 1, 0, 0, 0).epoch()
-                    step_size = 86400 # 1 day
-                    interpolator_settings = lagrange_interpolation(
-                        number_of_points=8,
-                        boundary_interpolation=BoundaryInterpolationType.throw_exception_at_boundary,
-                        lagrange_boundary_handling=LagrangeInterpolatorBoundaryHandling.lagrange_no_boundary_interpolation
-                    )
-
-                    body_settings.get(designation).ephemeris_settings = environment_setup.ephemeris.interpolated_spice(
-                        initial_time,
-                        final_time,
-                        step_size,
-                        self.global_frame_origin,
-                        self.global_frame_orientation,
-                        interpolator_settings,
-                        str(spkid)
-                    )
-
-                # Add mass from SB441 dataset
-                body_settings.get(designation).gravity_field_settings = environment_setup.gravity_field.central(
-                    gravitational_parameter=gm
+            # Add ephemeris directly from spice
+            if self.config.small_body_ephemeris_type is SmallBodyEphemerisType.DIRECT_SPICE:
+                body_settings.get(body).ephemeris_settings = environment_setup.ephemeris.direct_spice(
+                    self.global_frame_origin,
+                    self.global_frame_orientation,
+                    str(self.perturber_data.loc[body, 'spkid'])
                 )
+
+            # Use interpolated ephemerides
+            else:
+                # Valid for large timespan around Gaia observation span
+                initial_time = DateTime(2005, 1, 1, 0, 0, 0).epoch()
+                final_time = DateTime(2030, 1, 1, 0, 0, 0).epoch()
+                step_size = 86400 # 1 day
+                interpolator_settings = lagrange_interpolation(
+                    number_of_points=8,
+                    boundary_interpolation=BoundaryInterpolationType.throw_exception_at_boundary,
+                    lagrange_boundary_handling=LagrangeInterpolatorBoundaryHandling.lagrange_no_boundary_interpolation
+                )
+
+                body_settings.get(body).ephemeris_settings = environment_setup.ephemeris.interpolated_spice(
+                    initial_time,
+                    final_time,
+                    step_size,
+                    self.global_frame_origin,
+                    self.global_frame_orientation,
+                    interpolator_settings,
+                    str(self.perturber_data.loc[body, 'spkid'])
+                )
+
+            # Add mass from SB441 dataset
+            body_settings.get(body).gravity_field_settings = environment_setup.gravity_field.central(
+                gravitational_parameter = self.perturber_data.loc[body, 'gm']
+            )
 
         # Add ring model as ring in ecliptic x-y plane centered on the sun
         if self.config.small_body_perturbations is SmallBodyPerturbations.ALL_AND_RING:
@@ -318,8 +311,7 @@ class DynamicsSetup:
             }
 
         # Add gravitational perturbations from asteroid perturbers
-        perturbing_bodies = list(set(self.perturber_data.designation) & set(bodies.list_of_bodies()))
-        for body in perturbing_bodies:
+        for body in self.small_body_perturbers():
             accelerations[body] = [propagation_setup.acceleration.point_mass_gravity()]
 
         if self.config.small_body_perturbations is SmallBodyPerturbations.ALL_AND_RING:
@@ -487,7 +479,7 @@ class EstimationSetup:
         )
 
         number_of_consider_parameters = (
-            len(self.dynamics.get_perturber_indices(bodies)) if self.config.consider_covariance else 0
+            len(self.dynamics.small_body_perturbers()) if self.config.consider_covariance else 0
         )
         return self.dynamics.build_propagator_settings(
             bodies, initial_state_guess, self.config.estimation_epoch, termination_condition, variational_equations=True,
@@ -515,21 +507,21 @@ class EstimationSetup:
         parameter_settings = parameters_setup.initial_states(
             propagator_settings, bodies
         )
-        # TODO: add other estimatable parameters
 
         # Add perturber masses as consider parameters (same order as consider covariance)
-        consider_parameter_settings = []
         if self.config.consider_covariance:
-            perturber_designations = self.dynamics.perturber_data.designation
             consider_parameter_settings = [
-                parameters_setup.gravitational_parameter(perturber_designations[i])
-                for i in self.dynamics.get_perturber_indices(bodies)
+                parameters_setup.gravitational_parameter(body)
+                for body in self.dynamics.small_body_perturbers()
             ]
+        else:
+            consider_parameter_settings = []
 
         parameters_to_estimate = parameters_setup.create_parameter_set(
             parameter_settings, bodies, propagator_settings, consider_parameters_names=consider_parameter_settings
         )
         return parameters_to_estimate
+
 
     def build_consider_covariance(self,
                                   bodies) -> np.ndarray:
@@ -546,21 +538,24 @@ class EstimationSetup:
         np.ndarray
             Consider covariance in the same order as the consider parameters (0x0 if consider covariance is off).
         """
-        if not self.config.consider_covariance:
+        # Return empty if consider is turned off or no small body perturbations are used
+        if not self.config.consider_covariance or self.dynamics.small_body_perturbers() == []:
             return np.zeros((0, 0))
 
-        if self.inputs.consider_covariance is None:
-            raise ValueError('Consider covariance enabled, but no consider uncertainties provided in the inputs')
+        if self.inputs.consider_covariance is None: # Check for missing input
+            raise ValueError('Consider covariance input not specified')
 
-        sigmas = self.inputs.consider_covariance
-        unknown = set(sigmas) - set(self.dynamics.perturber_data.designation)
-        if unknown:
-            raise ValueError(f'Consider covariance contains designations not in SB441 dataset: {sorted(unknown)}')
+        known_perturber_names = self.dynamics.perturber_data.index
+        if any(name not in known_perturber_names for name in self.inputs.consider_covariance):
+            raise ValueError('Unrecognized body names in consider covariance inputs')
 
-        designations = self.dynamics.perturber_data.designation
-        indices = self.dynamics.get_perturber_indices(bodies)
-        variances = [sigmas.get(designations[i], 0.0) ** 2 for i in indices]
-        return np.diag(variances)
+        # Assume zero uncertainty for bodies missing from input:
+        consider_matrix = np.diag(
+            [self.inputs.consider_covariance.get(body, 0) ** 2
+             for body in self.dynamics.small_body_perturbers()]
+        )
+        return consider_matrix
+
 
     def build_astrometry(self,
                          bodies):
@@ -593,18 +588,18 @@ class EstimationSetup:
         else:
             light_bending_bodies = main_bodies
 
-        mpc_number = self.inputs.mpc_number
+        # Define photocenter option
         if self.config.photocenter_model is PhotocenterModel.NONE:
-            body_dimensions = None
+            photocenter_input = None
         elif self.config.photocenter_model is PhotocenterModel.SPHERICAL:
-            body_dimensions = self.inputs.diameter / 2
+            photocenter_input = {self.inputs.mpc_number: float(self.inputs.diameter / 2)}
         else:
-            body_dimensions = list(self.inputs.semi_axes)
+            photocenter_input = {self.inputs.mpc_number: list(self.inputs.semi_axes)}
 
         astrometry.apply_corrections(
             bodies = bodies,
             light_deflection_bodies = light_bending_bodies,
-            photocenter_body_dimensions = {mpc_number: body_dimensions} if body_dimensions is not None else None,
+            photocenter_body_dimensions = photocenter_input
         )
 
         return astrometry

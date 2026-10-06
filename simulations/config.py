@@ -180,8 +180,6 @@ class EstimationConfig:
             self.propagation_start < self.observation_start,
             self.propagation_end > self.observation_end,
             self.propagation_start < self.estimation_epoch < self.propagation_end,
-            not (self.consider_covariance
-                 and self.dynamics.small_body_perturbations is SmallBodyPerturbations.NONE),
         )
         if not all(input_validation):
             raise ValueError('Input error EstimationConfig')
