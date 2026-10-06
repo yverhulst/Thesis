@@ -77,21 +77,17 @@ class EstimationResults:
     def load(cls,
              dir_to_load: str | Path):
         """Load results into an estimationResults object"""
+        def try_loading(results, key):
+            """Try loading from numerical results and return empty array if not present for compatibility reasons"""
+            try:
+                return results[key]
+            except KeyError:
+                return np.array(())
+
         dir_to_load = Path(dir_to_load)
-
         numerical_results = np.load(dir_to_load / 'numerical.npz')
-        try: # For older results that don't have this stored
-            parameter_covariance_over_time = numerical_results['parameter_covariance_over_time']
-        except KeyError:
-            parameter_covariance_over_time = np.array(())
-        try: # For older results that don't have this stored
-            parameter_covariance_with_consider = numerical_results['parameter_covariance_with_consider']
-            consider_covariance_contribution = numerical_results['consider_covariance_contribution']
-        except KeyError:
-            parameter_covariance_with_consider = np.array(())
-            consider_covariance_contribution = np.array(())
 
-        results = cls(
+        return cls(
             config = json.loads((dir_to_load / 'config.json').read_text()),
             metadata = json.loads((dir_to_load / 'metadata.json').read_text()),
             residuals_ra_dec = numerical_results['residuals_ra_dec'],
@@ -101,11 +97,10 @@ class EstimationResults:
             outlier_rejection_flags = numerical_results['outlier_rejection_flags'],
             state_history = numerical_results['state_history'],
             astrometry_table= pd.read_parquet(dir_to_load / 'astrometry_table.parquet'),
-            parameter_covariance_over_time = parameter_covariance_over_time,
-            parameter_covariance_with_consider = parameter_covariance_with_consider,
-            consider_covariance_contribution = consider_covariance_contribution,
+            parameter_covariance_over_time = try_loading(numerical_results,'parameter_covariance_over_time'),
+            parameter_covariance_with_consider = try_loading(numerical_results,'parameter_covariance_with_consider'),
+            consider_covariance_contribution = try_loading(numerical_results,'consider_covariance_contribution'),
         )
 
-        return results
 
 
