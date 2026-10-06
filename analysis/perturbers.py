@@ -8,8 +8,8 @@ from tudatpy.astro.time_representation import DateTime
 from simulations import (EstimationConfig,
                          SmallBodyPerturbations,
                          SmallBodyEphemerisType,
-                         DynamicsConfig)
-
+                         DynamicsConfig, EstimationInputs)
+import pandas as pd
 
 def sample_perturbers_orbits(number = 50) -> list[int]:
     """Select sample to use for perturbers analysis
@@ -46,6 +46,29 @@ def create_jobs_perturber_analysis_nominal() -> list[EstimationJob]:
                 inputs=estimation_inputs[mpc],
                 save_as=f'{mpc}_{small_body_model.name.lower()}',
             ))
+
+    return jobs
+
+def create_jobs_perturber_analysis_consider_covariance() -> list[EstimationJob]:
+    """Compute consider covariance for the sample. Uses all perturbers and includes consider for all"""
+    sample = sample_perturbers_orbits()
+    # Already in correct GM units:
+    perturber_uncertainty = pd.read_csv(Path.cwd() / 'data'/'ephemerides'/'perturber_mass_uncertainty.csv')
+    consider_parameters = dict(zip(perturber_uncertainty['name'], perturber_uncertainty['posterior_mass_sigma']))
+
+    jobs = []
+    dynamics = DynamicsConfig(small_body_perturbations=SmallBodyPerturbations.ALL)
+    for mpc in sample:
+        jobs.append(
+            EstimationJob(
+                config=EstimationConfig(
+                    dynamics=dynamics,
+                    consider_covariance=True
+                ),
+                inputs = EstimationInputs.load_defaults(mpc, consider_covariance=consider_parameters),
+                save_as=str(mpc)
+            )
+        )
 
     return jobs
 
@@ -95,7 +118,7 @@ def create_jobs_perturber_analysis_long() -> list[EstimationJob]:
     return jobs
 
 if __name__ == "__main__":
-    jobs = create_jobs_perturber_analysis_nominal()
-    run_jobs(jobs, Path.cwd() / 'output' / 'sbp_nom')
+    jobs = create_jobs_perturber_analysis_consider_covariance()
+    run_jobs(jobs, Path.cwd() / 'output' / 'sbp_nom_with_cc')
 
     pass
