@@ -523,24 +523,20 @@ class EstimationSetup:
         return parameters_to_estimate
 
 
-    def build_consider_covariance(self,
-                                  bodies) -> np.ndarray:
+    def build_consider_covariance(self) -> tuple[np.ndarray, np.ndarray]:
         """Build the (diagonal) covariance of the perturber masses that are part of the dynamical model from the
         1-sigma uncertainties in the inputs. Perturbers missing from the inputs get zero covariance.
-
-        Parameters
-        ----------
-        bodies : SystemOfBodies
-            Bodies making up the dynamical model.
 
         Returns
         -------
         np.ndarray
             Consider covariance in the same order as the consider parameters (0x0 if consider covariance is off).
+        np.ndarray
+            Consider covariance deviations (empty)
         """
         # Return empty if consider is turned off or no small body perturbations are used
         if not self.config.consider_covariance or self.dynamics.small_body_perturbers() == []:
-            return np.zeros((0, 0))
+            return np.zeros((0, 0)), np.zeros(0)
 
         if self.inputs.consider_covariance is None: # Check for missing input
             raise ValueError('Consider covariance input not specified')
@@ -554,7 +550,7 @@ class EstimationSetup:
             [self.inputs.consider_covariance.get(body, 0) ** 2
              for body in self.dynamics.small_body_perturbers()]
         )
-        return consider_matrix
+        return consider_matrix, np.zeros(len(consider_matrix))
 
 
     def build_astrometry(self,

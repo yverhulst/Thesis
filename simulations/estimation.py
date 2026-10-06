@@ -87,7 +87,7 @@ class Estimation:
 
         mpc_number = self.inputs.mpc_number
         observation_covariance = block_diag(*astrometry._get_observation_covariance(mpc_number))
-        consider_covariance = setup.build_consider_covariance(bodies)
+        consider_covariance, consider_deviations = setup.build_consider_covariance()
 
         # Perform estimation
         print_('Building estimators...')
@@ -106,7 +106,8 @@ class Estimation:
             chi2_rec=self.config.chi2_recovery,
             iterations=self.config.maximum_iterations,
             starting_tolerance = self.config.outlier_rejection_start_tol,
-            consider_covariance=consider_covariance
+            consider_covariance=consider_covariance,
+            consider_covariance_deviations=consider_deviations,
         )
         print_('Starting estimation...\n')
         pod_output = estimator.perform_estimation()
