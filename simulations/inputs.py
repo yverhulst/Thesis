@@ -44,6 +44,9 @@ class EstimationInputs:
     initial_rotation_angle: float = None
     initial_rotation_epoch: float = None
 
+    # Covariance of perturber GMs (m^6/s^4), square, ordered as in sb441gm.txt
+    consider_covariance: np.ndarray = None
+
     def __post_init__(self):
         """Validation"""
         self._validate_inputs()
@@ -72,6 +75,12 @@ class EstimationInputs:
         # Check if both initial state and epoch are provided
         if (self.initial_state is None) != (self.initial_time is None):
             raise AttributeError('Initial state or time not provided')
+
+        # Check if consider covariance is a square matrix
+        if self.consider_covariance is not None:
+            consider_covariance = np.asarray(self.consider_covariance)
+            if consider_covariance.ndim != 2 or consider_covariance.shape[0] != consider_covariance.shape[1]:
+                raise ValueError('Consider covariance must be a square matrix')
 
     @classmethod
     def load_defaults(cls,

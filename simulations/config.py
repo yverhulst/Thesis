@@ -156,6 +156,9 @@ class EstimationConfig:
     outlier_rejection_start_tol: float = 1e-8
     maximum_iterations: int = 30
 
+    # Consider parameters
+    consider_covariance: bool = False # Consider perturber masses (covariance provided in EstimationInputs)
+
     def __post_init__(self):
         """Input validation"""
         if self.estimation_epoch is None: # Estimate halfway across observation arc by default
@@ -177,6 +180,8 @@ class EstimationConfig:
             self.propagation_start < self.observation_start,
             self.propagation_end > self.observation_end,
             self.propagation_start < self.estimation_epoch < self.propagation_end,
+            not (self.consider_covariance
+                 and self.dynamics.small_body_perturbations is SmallBodyPerturbations.NONE),
         )
         if not all(input_validation):
             raise ValueError('Input error EstimationConfig')

@@ -87,6 +87,7 @@ class Estimation:
 
         mpc_number = self.inputs.mpc_number
         observation_covariance = block_diag(*astrometry._get_observation_covariance(mpc_number))
+        consider_covariance = setup.build_consider_covariance(bodies)
 
         # Perform estimation
         print_('Building estimators...')
@@ -104,7 +105,8 @@ class Estimation:
             chi2_rej=self.config.chi2_rejection,
             chi2_rec=self.config.chi2_recovery,
             iterations=self.config.maximum_iterations,
-            starting_tolerance = self.config.outlier_rejection_start_tol
+            starting_tolerance = self.config.outlier_rejection_start_tol,
+            consider_covariance=consider_covariance
         )
         print_('Starting estimation...\n')
         pod_output = estimator.perform_estimation()
@@ -161,6 +163,14 @@ class Estimation:
         state_history_values = list(state_history.values())
         state_history = np.column_stack((propagation_epochs, state_history_values))  # Convert to array
 
+        # Covariance including contribution of consider parameters
+        if self.config.consider_covariance:
+            covariance_with_consider = pod_output.covariance_with_consider_parameters
+            consider_covariance_contribution = pod_output.consider_covariance_contribution
+        else:
+            covariance_with_consider = np.array(())
+            consider_covariance_contribution = np.array(())
+
         # adjusted_weight_matrix = estimator._get_weight_matrix() # Corresponds to final iteration
         # red_chi2 = reduced_chi2(residuals, adjusted_weight_matrix, estimator.number_of_accepted_obs)
 
@@ -180,6 +190,8 @@ class Estimation:
             'estimation_epoch': self.config.estimation_epoch,
             'asteroid_diameter': self.inputs.diameter,
             'asteroid_semi_axes': self.inputs.semi_axes,
+            'consider_covariance': self.config.consider_covariance,
+            'number_of_consider_parameters': len(estimator.consider_covariance),
         }
 
         return EstimationResults(
@@ -192,5 +204,7 @@ class Estimation:
             estimated_parameters=pod_output.parameter_history[:, 0],# Pre-correction parameters consistent with states and residuals
             outlier_rejection_flags=estimator.accepted_observation_flags,
             astrometry_table=astrometry_table,
-            parameter_covariance_over_time=propagated_covariance
+            parameter_covariance_over_time=propagated_covariance,
+            parameter_covariance_with_consider=covariance_with_consider,
+            consider_covariance_contribution=consider_covariance_contribution,
         )

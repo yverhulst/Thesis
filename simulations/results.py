@@ -37,6 +37,12 @@ class EstimationResults:
     # Covariance at state history times
     parameter_covariance_over_time: np.ndarray
 
+    # Covariance of estimated parameters including contribution of consider parameters (empty if not considered)
+    parameter_covariance_with_consider: np.ndarray
+
+    # Contribution of consider parameters to covariance of estimated parameters (empty if not considered)
+    consider_covariance_contribution: np.ndarray
+
 
     def save(self,
              dir_to_save: str | Path):
@@ -54,6 +60,8 @@ class EstimationResults:
             outlier_rejection_flags = self.outlier_rejection_flags,
             state_history = self.state_history,
             parameter_covariance_over_time = self.parameter_covariance_over_time,
+            parameter_covariance_with_consider = self.parameter_covariance_with_consider,
+            consider_covariance_contribution = self.consider_covariance_contribution,
         )
         # Observations
         self.astrometry_table.to_parquet(dir_to_save / 'astrometry_table.parquet')
@@ -76,6 +84,12 @@ class EstimationResults:
             parameter_covariance_over_time = numerical_results['parameter_covariance_over_time']
         except KeyError:
             parameter_covariance_over_time = np.array(())
+        try: # For older results that don't have this stored
+            parameter_covariance_with_consider = numerical_results['parameter_covariance_with_consider']
+            consider_covariance_contribution = numerical_results['consider_covariance_contribution']
+        except KeyError:
+            parameter_covariance_with_consider = np.array(())
+            consider_covariance_contribution = np.array(())
 
         results = cls(
             config = json.loads((dir_to_load / 'config.json').read_text()),
@@ -88,6 +102,8 @@ class EstimationResults:
             state_history = numerical_results['state_history'],
             astrometry_table= pd.read_parquet(dir_to_load / 'astrometry_table.parquet'),
             parameter_covariance_over_time = parameter_covariance_over_time,
+            parameter_covariance_with_consider = parameter_covariance_with_consider,
+            consider_covariance_contribution = consider_covariance_contribution,
         )
 
         return results

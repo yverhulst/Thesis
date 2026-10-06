@@ -91,6 +91,23 @@ class DynamicsSetup:
         perturbers['gm'] *= ASTRONOMICAL_UNIT ** 3 / 86400 ** 2  # Convert to SI
         self.perturber_data = perturbers
 
+    def get_perturber_indices(self,
+                              bodies) -> list[int]:
+        """Get the indices (in order of the SB441 dataset) of the perturbing asteroids present in the environment.
+
+        Parameters
+        ----------
+        bodies : SystemOfBodies
+            Bodies making up the dynamical model.
+
+        Returns
+        -------
+        list[int]
+            Row indices in perturber_data of the perturbers that are part of the dynamical model.
+        """
+        bodies_in_model = set(bodies.list_of_bodies())
+        return [i for i, designation in enumerate(self.perturber_data.designation) if designation in bodies_in_model]
+
 
     def build_system_of_bodies(self,
                                gaia_ephemeris_settings = None,
@@ -262,7 +279,8 @@ class DynamicsSetup:
                                   initial_state,
                                   initial_time,
                                   termination_condition,
-                                  variational_equations: bool = False):
+                                  variational_equations: bool = False,
+                                  number_of_consider_parameters: int = 0):
         """Build the translational propagator settings, with the accelerations and integrator set by the config.
 
         Parameters
@@ -278,6 +296,8 @@ class DynamicsSetup:
         variational_equations : bool, optional
             Whether variational equations are propagated alongside the state, which changes the shape of the state
             to which step size control is applied, by default False.
+        number_of_consider_parameters : int, optional
+            Number of consider parameters, which add sensitivity columns to the variational equations, by default 0.
 
         Returns
         -------
@@ -345,7 +365,8 @@ class DynamicsSetup:
             )
         elif isinstance(integrator_config, VariableRKF): # Variable RKF
             # Apply tolerances on norm of position and velocity
-            block_indices = (6,7) if variational_equations else (6,1) # 6x6 for variational equations + state column
+            # 6x6 for variational equations + 6xN sensitivity to consider parameters + state column (last column)
+            block_indices = (6, 7 + number_of_consider_parameters) if variational_equations else (6,1)
             step_size_control = step_size_control_blockwise_scalar_tolerance(
                 block_indices=standard_cartesian_state_element_blocks(*block_indices),
                 relative_error_tolerance=integrator_config.rtol,
@@ -487,8 +508,12 @@ class EstimationSetup:
             termination_forward, termination_backward
         )
 
+        number_of_consider_parameters = (
+            len(self.dynamics.get_perturber_indices(bodies)) if self.config.consider_covariance else 0
+        )
         return self.dynamics.build_propagator_settings(
-            bodies, initial_state_guess, self.config.estimation_epoch, termination_condition, variational_equations=True
+            bodies, initial_state_guess, self.config.estimation_epoch, termination_condition, variational_equations=True,
+            number_of_consider_parameters=number_of_consider_parameters
         )
 
     def build_parameters(self,
@@ -513,10 +538,49 @@ class EstimationSetup:
             propagator_settings, bodies
         )
         # TODO: add other estimatable parameters
+
+        # Add perturber masses as consider parameters (same order as consider covariance)
+        consider_parameter_settings = []
+        if self.config.consider_covariance:
+            perturber_designations = self.dynamics.perturber_data.designation
+            consider_parameter_settings = [
+                parameters_setup.gravitational_parameter(perturber_designations[i])
+                for i in self.dynamics.get_perturber_indices(bodies)
+            ]
+
         parameters_to_estimate = parameters_setup.create_parameter_set(
-            parameter_settings, bodies, propagator_settings
+            parameter_settings, bodies, propagator_settings, consider_parameters_names=consider_parameter_settings
         )
         return parameters_to_estimate
+
+    def build_consider_covariance(self,
+                                  bodies) -> np.ndarray:
+        """Select the covariance of the perturber masses that are part of the dynamical model from the full consider
+        covariance in the inputs.
+
+        Parameters
+        ----------
+        bodies : SystemOfBodies
+            Bodies making up the dynamical model.
+
+        Returns
+        -------
+        np.ndarray
+            Consider covariance in the same order as the consider parameters (0x0 if consider covariance is off).
+        """
+        if not self.config.consider_covariance:
+            return np.zeros((0, 0))
+
+        if self.inputs.consider_covariance is None:
+            raise ValueError('Consider covariance enabled, but no consider covariance matrix provided in the inputs')
+
+        full_consider_covariance = np.asarray(self.inputs.consider_covariance)
+        if full_consider_covariance.shape[0] != len(self.dynamics.perturber_data):
+            raise ValueError(f'Consider covariance must be of size {len(self.dynamics.perturber_data)} '
+                             f'(number of asteroids in SB441 dataset)')
+
+        indices = self.dynamics.get_perturber_indices(bodies)
+        return full_consider_covariance[np.ix_(indices, indices)]
 
     def build_astrometry(self,
                          bodies):
