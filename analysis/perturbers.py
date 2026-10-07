@@ -10,6 +10,7 @@ from simulations import (EstimationConfig,
                          SmallBodyEphemerisType,
                          DynamicsConfig, EstimationInputs)
 import pandas as pd
+from tudatpy.constants import GRAVITATIONAL_CONSTANT, ASTRONOMICAL_UNIT
 
 def sample_perturbers_orbits(number = 50) -> list[int]:
     """Select sample to use for perturbers analysis
@@ -20,13 +21,15 @@ def sample_perturbers_orbits(number = 50) -> list[int]:
     sample = []
     rng = np.random.default_rng(42)
 
-    for _, group in table.groupby(by='major_class'):
+    for name, group in table.groupby(by='class'):
+        
         thresh = group['constr'].median()
         candidates = group.loc[group['constr'] <= thresh, 'number_mp']
 
         sample += list(
             rng.choice(a=candidates, size=min(number, len(candidates)), replace=False)
         )
+
     return sample
 
 
@@ -52,9 +55,27 @@ def create_jobs_perturber_analysis_nominal() -> list[EstimationJob]:
 def create_jobs_perturber_analysis_consider_covariance() -> list[EstimationJob]:
     """Compute consider covariance for the sample. Uses all perturbers and includes consider for all"""
     sample = sample_perturbers_orbits()
-    # Already in correct GM units:
-    perturber_uncertainty = pd.read_csv(Path.cwd() / 'data'/'ephemerides'/'perturber_mass_uncertainty.csv')
-    consider_parameters = dict(zip(perturber_uncertainty['name'], perturber_uncertainty['posterior_mass_sigma']))
+
+    # Take uncertainty from SiMDA, assume 50% uncertainty for missing objects
+    simda_catalog = pd.read_csv(Path.cwd()/'data'/'ephemerides'/'SiMDA_261007.csv')
+    jpl_catalog = pd.read_csv( # Contains objects used in estimatoin
+        Path.cwd()/'data'/'ephemerides'/'sb441gm.txt',
+        sep=' ',
+        names=['DESIGNATION', 'NUMBER', 'SPKID', 'GM']
+    )
+    jpl_catalog['GM'] *= ASTRONOMICAL_UNIT ** 3 / 86400 ** 2
+    common = pd.merge(
+        simda_catalog[['DESIGNATION','M.E',]],
+        jpl_catalog,
+        on='DESIGNATION',
+        how='right'
+    )
+    common['M.E'] = np.where(
+        common['M.E'].isna(),
+        0.5 * common['GM'], # If n/a use 50% of the JPL gravitational parameter
+        common['M.E'] * GRAVITATIONAL_CONSTANT # Else use uncertainty in Simda
+    )
+    consider_parameters = dict(zip(common['DESIGNATION'], common['M.E']))
 
     jobs = []
     dynamics = DynamicsConfig(small_body_perturbations=SmallBodyPerturbations.ALL)
@@ -118,7 +139,7 @@ def create_jobs_perturber_analysis_long() -> list[EstimationJob]:
     return jobs
 
 if __name__ == "__main__":
-    jobs = create_jobs_perturber_analysis_consider_covariance()
-    run_jobs(jobs, Path.cwd() / 'output' / 'sbp_nom_with_cc')
 
-    pass
+    jobs = create_jobs_perturber_analysis_nominal()
+    run_jobs(jobs, Path.cwd() / 'output' / 'small_body_perturbers' / 'nominal')
+
