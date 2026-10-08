@@ -68,6 +68,10 @@ def enable_minor_grid(axes, which_axis='both'):
         axes = np.array([axes])
 
     for ax in axes.flatten():
+        if which_axis == 'x' or which_axis == 'both':
+            ax.xaxis.minorticks_on()
+        if which_axis == 'y' or which_axis == 'both':
+            ax.yaxis.minorticks_on()
         ax.grid(True, which='minor', axis=which_axis, linestyle='--', linewidth=.4)
 
 
