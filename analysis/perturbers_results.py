@@ -5,7 +5,7 @@ from tudatpy.astro.time_representation import DateTime
 from tudatpy.interface import spice
 import pandas as pd
 from postprocessing.helpers import state_cart_to_kepler, covariance_cart_to_kepler, normalize_residuals, \
-    interpolate_state_history_arrays, epochs_to_years, RAD2MAS, get_position_diff_for_plots
+    interpolate_state_history_arrays, epochs_to_years, RAD2MAS, get_position_diff_for_plots, interpolate_scalar
 from postprocessing.plotters import enable_minor_grid, plot_rsw_differences
 from simulations import SmallBodyPerturbations, EstimationResults
 import numpy as np
@@ -20,7 +20,7 @@ sns.set_theme(context='paper',style='darkgrid')
 
 FIG_SAVE_DIR = Path.cwd() / 'output' / 'figures' / 'perturber_sensitivity'
 FIG_SAVE_DIR.mkdir(parents=True, exist_ok=True)
-OUTPUT_DIR = Path.cwd() / 'output'
+OUTPUT_DIR = Path.cwd() / 'output' / 'small_body_perturbers'
 
 spice.load_kernel('data/ephemerides/de440.bsp') # For translating states to helio/barycentric
 
@@ -391,22 +391,23 @@ def print_outlier_count(results_batch: dict):
 #             print(f'Std {data['residuals'].std():.3f}')
 
 
-def plot_close_approach_asteroid(results_batch: dict,
-                                 results_batch_long: dict):
+def plot_close_approach_asteroid(results_dir: Path,
+                                 results_dir_long: Path):
     """Plot detailed stats of asteroid which has close approach"""
-    mpc_number = 3920
-    results_for_asteroid = results_batch[mpc_number]
-
+    ####################################
     # Plot distance to all 16 perturbers
+    ####################################
     spice.load_kernel('data/ephemerides/de440.bsp')
+    spice.load_kernel('data/ephemerides/gm_de440.tpc')
     spice.load_kernel('data/ephemerides/sb441-n373.bsp')
     perturber_gm_file = pd.read_csv(Path.cwd() / 'data' / 'ephemerides' / 'sb441gm.txt',
                                     delimiter=' ',
                                     names=['designation', 'mpc_number', 'spkid', 'gm'])
     perturber_gm_file['gm'] *= ASTRONOMICAL_UNIT ** 3 / 86400 ** 2  # Convert to SI
     perturber_gm_file = perturber_gm_file.iloc[:16]  # 16 most massive
+    perturber_gm_file = perturber_gm_file.set_index('designation', drop=False)
 
-    state_history = results_for_asteroid['most_massive_16'].state_history
+    state_history = EstimationResults.load(results_dir / '3920_most_massive_16').state_history
     distances_to_plot = []
 
     # Compute perturber positions at every epoch using spice kernels
@@ -427,7 +428,7 @@ def plot_close_approach_asteroid(results_batch: dict,
 
     distances_to_plot = pd.DataFrame(distances_to_plot)
 
-    fig, ax = plt.subplots(constrained_layout=True)
+    fig, ax = plt.subplots(constrained_layout=True, figsize=(4.5, 3))
     sns.lineplot(
         distances_to_plot,
         x='epoch',
@@ -438,14 +439,60 @@ def plot_close_approach_asteroid(results_batch: dict,
     )
     min_dist_row = distances_to_plot[distances_to_plot['distance'] == distances_to_plot['distance'].min()].iloc[0]
     min_dist_vesta_epoch = min_dist_row['epoch']
-    sns.move_legend(ax, loc='upper left', frameon=True, title='', fontsize='x-small')
+    sns.move_legend(ax, loc='center left', frameon=True, title='', fontsize='x-small', bbox_to_anchor=(1, 0.5))
     ax.set(xlabel='Epoch (yr)', ylabel='Distance (au)')
+    fig.savefig(FIG_SAVE_DIR/'3920_distances.pdf', dpi=300, bbox_inches='tight')
 
+    ######################
+    # Plot gravitational accelerations to main bodies (barycenters)
+    ######################
+    points_to_plot = []
+    main_bodies = ['Sun','Mercury','Venus','Earth','Mars','Jupiter','Saturn','Uranus','Neptune']
+    bodies = [body if body == 'Sun' else f'{body} Barycenter' for body in main_bodies]
+    bodies = bodies + ['Vesta']
+    for body in bodies:
+        for epoch, state in zip(state_history[:, 0], state_history[:, 1:4]):
+            body_state = spice.get_body_cartesian_position_at_epoch(
+                body, 'SSB', 'J2000', 'NONE', epoch
+            )
+            distance = np.linalg.norm(body_state - state)
+            if body == 'Vesta':
+                mu = perturber_gm_file.loc[body, 'gm']
+            else:
+                mu = spice.get_body_gravitational_parameter(body)
+            acceleration = mu / (distance ** 2)
+
+            points_to_plot.append(
+                {
+                'epochs': epochs_to_years(epoch),
+                'acceleration': acceleration,
+                'body': body
+                }
+            )
+
+    points_to_plot = pd.DataFrame(points_to_plot)
+    fig, ax = plt.subplots(constrained_layout=True, figsize=(4.5, 3))
+    sns.lineplot(
+        points_to_plot,
+        x='epochs',
+        y='acceleration',
+        hue='body',
+        ax=ax,
+    )
+    ax.set(yscale='log', xlabel='Epochs (yr)', ylabel='Acceleration ($m/s^2$)')
+    handles, labels = ax.get_legend_handles_labels()
+    labels = [l.removesuffix(' Barycenter') for l in labels]
+    ax.legend(handles=handles, labels=labels, loc='center left', fontsize='x-small', bbox_to_anchor=(1, 0.5))
+    fig.savefig(FIG_SAVE_DIR/'3920_accelerations.pdf', dpi=300, bbox_inches='tight')
+
+    ######################
+    # Plot residuals
+    ######################
     points_to_plot = []
 
     # Plot residuals for this asteroid, None and 16 MBA models
     for model_name in ('none', 'most_massive_16'):
-        results = results_for_asteroid[model_name]
+        results = EstimationResults.load(results_dir / f'3920_{model_name}')
         points_to_plot.append(
             pd.DataFrame(
                 {
@@ -459,7 +506,7 @@ def plot_close_approach_asteroid(results_batch: dict,
 
     points_to_plot = pd.concat(points_to_plot)
 
-    fig, ax = plt.subplots(constrained_layout=True)
+    fig, ax = plt.subplots(constrained_layout=True, figsize=(4.5, 3))
     sns.scatterplot(
         points_to_plot,
         x='epochs',
@@ -472,9 +519,18 @@ def plot_close_approach_asteroid(results_batch: dict,
     ax.set(xlabel='Epoch (yr)', ylabel=r'$\Delta AL$ (mas)')
     ax.axvline(x=min_dist_vesta_epoch, color='black', linestyle='-', linewidth=0.5) # Close approach epoch for reference
     sns.move_legend(ax, loc='upper right', frameon=True, title='', fontsize='x-small')
+    fig.savefig(FIG_SAVE_DIR / '3920_residuals.pdf', dpi=300, bbox_inches='tight')
+
+    for model in ('None','16 MBA'):
+        print(
+            f'Number of outliers model {model}',
+            len(points_to_plot[
+                (points_to_plot['Model'] == model) &
+                (points_to_plot['Outliers'] == 'Rejected')
+            ]), 'total', len(points_to_plot[points_to_plot['Model'] == model])
+        )
 
     # Plot RSW diff over propagation
-    results_for_asteroid_long = results_batch_long[mpc_number]
     common_epochs = np.linspace(
         DateTime(2015, 1, 1, 0, 0, 0).epoch(),
         DateTime(2025, 1, 1, 0, 0, 0).epoch(),
@@ -482,7 +538,7 @@ def plot_close_approach_asteroid(results_batch: dict,
     )
     states_at_common_epochs = {}
     for model_name in ('none', 'most_massive_16'): # Interpolate at a set of common epochs
-        results = results_for_asteroid_long[model_name]
+        results = EstimationResults.load(results_dir_long / f'3920_{model_name}')
         state_history = results.state_history
         states_at_common_epochs[model_name] = interpolate_state_history_arrays(
             state_history, common_epochs, order=8, allow_boundary_interpolation=True
@@ -506,16 +562,18 @@ def plot_close_approach_asteroid(results_batch: dict,
     g.set_axis_labels('Epoch (yr)', r'$\Delta r$ (m)')
     g.set_titles(row_template='{row_name}')
 
-    table = results_for_asteroid_long['none'].astrometry_table
+    table = EstimationResults.load(results_dir / '3920_none').astrometry_table
     final_obs = epochs_to_years(table['epoch'].max())
 
     g.refline(x=min_dist_vesta_epoch, color='black', linewidth=0.5, linestyle='-') # Vesta close-approach epoch
     g.refline(x=final_obs, linestyle='--', color='black', linewidth=0.5)  # Time of final observation
+    g.savefig(FIG_SAVE_DIR/'3920_RSW.pdf', dpi=300, bbox_inches='tight')
 
 
-def plot_propagation_accuracy(results_batch,
-                              save_as: str = 'perturbers_propagation_accuracy.pdf',):
-    """Plots firstly the divergence of solutions in the 5 year propagation (median deviation over the batch)"""
+def plot_propagation_accuracy(results_batch: dict,
+                              save_as1: str = 'perturbers_propagation_absolute.pdf',
+                              save_as2: str = 'perturbers_propagation_relative.pdf',):
+    """Plot median difference in position over the batch with 5 yr propagation"""
     state_diffs_to_plot = []
 
     epochs_interpolation = np.linspace(
@@ -526,22 +584,36 @@ def plot_propagation_accuracy(results_batch,
 
     for mpc_number, results_for_asteroid in results_batch.items():
 
-        orbit_class = get_orbit_class(mpc_number)
+        orbit_class = get_orbit_class(mpc_number,major=False)
         states_at_common_epochs = {}
+        sigma_at_common_epochs = {}
 
+        # Load results per model
         for model in SmallBodyPerturbations:
             results = results_for_asteroid[model.name.lower()]
             state_history = results.state_history
+            covariance = results.parameter_covariance_over_time
 
+            # Compute sigma_r
+            var_x, var_y, var_z = covariance[::6, 0], covariance[1::6, 1], covariance[2::6, 2]
+            sigma_pos = np.sqrt(var_x + var_y + var_z)
+            sigma_array = np.column_stack((state_history[:,0], sigma_pos))
+
+            # Interpolate to common epochs
             states_at_common_epochs[model.name.lower()] = interpolate_state_history_arrays(
                 state_history, epochs_interpolation,order=8, allow_boundary_interpolation=True
             )
-
+            sigma_at_common_epochs[model.name.lower()] = interpolate_scalar(
+                sigma_array, epochs_interpolation, allow_boundary_interpolation=True
+            )
         for name, (m0, m1) in model_comparisons.items():
             assert np.array_equal(states_at_common_epochs[m1][:,0], states_at_common_epochs[m0][:,0])
+
             # Compute position differences at the common epochs
             state_diffs = states_at_common_epochs[m1] - states_at_common_epochs[m0]
             position_diffs = np.linalg.norm(state_diffs[:,1:4], axis=1) # Absolute position difference
+            sigma_r = sigma_at_common_epochs[m1][:,1]
+            normalized_diffs = position_diffs / sigma_r
 
             state_diffs_to_plot.append(
                 pd.DataFrame(
@@ -550,35 +622,57 @@ def plot_propagation_accuracy(results_batch,
                         'epochs': epochs_to_years(epochs_interpolation),
                         'comparison': name,
                         'position_diffs': position_diffs,
+                        'normalized_diffs': normalized_diffs,
                     }
                 )
             )
 
     state_diffs_to_plot = pd.concat(state_diffs_to_plot, ignore_index=True)
 
+    # Position differences
+    common = dict(
+        hue='orbit_class',
+        hue_order=sorted(state_diffs_to_plot['orbit_class'].unique()),
+        col='comparison',
+        estimator='median',
+        errorbar=('pi', 50),
+        facet_kws=dict(legend_out=False),
+        kind='line',
+        height=4,
+        aspect=.8
+    )
     g1 = sns.relplot(
         state_diffs_to_plot,
         x='epochs',
         y='position_diffs',
-        hue='orbit_class',
-        hue_order=MAJOR_ORBIT_GROUPS.keys(),
-        col='comparison',
-        estimator='median',
-        facet_kws=dict(legend_out=False),
-        kind='line',
+        **common
     )
-    g1.set(yscale='log')
-    enable_minor_grid(g1.axes, which_axis='y')
-    g1.set_axis_labels('Epoch (yr)', r'$\Delta r (m)$')
-    g1.set_titles(col_template='{col_name}')
-    sns.move_legend(g1, loc='upper right', title='', fontsize='x-small')
 
-    final_obs_epoch = epochs_to_years(DateTime(2020, 1, 20, 0, 0, 0).epoch()) # Final Gaia observations
-    g1.refline(x=final_obs_epoch, color='black', linewidth=0.5, linestyle='--')
+    # Normalized differences
+    g2 = sns.relplot(
+        state_diffs_to_plot,
+        x='epochs',
+        y='normalized_diffs',
+        **common
+    )
+    g2.refline(y=1, color='red', linestyle='dashed')
 
-    g1.savefig(FIG_SAVE_DIR/save_as, dpi=300, bbox_inches='tight')
+    for g in (g1, g2):
+        g.set(yscale='log')
+        enable_minor_grid(g.axes, 'y')
+        g.set_titles(col_template='{col_name}')
+        sns.move_legend(g, loc='upper right', title='', fontsize='x-small', ncol=2, bbox_to_anchor=(.99, .92))
+        final_obs_epoch = epochs_to_years(DateTime(2020, 1, 20, 0, 0, 0).epoch())  # Final Gaia observations
+        g.refline(x=final_obs_epoch, color='black', linewidth=0.5, linestyle='--')
 
-def plot_consider_results(results_dir: Path):
+    g1.set_axis_labels('Epoch (yr)', r'$\Delta r$ (m)')
+    g2.set_axis_labels('Epoch (yr)', r'$\Delta r / \sigma_r$')
+
+    g1.savefig(FIG_SAVE_DIR/save_as1, dpi=300, bbox_inches='tight')
+    g2.savefig(FIG_SAVE_DIR/save_as2, dpi=300, bbox_inches='tight')
+
+def plot_consider_results(results_dir: Path,
+                          save_as: str = 'perturbers_consider_results.pdf',):
     """Plot consider analysis results"""
     # Load results
     results_batch = {}
@@ -601,26 +695,26 @@ def plot_consider_results(results_dir: Path):
         consider_component_kepler = covariance_cart_to_kepler(
             consider_component, state, epoch
         )
-        consider_sma = consider_component_kepler[0,0] / covariance_kepler[0,0]
+        consider_sma = np.sqrt(consider_component_kepler[0,0]) / np.sqrt(covariance_kepler[0,0])
 
         points_to_plot.append(
             {
-                'orbit_class': get_orbit_class(mpc),
+                'orbit_class': get_orbit_class(mpc,major=False),
                 'consider_sma': consider_sma,
-                'semi_major_axis': get_semi_major_axis(mpc) * ASTRONOMICAL_UNIT
+                'semi_major_axis': get_semi_major_axis(mpc) / ASTRONOMICAL_UNIT
             }
         )
     points_to_plot = pd.DataFrame(points_to_plot)
     label=r'$\sigma_{a,consider} / \sigma_a$'
 
     # Scatter plot semi-major axis vs consider component
-    fig, ax = plt.subplots(constrained_layout=True, figsize=(4,2.5))
+    fig, ax = plt.subplots(constrained_layout=True, figsize=(5,3))
     sns.scatterplot(
         points_to_plot,
         x='semi_major_axis',
         y='consider_sma',
         hue='orbit_class',
-        hue_order=MAJOR_ORBIT_GROUPS.keys(),
+        hue_order=sorted(points_to_plot['orbit_class'].unique()),
         ax=ax,
     )
     ax.set(xscale='log', yscale='log', ylabel=label, xlabel='Semi-major axis (au)')
@@ -628,19 +722,19 @@ def plot_consider_results(results_dir: Path):
     sns.move_legend(ax, loc='upper right', title='', fontsize='x-small')
 
     # ECDF plot of consider component
-    fig, ax = plt.subplots(constrained_layout=True, figsize=(4,2.5))
+    fig, ax = plt.subplots(constrained_layout=True, figsize=(5,3))
     sns.ecdfplot(
         points_to_plot,
         x='consider_sma',
         hue='orbit_class',
-        hue_order=MAJOR_ORBIT_GROUPS.keys(),
+        hue_order=sorted(points_to_plot['orbit_class'].unique()),
         ax=ax,
     )
     ax.set(xscale='log', xlabel=label)
     enable_minor_grid(ax, which_axis='x')
-    sns.move_legend(ax, loc='upper left', title='', fontsize='x-small')
+    sns.move_legend(ax, loc='center left', title='', fontsize='x-small', bbox_to_anchor=(1, .5))
 
-
+    fig.savefig(FIG_SAVE_DIR/save_as, dpi=300, bbox_inches='tight')
 
 
 if __name__ == '__main__':
@@ -648,8 +742,17 @@ if __name__ == '__main__':
     results_batch = collect_estimation_result_objects(
         Path.cwd()/'output'/'small_body_perturbers'/'nominal'
     )
+    results_batch_long = collect_estimation_result_objects(
+        Path.cwd()/'output'/'small_body_perturbers'/'long'
+    )
+    plot_close_approach_asteroid(
+        OUTPUT_DIR / '3920' / 'nominal',
+        OUTPUT_DIR / '3920' / 'long',
+    )
     #print_outlier_count(results_batch)
-    plot_state_biases(results_batch)
+    #plot_state_biases(results_batch)
+    #plot_propagation_accuracy(results_batch_long)
+    plot_consider_results(Path.cwd()/'output'/'small_body_perturbers'/'consider_analysis')
     # plot_residual_rms_change(results_batch)
     # plot_residual_change_rms(results_batch)
 
