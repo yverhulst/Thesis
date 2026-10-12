@@ -10,37 +10,39 @@ _output_path = None
 
 def do_fit(mpc_number) -> None:
     # Basic from '(12104) Chesley orbit determination test' tutorial
-    try:
-        body_id = str(mpc_number)
-        init_sol, init_cov, nongrav_info = fit.get_sbdb_info(body_id)
-        de_kernel = 440
+    while True:
+        try:
+            body_id = str(mpc_number)
+            init_sol, init_cov, nongrav_info = fit.get_sbdb_info(body_id)
+            de_kernel = 440
 
 
-        optical_obs_file = None
-        t_min_tdb = None
-        t_max_tdb = None
-        debias_lowres = True
-        deweight = True
-        eliminate = False
-        num_obs_per_night = 5
-        verbose = False
-        obs_df = fit.get_optical_obs(body_id, optical_obs_file, t_min_tdb, t_max_tdb, debias_lowres, deweight, eliminate, num_obs_per_night, verbose)
-        obs_df = fit.add_radar_obs(obs_df, t_min_tdb, t_max_tdb, verbose)
-        gaia_dr = 'gaiafpr'
-        obs_df = fit.add_gaia_obs(obs_df, t_min_tdb, t_max_tdb, gaia_dr, verbose, gaia_file='data/SsoObservation/gaia_astrometry_archive.parquet')
+            optical_obs_file = None
+            t_min_tdb = None
+            t_max_tdb = None
+            debias_lowres = True
+            deweight = True
+            eliminate = False
+            num_obs_per_night = 5
+            verbose = False
+            obs_df = fit.get_optical_obs(body_id, optical_obs_file, t_min_tdb, t_max_tdb, debias_lowres, deweight, eliminate, num_obs_per_night, verbose)
+            obs_df = fit.add_radar_obs(obs_df, t_min_tdb, t_max_tdb, verbose)
+            gaia_dr = 'gaiafpr'
+            obs_df = fit.add_gaia_obs(obs_df, t_min_tdb, t_max_tdb, gaia_dr, verbose, gaia_file='data/SsoObservation/gaia_astrometry_archive.parquet')
 
-        n_iter_max = 20
-        fit_sim = fit.FitSimulation(init_sol, obs_df, init_cov, n_iter_max=n_iter_max, de_kernel=de_kernel, nongrav_info=nongrav_info)
-        fit_sim.filter_lsq(verbose=False)
+            n_iter_max = 20
+            fit_sim = fit.FitSimulation(init_sol, obs_df, init_cov, n_iter_max=n_iter_max, de_kernel=de_kernel, nongrav_info=nongrav_info)
+            fit_sim.filter_lsq(verbose=False)
 
-        # Save results
-        fitted_params = np.array(list(fit_sim.x_nom.values()))
-        covariance = fit_sim.covariance
+            # Save results
+            fitted_params = np.array(list(fit_sim.x_nom.values()))
+            covariance = fit_sim.covariance
 
-        np.savez(f'{_output_path}/{body_id}.npz', state=fitted_params, covariance=covariance, epoch=init_sol['t'])
+            np.savez(f'{_output_path}/{body_id}.npz', state=fitted_params, covariance=covariance, epoch=init_sol['t'])
+            break
 
-    except Exception as err:
-        print(err)
+        except Exception as err:
+            print(err)
 
 
 def _setup_worker(output_path: str):
@@ -55,7 +57,7 @@ if __name__ == "__main__":
 
     context = mp.get_context('spawn')
     with context.Pool(
-        processes=4,
+        processes=6,
         initializer=_setup_worker,
         initargs=('output/grss/vv',)
     ) as pool:
