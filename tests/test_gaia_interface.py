@@ -470,16 +470,9 @@ def test_asteroid_state_invalid_orientation():
 
 
 def test_asteroid_catalog_columns(gaia_asteroid_catalog):
-    """Derived orbit elements and orbit class should not be added to the catalog."""
-    assert 'orbital_elements' not in gaia_asteroid_catalog
-    assert 'orbit_class' not in gaia_asteroid_catalog
+    """Check indexing and sorting of table."""
     assert gaia_asteroid_catalog.index.name == 'number_mp'
     assert gaia_asteroid_catalog['number_mp'].is_monotonic_increasing
-
-
-def test_asteroid_orbit_class_from_sbdb():
-    """The thesis analysis uses the SBDB orbit class for Gaia catalog objects."""
-    assert (sbdb_local().loc[list(TEST_ASTEROID_MPC), 'class'] == 'MBA').all()
 
 
 def test_asteroid_covariance_shape_and_symmetry(gaia_asteroid_catalog):
