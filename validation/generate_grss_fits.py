@@ -1,6 +1,6 @@
 """Use the GRSS environment to generate fits for some sample"""
 import pickle
-
+import time
 from grss import fit
 import numpy as np
 import multiprocessing as mp
@@ -43,6 +43,7 @@ def do_fit(mpc_number) -> None:
 
         except Exception as err:
             print(err)
+            time.sleep(2) # prevent many queries after eachother
 
 
 def _setup_worker(output_path: str):
@@ -57,7 +58,7 @@ if __name__ == "__main__":
 
     context = mp.get_context('spawn')
     with context.Pool(
-        processes=6,
+        processes=4,
         initializer=_setup_worker,
         initargs=('output/grss/vv',)
     ) as pool:
