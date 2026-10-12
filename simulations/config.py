@@ -154,7 +154,7 @@ class EstimationConfig:
     chi2_recovery: float = 24
     chi2_rejection: float = 25
     outlier_rejection_start_tol: float = 1e-8
-    maximum_iterations: int = 30
+    maximum_iterations: int = 45
 
     # Consider parameters
     consider_covariance: bool = False # Consider perturber masses (covariance provided in EstimationInputs)

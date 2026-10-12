@@ -251,7 +251,8 @@ class EstimatorWithOutlierRejection:
                 self.iterations_performed = iter + 1
                 break
 
-            if iter == int(self.max_iterations / 2): # Loosen tolerance if we are halfway through iterations
+            # Loosen tolerance at 1/3 and 2/3 of iterations
+            if iter == int(self.max_iterations / 3) or iter == int(2 * self.max_iterations / 3):
                 self.tolerance *= 10
 
             # Calculate chi^2 values
