@@ -53,8 +53,7 @@ def _setup_worker(output_path: str):
 
 if __name__ == "__main__":
 
-    with open('validation/sample_vv.pkl', 'rb') as f:
-        sample = pickle.load(f)
+    sample = [np.int64(67859), np.int64(29946), np.int64(51056), np.int64(5309), np.int64(29565)]
 
     context = mp.get_context('spawn')
     with context.Pool(

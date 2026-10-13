@@ -4,7 +4,7 @@ from analysis.utils import gaia_table
 import numpy as np
 from analysis.runner import EstimationJob, run_jobs
 from postprocessing.helpers import normalize_residuals, state_cart_to_kepler, covariance_cart_to_kepler, \
-    state_cart_to_cometary, covariance_cart_to_cometary
+    state_cart_to_cometary, covariance_cart_to_cometary, state_cometary_to_cart, RAD2MAS
 from simulations import EstimationInputs, EstimationConfig, EstimationResults
 from pathlib import Path
 import matplotlib.pyplot as plt
@@ -24,122 +24,84 @@ FIG_SAVE_DIR.mkdir(parents=True, exist_ok=True)
 GAIA_ARCHIVE = Path.cwd() / 'data' / 'SsoSource' / 'gaia_source_archive.parquet'
 sns.set_theme(context='paper', style='darkgrid')
 spice.load_kernel('data/ephemerides/de440.bsp')
-CACHE_DIR = Path.cwd() / 'output' / 'verification_validation' / 'sbdb_cov.pkl' # Contains SBDB states and covariance of sample
-OUTPUT_DIR = Path.cwd() / 'output' / 'verification_validation'
+SBDB_DIR = Path.cwd() / 'output' / 'vv' / 'sbdb_cov.pkl' # Contains SBDB states and covariance of sample
+GRSS_DIR = Path.cwd() / 'output' / 'grss' / 'vv'
+OUTPUT_DIR = Path.cwd() / 'output' / 'vv'
 
-def sample_vv(size: int = 1000, save: bool = False):
-    """Get a sample of well constrained asteroids for the verification/validation plots
+def sample_vv(size: int = 5, seed: int = 42):
+    """Get a sample of asteroids for the verification/validation plots
+    Limit to MBA objects (most common in Gaia FPR) and those with >500 observations to prevent bad fits as a result
+    of lack of data.
     """
     table = gaia_table()
+    table = table[table['class'] == 'MBA'] # Most common class
+    table = table[table['num_of_obs'] > 500]
 
-    # Filter to candidates with high constrained-ness factor
-    constr_thres = table['constr'].median()
-    table = table[table['constr'] < constr_thres]
+    rng = np.random.default_rng(seed)
 
-    rng = np.random.default_rng(42)
+    sample = list(rng.choice(table['number_mp'], size=size, replace=False))
 
-    sample = rng.choice(table['number_mp'], size=size, replace=False)
-
-    if save:
-        # Save sample MPC numbers
-        with open('validation/sample_vv.pkl', 'wb') as f:
-            pickle.dump(sample, f)
+    print(sample)
 
     return sample
 
-# def _store_sbdb_cov(sample: list, output_dir: Path) -> None:
-#     """Pickle SBDB covariance samples because they are slow to load"""
-#     sbdb_covariances = {}
-#     for i, mpc in enumerate(sample):
-#         print(i)
-#         for j in range(10):
-#             try:
-#                 sbdb_covariances[mpc] = get_jpl_sbdb_covariance(mpc)
-#                 break
-#             except Exception as e:
-#                 print(f'{e}\nRetrying..')
-#                 time.sleep(j+1)
-#
-#                 if j == 9:
-#                     raise RuntimeError('Could not retrieve covariance data')
-#
-#     with open(output_dir / 'sbdb_cov.pkl', 'wb') as f:
-#         pickle.dump(sbdb_covariances, f)
+def retrieve_sbdb_covariances(sample: list, output_dir: Path) -> None:
+    """Retrieve and pickle SBDB covariance samples"""
+    sbdb_covariances = {}
+    for i, mpc in enumerate(sample):
+        print(i)
+        for j in range(10):
+            try:
+                sbdb_covariances[mpc] = get_jpl_sbdb_covariance(mpc)
+                break
+            except Exception as e:
+                print(f'{e}\nRetrying..')
+                time.sleep(j+1)
+
+                if j == 9:
+                    raise RuntimeError('Could not retrieve covariance data')
+
+    with open(output_dir / 'sbdb_cov.pkl', 'wb') as f:
+        pickle.dump(sbdb_covariances, f)
 
 
-def create_jobs_vv(half_span: bool = False) -> list[EstimationJob]:
-    """Create EstimationJobs for V/V"""
-    sample = sample_vv()
-    default_config = EstimationConfig()
+def create_jobs_vv(sample: list,
+                   at_epoch: str = 'Gaia') -> list[EstimationJob]:
+    """Create EstimationJobs for verification/validation
 
-    jobs = [EstimationJob(
-        default_config,
-        EstimationInputs.load_defaults(mpc),
-        str(mpc),
-        False,
-        True) for mpc in sample]
+    Parameters
+    ----------
+    sample : list
+        Sample as MPC numbers
+    at_epoch : str
+        Options: Gaia, SBDB. Decides at which epoch the estimation is performed."""
+    # Load SBDB propagations to get epochs of orbits
+    with open(SBDB_DIR, 'rb') as f:
+        sbdb_propagations = pickle.load(f)
 
-    if half_span: # Cut nominal observation span in half, to only first half of observations
-        observation_end = (default_config.observation_start + default_config.observation_end)/2
-
-        jobs = [
-            replace(
-                job,
-                config=replace(default_config, observation_end=observation_end),
+    jobs = []
+    for mpc in sample:
+        config = EstimationConfig()
+        if at_epoch == 'Gaia':
+            config = replace(config,estimation_epoch= gaia_table().loc[mpc, 'epoch_state_vector'])
+        elif at_epoch == 'SBDB':
+            buffer = 30 * 86400
+            sbdb_epoch = sbdb_propagations[mpc][0]
+            if sbdb_epoch < config.propagation_start:
+                config = replace(config, propagation_start=sbdb_epoch - buffer)
+            if sbdb_epoch > config.propagation_end:
+                config = replace(config, propagation_end=sbdb_epoch + buffer)
+            config = replace(config, estimation_epoch=sbdb_epoch)
+        else:
+            raise ValueError
+        jobs.append(
+            EstimationJob(
+                config,
+                EstimationInputs.load_defaults(mpc),
+                save_as= str(mpc),
             )
-            for job in jobs
-        ]
+        )
     return jobs
-
-def create_jobs_vv_sbdb_epoch(sbdb_dir = CACHE_DIR)-> list[EstimationJob]:
-    """Perform the estimation at the JPL SBDB epoch (used for comparison with SBDB and GRSS) """
-    nominal_jobs = create_jobs_vv()
-    new_jobs = []
-    with open(sbdb_dir, 'rb') as f: #Load SBDB covariances to get epochs
-        sbdb_cov = pickle.load(f)
-
-    for job in nominal_jobs:
-        mpc = job.inputs.mpc_number
-        config = EstimationConfig()
-        sbdb_epoch = sbdb_cov[mpc][0]
-
-        # Check if SBDB epoch is later or earlier than nominal propagation span
-        # If so, extend the propagation arc
-        buffer = 86400
-        if sbdb_epoch > config.propagation_end:
-            config = replace(config, propagation_end=sbdb_epoch + buffer)
-        if sbdb_epoch < config.propagation_start:
-            config = replace(config, propagation_start=sbdb_epoch - buffer)
-        config = replace(config, estimation_epoch=sbdb_epoch)
-
-        new_jobs.append(
-            replace(
-                job,
-                config=config,
-            )
-        )
-
-    return new_jobs
-
-def create_jobs_vv_gaia_epoch()-> list[EstimationJob]:
-    """Perform estimation at the same epoch as the Gaia observations"""
-    nominal_jobs = create_jobs_vv()
-    new_jobs = []
-
-    for job in nominal_jobs:
-        mpc = job.inputs.mpc_number
-        config = EstimationConfig()
-        gaia_epoch = gaia_table().loc[mpc, 'epoch_state_vector']
-        config = replace(config, estimation_epoch=gaia_epoch)
-
-        new_jobs.append(
-            replace(
-                job,
-                config=config,
-            )
-        )
-
-    return new_jobs
 
 
 def collect_results(results_dir: Path) -> dict:
@@ -172,10 +134,6 @@ def plot_standard_normal(ax):
     yy = norm.pdf(xx, loc=0, scale=1)
     ax.plot(xx, yy, '--', color='red')
 
-def plot_chi_distribution(ax):
-    xx = np.linspace(0,10,100)
-    yy = chi.cdf(df=6, x=xx)
-    ax.plot(xx, yy, '--', color='red', label=r'$\chi_6$')
 
 
 def plot_residuals(results_batch: dict,
@@ -186,114 +144,45 @@ def plot_residuals(results_batch: dict,
     for mpc_number, results in results_batch.items():
         # Take AL residuals, drop outlieres, normalize
         flags = results.outlier_rejection_flags
+        residuals = results.residuals_al_ac
         residuals_normalized = normalize_residuals(
-            results.residuals_al_ac,results.astrometry_table)
-        residuals = residuals_normalized[flags, 1]
-        data_to_plot.append(residuals)
+            residuals,results.astrometry_table
+        )[flags]
+        residuals = results.residuals_al_ac[flags] * RAD2MAS
+        for r, rn in zip(residuals, residuals_normalized):
+            data_to_plot.append(
+                {'r_al': r[1], 'r_ac': r[2], 'rn_al': rn[1], 'rn_ac': rn[2]}
+            )
 
-    data_to_plot = np.concatenate(data_to_plot)
+    data_to_plot = pd.DataFrame(data_to_plot)
 
-    # Mean/std
-    mean = np.mean(data_to_plot)
-    std = np.std(data_to_plot)
+    fig, axes = plt.subplots(2,2, constrained_layout=True, figsize=(6,5))
+    components = ('r_al', 'r_ac', 'rn_al', 'rn_ac')
+    labels = (r'$\Delta AL$ (mas)', r'$\Delta AC$ (mas)', r'$\Delta AL / \sigma_{AL}$', r'$\Delta AC / \sigma_{AC}$')
 
-    fig, ax = plt.subplots(constrained_layout=True, figsize=(4,2.5))
-    sns.histplot(
-        x=data_to_plot,
-        ax=ax,
-        stat='density',
-        bins=100
-    )
+    for i, ax in enumerate(axes.flat):
+        sns.histplot(
+            data_to_plot,
+            x=components[i],
+            stat='density',
+            ax=ax
+        )
+        if components[i] in ('rn_al', 'rn_ac'):
+            plot_standard_normal(ax)
 
-    plot_standard_normal(ax)
-    annotate(mean, std, ax)
-    ax.set_xlabel(r'$\Delta AL / \sigma_{AL}$')
+        ax.set(xlabel=labels[i])
+        mean = data_to_plot[components[i]].mean()
+        std = data_to_plot[components[i]].std()
+        annotate(mean, std, ax)
 
     fig.savefig(FIG_SAVE_DIR / save_as, bbox_inches='tight', dpi=300)
 
-def plot_prediction_test(results_batch_short: dict,
-                         results_batch_long: dict,
-                         save_as: str = 'vv_prediction_test.pdf'):
-    """Plot prediction test results"""
-    data_to_plot = []
+def compute_distance_sbdb(results_batch: dict,) -> pd.DataFrame:
+    """Compute distances between fits and SBDB"""
+    with open(SBDB_DIR, 'rb') as f:
+        sbdb_propagations = pickle.load(f)
 
-    for mpc_number in results_batch_short:
-
-        results_short = results_batch_short[mpc_number]
-        results_long = results_batch_long[mpc_number]
-
-        epoch_short = results_short.config['estimation_epoch']
-        epoch_long = results_long.config['estimation_epoch']
-        assert epoch_short == epoch_long
-        state_short = results_short.estimated_parameters
-        state_long = results_long.estimated_parameters
-        kepler_short = state_cart_to_kepler(state_short, epoch_short)
-        kepler_long = state_cart_to_kepler(state_long, epoch_long)
-        kepler_diff = kepler_long - kepler_short
-        covariance_short = covariance_cart_to_kepler(
-            results_short.parameter_covariance, state_short, epoch_short
-        )
-        data_to_plot.append(
-            kepler_diff[0] / np.sqrt(covariance_short[0,0])
-        )
-
-    data_to_plot = np.array(data_to_plot)
-    data_to_plot = data_to_plot[np.abs(data_to_plot) < 5] # Exclude outliers (mainly bad estimations from the short arc)
-
-    fig, ax = plt.subplots(constrained_layout=True, figsize=(4,2.5))
-    sns.histplot(
-        x=data_to_plot,
-        stat='density',
-        ax=ax
-    )
-
-    ax.set(xlabel=r'$\Delta a/\sigma_{a,short}$')
-
-    # Mean/std
-    mean = np.mean(data_to_plot)
-    std = np.std(data_to_plot)
-
-    annotate(mean, std, ax)
-    plot_standard_normal(ax)
-
-    fig.savefig(FIG_SAVE_DIR / save_as, bbox_inches='tight', dpi=300)
-
-
-def plot_comparison_gaia_archive(results_batch: dict,
-                                 save_as: str = 'vv_comparison_gaia.pdf'):
-    """Plot comparison gaia archive"""
-    data_to_plot = []
-
-    for mpc, results in results_batch.items():
-
-        state = results.estimated_parameters
-        gaia_state = get_state_from_gaia_archive(mpc,
-                                                 GAIA_ARCHIVE,
-                                                 frame_origin='SSB')[1]
-        # # Note: Covariance is in heliocentric coordinates, shouldn't matter much since its just a constant frame displacement
-        # gaia_covariance = get_state_covariance_from_gaia_archive(mpc,
-        #                                                          GAIA_ARCHIVE,)[1]
-        state_diff = state - gaia_state
-        data_to_plot.append(
-            np.linalg.norm(state_diff[:3]) # Absolute position difference
-        )
-
-    fig, ax = plt.subplots(constrained_layout=True, figsize=(4,2.5))
-    sns.ecdfplot(
-        x=data_to_plot,
-        ax=ax
-    )
-    ax.set(xscale='log', xlabel=r'$\Delta r$ (m)')
-
-    fig.savefig(FIG_SAVE_DIR/save_as, bbox_inches='tight', dpi=300)
-
-def plot_comparison_sbdb(results_batch: dict, sbdb_cache: Path = CACHE_DIR,
-                         save_as: str = 'vv_comparison_sbdb.pdf'):
-    """Plot comparison with SBDB"""
-    data_to_plot = []
-    with open(sbdb_cache, 'rb') as f:
-        sbdb_cov = pickle.load(f)
-
+    data = []
     for mpc, results in results_batch.items():
         # Retrieve fit parameters
         epoch = results.metadata['estimation_epoch']
@@ -303,67 +192,84 @@ def plot_comparison_sbdb(results_batch: dict, sbdb_cache: Path = CACHE_DIR,
         covariance_fit = covariance_cart_to_cometary(cartesian_covariance, cartesian_state, epoch)
 
         # Retrieve SBDB fit
-        assert sbdb_cov[mpc][0] == epoch
-        state_sbdb = sbdb_cov[mpc][1]
-        covariance_sbdb = sbdb_cov[mpc][2]
+        assert sbdb_propagations[mpc][0] == epoch
+        state_sbdb = sbdb_propagations[mpc][1]
+        cartesian_state_sbdb = state_cometary_to_cart(state_sbdb, epoch)
+        covariance_sbdb = sbdb_propagations[mpc][2]
 
         # Compute offset
         state_diff = state_fit - state_sbdb
         mahalanobis_sbdb = np.sqrt(state_diff @ np.linalg.inv(covariance_sbdb) @ state_diff.T)
         mahalanobis_fit = np.sqrt(state_diff @ np.linalg.inv(covariance_fit) @ state_diff.T)
-        data_to_plot.append({'mhd_fit': mahalanobis_fit, 'mhd_sbdb': mahalanobis_sbdb})
+        position_diff = np.linalg.norm((cartesian_state - cartesian_state_sbdb)[:3])
 
-    data_to_plot = pd.DataFrame(data_to_plot)
-    fig, ax = plt.subplots(constrained_layout=True, figsize=(5,3))
-    sns.ecdfplot(
-        data_to_plot,
-        x='mhd_fit',
-        ax=ax,
-        label='Own covariance'
-    )
-    sns.ecdfplot(
-        data_to_plot,
-        x='mhd_sbdb',
-        ax=ax,
-        label='SBDB'
-    )
+        data.append(
+            {
+                'MPC': mpc,
+                r'$D_{SBDB}$': f'{mahalanobis_sbdb:.2f} ({mahalanobis_fit:.2f})',
+                r'$\Delta \mathbf{r}_{SBDB}$ (m)': position_diff,
+            }
+        )
 
-    # Plot chi-6 distribution
-    plot_chi_distribution(ax)
+    return pd.DataFrame(data)
 
-    ax.legend(fontsize='x-small')
-    ax.set(xlabel='Mahalanobis distance', xlim=(0,6))
 
-    fig.savefig(FIG_SAVE_DIR/save_as, bbox_inches='tight', dpi=300)
+def compute_distance_gaia(results_batch: dict, ) -> pd.DataFrame:
+    """Compute distances between fits and SBDB"""
+    data = []
+    for mpc, results in results_batch.items():
+        # Retrieve fit parameters
+        epoch = results.metadata['estimation_epoch']
+        state_fit = results.estimated_parameters
+        covariance_fit = results.parameter_covariance
 
-def plot_comparison_grss(results_batch: dict,
-                         grss_results_dir: Path,):
-    """Plot comparison with GRSS"""
-    # Load in GRSS estimation results
+        # Retrieve Gaia fit
+        epoch_gaia, state_gaia = get_state_from_gaia_archive(mpc, GAIA_ARCHIVE,frame_origin='SSB')
+        assert epoch == epoch_gaia
+        covariance_gaia = get_state_covariance_from_gaia_archive(mpc, GAIA_ARCHIVE)[1]
+
+        # Compute offset
+        state_diff = state_fit - state_gaia
+        mahalanobis_gaia = np.sqrt(state_diff @ np.linalg.inv(covariance_gaia) @ state_diff.T)
+        mahalanobis_fit = np.sqrt(state_diff @ np.linalg.inv(covariance_fit) @ state_diff.T)
+        position_diff = np.linalg.norm(state_diff[:3])
+
+        data.append(
+            {
+                'MPC': mpc,
+                r'$D_{Gaia}$': f'{mahalanobis_gaia:.2f} ({mahalanobis_fit:.2f})',
+                r'$\Delta \mathbf{r}_{Gaia}$ (m)': position_diff,
+            }
+        )
+
+    return pd.DataFrame(data)
+
+def compute_distance_grss(results_batch: dict,) -> pd.DataFrame:
+    """Compute distances to GRSS solution"""
+    # Load GRSS propagations into a dict
     grss_results = {}
-    for dir in grss_results_dir.iterdir():
+    for dir in GRSS_DIR.iterdir():
         name = dir.name
         if not name.endswith('.npz'):
             continue
         mpc_number = int(name.removesuffix('.npz'))
         grss_results[mpc_number] = np.load(dir)
 
-    # Comparison
-    data_to_plot = []
-
+    data = []
     for mpc, results in results_batch.items():
-        # Fitted parameters
+        # Retrieve fit parameters
         epoch = results.metadata['estimation_epoch']
-        assert seconds_since_epoch_to_julian_day(epoch) ==\
-               modified_julian_day_to_julian_day(grss_results[mpc]['epoch']), 'Epoch do not match'
         cartesian_state = results.estimated_parameters
         cartesian_covariance = results.parameter_covariance
-        state_fit = state_cart_to_cometary(cartesian_state,epoch)
+        state_fit = state_cart_to_cometary(cartesian_state, epoch)
         covariance_fit = covariance_cart_to_cometary(cartesian_covariance, cartesian_state, epoch)
 
-        # Get GRSS solution and remove non-grav parameters
+        # Get GRSS fit
+        epoch_grss = grss_results[mpc]['epoch']
+        assert modified_julian_day_to_julian_day(epoch_grss) == \
+            seconds_since_epoch_to_julian_day(epoch)
         state_grss = grss_results[mpc]['state'][:6]
-        covariance_grss = grss_results[mpc]['covariance'][:6,:6]
+        covariance_grss = grss_results[mpc]['covariance'][:6, :6]
 
         # MJD -> JD and Rad -> DEG
         state_grss[2] = modified_julian_day_to_julian_day(state_grss[2])
@@ -375,50 +281,36 @@ def plot_comparison_grss(results_batch: dict,
         state_diff = state_fit - state_grss
         mahalanobis_grss = np.sqrt(state_diff @ np.linalg.inv(covariance_grss) @ state_diff.T)
         mahalanobis_fit = np.sqrt(state_diff @ np.linalg.inv(covariance_fit) @ state_diff.T)
-        data_to_plot.append({'mhd_fit': mahalanobis_fit, 'mhd_grss': mahalanobis_grss})
+        cartesian_state_grss = state_cometary_to_cart(state_grss, epoch)
+        position_diff = np.linalg.norm((cartesian_state_grss - cartesian_state)[:3])
 
-    data_to_plot = pd.DataFrame(data_to_plot)
-    fig, ax = plt.subplots(constrained_layout=True, figsize=(5,3))
-    sns.ecdfplot(
-        data_to_plot,
-        x='mhd_fit',
-        ax=ax,
-        label='Own covariance'
-    )
-    sns.ecdfplot(
-        data_to_plot,
-        x='mhd_grss',
-        ax=ax,
-        label='GRSS'
-    )
-    plot_chi_distribution(ax)
-
-    ax.legend(fontsize='x-small')
-    ax.set(xlabel='Mahalanobis distance', xlim=(0,6))
+        data.append(
+            {
+                'MPC': mpc,
+                r'$D_{GRSS}$': f'{mahalanobis_grss:.2f} ({mahalanobis_fit:.2f})',
+                r'$\Delta \mathbf{r}_{GRSS}$ (m)': position_diff,
+            }
+        )
 
 
+    return pd.DataFrame(data)
 
 
 if __name__ == '__main__':
-    # jobs = create_jobs_vv(True)
-    # run_jobs(jobs, Path.cwd() / 'output' / 'verification_validation' / 'nominal_short_span')
-    #sample_vv()
-    plot_comparison_sbdb(
-        collect_results(OUTPUT_DIR / 'sbdb_epoch')
-    )
-    plot_comparison_grss(
-        collect_results(OUTPUT_DIR / 'sbdb_epoch'),
-        Path.cwd() / 'output' / 'grss' / 'vv'
-    )
-    # plot_comparison_grss(
-    #     collect_results(OUTPUT_DIR / 'sbdb_epoch'),
-    #     Path.cwd() / 'output' / 'grss' / 'vv'
-    # )
-    plt.show()
-    # plot_comparison_sbdb(
-    #     collect_results(Path.cwd( )/ 'output' / 'vv_sbdb')
-    # )
-    # plot_comparison_gaia_archive(
-    #     collect_results(Path.cwd( )/ 'output' / 'vv_gaia')
-    # )
-    # plt.show()
+    # sample = sample_vv()
+    # #_store_sbdb_cov(sample, Path('output/vv'))
+    # jobs = create_jobs_vv(sample, 'Gaia')
+    # run_jobs(jobs, Path('output/vv/gaia_epoch'))
+
+    results_gaia = collect_results(OUTPUT_DIR / 'gaia_epoch')
+    results_sbdb = collect_results(OUTPUT_DIR / 'sbdb_epoch')
+    #plot_residuals(results_gaia)
+    #plt.show()
+    r1 = compute_distance_gaia(results_gaia)
+    r2 = compute_distance_sbdb(results_sbdb)
+    r3 = compute_distance_grss(results_sbdb)
+    table = pd.merge(r1, r2, on='MPC')
+    table = pd.merge(table, r3, on='MPC')
+    print_options = dict(bold_rows=True, index=False, float_format='%.2f', column_format='lrrrrrr')
+    print(table.to_latex(**print_options))
+
