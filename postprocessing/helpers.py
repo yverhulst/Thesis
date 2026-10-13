@@ -6,7 +6,7 @@ from tudatpy.astro.frame_conversion import inertial_to_rsw_rotation_matrix
 from tudatpy.astro.time_representation import seconds_since_epoch_to_julian_day
 from tudatpy.constants import ASTRONOMICAL_UNIT
 from tudatpy.math.interpolators import (create_one_dimensional_vector_interpolator, lagrange_interpolation,
-BoundaryInterpolationType, LagrangeInterpolatorBoundaryHandling)
+BoundaryInterpolationType, LagrangeInterpolatorBoundaryHandling, create_one_dimensional_scalar_interpolator)
 from tudatpy.interface import spice
 from tudatpy.util import result2array
 from tudatpy.astro.element_conversion import j2000_to_eclipj2000
@@ -221,6 +221,50 @@ def state_cart_to_cometary(cartesian_state: np.ndarray, epoch: float) -> np.ndar
 
     return np.array((e, q, tp, om, w, i))
 
+def covariance_cart_to_cometary(
+        covariance:np.ndarray,
+        cartesian_state:np.ndarray,
+        epoch:float
+) -> np.ndarray:
+    """
+    Convert parameter covariance matrix from cartesian J2000 equatorial elements to ecliptic cometary elements
+
+    Parameters
+    ----------
+    covariance : np.ndarray
+        Covariance matrix (cartesian J2000 SSB)
+    cartesian_state : np.ndarray
+        Cartesian state vector (SSB J2000)
+    epoch : float
+        Epoch in s since J2000
+
+    Returns
+    -------
+    np.ndarray
+        Covariance matrix in cometary elements
+    """
+    # Compute Jacobian d(jpl_elems)/d(cart_elems)
+    jacobian = []
+
+    for i in range(6):
+        # Perturb original cartesian state (
+        h = 1e-8 * abs(cartesian_state[i])  # Finite-difference step size
+        cartesian_state_pert = cartesian_state.copy()
+        cartesian_state_pert[i] += h  # f(x+h)
+
+        # Get cometary elements from Cartesian state
+        jpl_elems = state_cart_to_cometary(cartesian_state, epoch)
+        jpl_elems_pert = state_cart_to_cometary(cartesian_state_pert, epoch)
+        partial = (jpl_elems_pert - jpl_elems) / h
+
+        jacobian.append(partial)
+
+    jacobian = np.column_stack(jacobian)
+
+    # Compute new covariance as C_B = J C_A J^T
+    covariance_jpl_elems = jacobian @ covariance @ jacobian.T
+
+    return covariance_jpl_elems
 
 def interpolate_state_history(state_history:np.ndarray | dict,
                               epochs_output: list | np.ndarray,
@@ -286,6 +330,45 @@ def interpolate_state_history_arrays(state_history: np.ndarray,
     interpolated_states = interpolate_state_history(state_history, epochs_output, order, allow_boundary_interpolation)
 
     return result2array(interpolated_states)
+
+
+def interpolate_scalar(
+        scalar_array: np.ndarray,
+        output_points: np.ndarray,
+        order: int = 8,
+        allow_boundary_interpolation: bool = False,
+) -> np.ndarray:
+    """
+    Interpolate scalar array using Lagrange interpolation.
+
+    Parameters
+    ----------
+    scalar_array : np.ndarray
+        Nx2 array with the first column the independent variable
+    output_points
+    order
+    allow_boundary_interpolation
+
+    Returns
+    -------
+    np.ndarray
+    """
+    assert scalar_array.shape[1] == 2
+
+    data = {k: v for k, v in zip(scalar_array[:,0], scalar_array[:,1])}
+    if allow_boundary_interpolation:
+        boundary_handling = LagrangeInterpolatorBoundaryHandling.lagrange_cubic_spline_boundary_interpolation
+    else:
+        boundary_handling = LagrangeInterpolatorBoundaryHandling.lagrange_no_boundary_interpolation
+    interpolation_settings = lagrange_interpolation(
+        order,
+        boundary_interpolation=BoundaryInterpolationType.throw_exception_at_boundary,
+        lagrange_boundary_handling=boundary_handling
+    )
+    interpolator = create_one_dimensional_scalar_interpolator(data, interpolation_settings)
+    interpolated_data = [(k, interpolator.interpolate(k)) for k in output_points]
+
+    return np.vstack(interpolated_data)
 
 
 
