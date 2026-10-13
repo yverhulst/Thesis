@@ -1,9 +1,10 @@
 import pandas as pd
 import numpy as np
 from tudatpy.astro.element_conversion import cartesian_to_keplerian as c2k, cartesian_to_keplerian, \
-    true_to_mean_anomaly, delta_mean_anomaly_to_elapsed_time
+    true_to_mean_anomaly, delta_mean_anomaly_to_elapsed_time, keplerian_to_cartesian, mean_to_true_anomaly, \
+    elapsed_time_to_delta_mean_anomaly
 from tudatpy.astro.frame_conversion import inertial_to_rsw_rotation_matrix
-from tudatpy.astro.time_representation import seconds_since_epoch_to_julian_day
+from tudatpy.astro.time_representation import seconds_since_epoch_to_julian_day, julian_day_to_seconds_since_epoch
 from tudatpy.constants import ASTRONOMICAL_UNIT
 from tudatpy.math.interpolators import (create_one_dimensional_vector_interpolator, lagrange_interpolation,
 BoundaryInterpolationType, LagrangeInterpolatorBoundaryHandling, create_one_dimensional_scalar_interpolator)
@@ -156,15 +157,19 @@ def covariance_cart_to_kepler(covariance_matrix:np.ndarray,
         np.ndarray: Kepler elements covariance matrix
 
     """
-    # Get Jacobian matrix from finite-differences
+    # Get Jacobian matrix from central finite-differences
+    # Step size scales with norm of position/velocity, so components close to zero still get a proper step
+    step_scale = np.repeat([np.linalg.norm(cartesian_state[:3]), np.linalg.norm(cartesian_state[3:])], 3)
     jacobian = []
     for i in range(6):
-        cartesian_state_pert = cartesian_state.copy()
-        h = 1e-8 * abs(cartesian_state_pert[i]) # Follow h = sqrt(eps) * |x|
-        cartesian_state_pert[i] += h # f(x+h)
+        h = 1e-6 * step_scale[i]
+        cartesian_state_plus = np.array(cartesian_state, dtype=float)
+        cartesian_state_min = np.array(cartesian_state, dtype=float)
+        cartesian_state_plus[i] += h # f(x+h)
+        cartesian_state_min[i] -= h # f(x-h)
 
-        element_derivative = (state_cart_to_kepler(cartesian_state_pert, epoch, True) -
-                              state_cart_to_kepler(cartesian_state, epoch, True)) / h
+        element_derivative = (state_cart_to_kepler(cartesian_state_plus, epoch, True) -
+                              state_cart_to_kepler(cartesian_state_min, epoch, True)) / (2 * h)
 
         jacobian.append(element_derivative)
 
@@ -221,6 +226,48 @@ def state_cart_to_cometary(cartesian_state: np.ndarray, epoch: float) -> np.ndar
 
     return np.array((e, q, tp, om, w, i))
 
+def state_cometary_to_cart(cometary_elements: np.ndarray, epoch: float) -> np.ndarray:
+    """
+    Convert ecliptic cometary elements (the format used by JPL SBDB) to Cartesian equatorial J2000 state vector.
+    Inverse of state_cart_to_cometary.
+
+    Parameters
+    ----------
+    cometary_elements : np.ndarray
+        Ecliptic cometary elements as (e, q [AU], tp [JD], om [deg], w [deg], i [deg])
+    epoch : float
+        Epoch in s since J2000
+
+    Returns
+    -------
+    np.ndarray
+        Cartesian state vector (SSB J2000)
+    """
+    e, q, tp, om, w, i = cometary_elements
+
+    # Compute Kepler elements
+    a = q * ASTRONOMICAL_UNIT / (1 - e) # Semi-major axis in m
+    dt = epoch - julian_day_to_seconds_since_epoch(tp) # Time since pericenter passage in s
+    ma = elapsed_time_to_delta_mean_anomaly(dt, MU, a)
+    nu = mean_to_true_anomaly(e, ma)
+    kepler_elements = np.array((a, e, np.deg2rad(i), np.deg2rad(w), np.deg2rad(om), nu))
+    state_ecliptic = keplerian_to_cartesian(kepler_elements, MU)
+
+    # Rotate state vector to equatorial frame
+    rotate_ec_to_eq = lambda state: np.concatenate((j2000_to_eclipj2000().T @ state[:3], j2000_to_eclipj2000().T @ state[3:]))
+    state_helio = rotate_ec_to_eq(state_ecliptic)
+
+    # Translate to SSB
+    sun_state = spice.get_body_cartesian_state_at_epoch(
+        'Sun',
+        'SSB',
+        'J2000',
+        'NONE',
+        epoch
+    )
+
+    return state_helio + sun_state
+
 def covariance_cart_to_cometary(
         covariance:np.ndarray,
         cartesian_state:np.ndarray,
@@ -243,19 +290,23 @@ def covariance_cart_to_cometary(
     np.ndarray
         Covariance matrix in cometary elements
     """
-    # Compute Jacobian d(jpl_elems)/d(cart_elems)
+    # Compute Jacobian d(jpl_elems)/d(cart_elems) with central differences
+    # Step size scales with norm of position/velocity, so components close to zero still get a proper step
+    step_scale = np.repeat([np.linalg.norm(cartesian_state[:3]), np.linalg.norm(cartesian_state[3:])], 3)
     jacobian = []
 
     for i in range(6):
-        # Perturb original cartesian state (
-        h = 1e-8 * abs(cartesian_state[i])  # Finite-difference step size
-        cartesian_state_pert = cartesian_state.copy()
-        cartesian_state_pert[i] += h  # f(x+h)
+        # Perturb original cartesian state
+        h = 1e-6 * step_scale[i]  # Finite-difference step size
+        cartesian_state_plus = np.array(cartesian_state, dtype=float)
+        cartesian_state_min = np.array(cartesian_state, dtype=float)
+        cartesian_state_plus[i] += h  # f(x+h)
+        cartesian_state_min[i] -= h  # f(x-h)
 
-        # Get cometary elements from Cartesian state
-        jpl_elems = state_cart_to_cometary(cartesian_state, epoch)
-        jpl_elems_pert = state_cart_to_cometary(cartesian_state_pert, epoch)
-        partial = (jpl_elems_pert - jpl_elems) / h
+        # Get cometary elements from Cartesian states
+        jpl_elems_plus = state_cart_to_cometary(cartesian_state_plus, epoch)
+        jpl_elems_min = state_cart_to_cometary(cartesian_state_min, epoch)
+        partial = (jpl_elems_plus - jpl_elems_min) / (2 * h)
 
         jacobian.append(partial)
 
@@ -265,6 +316,55 @@ def covariance_cart_to_cometary(
     covariance_jpl_elems = jacobian @ covariance @ jacobian.T
 
     return covariance_jpl_elems
+
+def covariance_cometary_to_cart(
+        covariance:np.ndarray,
+        cometary_elements:np.ndarray,
+        epoch:float
+) -> np.ndarray:
+    """
+    Convert parameter covariance matrix from ecliptic cometary elements (the format used by JPL SBDB)
+    to cartesian J2000 equatorial elements. Inverse of covariance_cart_to_cometary.
+
+    Parameters
+    ----------
+    covariance : np.ndarray
+        Covariance matrix in cometary elements, ordered (e, q [AU], tp [JD], om [deg], w [deg], i [deg])
+    cometary_elements : np.ndarray
+        Ecliptic cometary elements as (e, q [AU], tp [JD], om [deg], w [deg], i [deg])
+    epoch : float
+        Epoch in s since J2000
+
+    Returns
+    -------
+    np.ndarray
+        Covariance matrix (cartesian J2000 SSB, in m and m/s)
+    """
+    # Compute Jacobian d(cart_elems)/d(jpl_elems) with central differences
+    # (forward differences are too inaccurate for tp, which is a large number in JD)
+    jacobian = []
+
+    for i in range(6):
+        # Perturb original cometary elements (fall back to absolute step for elements close to zero, e.g. angles)
+        h = 1e-7 * max(abs(cometary_elements[i]), 1.0)  # Finite-difference step size
+        cometary_elements_plus = np.array(cometary_elements, dtype=float)
+        cometary_elements_min = np.array(cometary_elements, dtype=float)
+        cometary_elements_plus[i] += h  # f(x+h)
+        cometary_elements_min[i] -= h  # f(x-h)
+
+        # Get Cartesian states from cometary elements
+        cartesian_state_plus = state_cometary_to_cart(cometary_elements_plus, epoch)
+        cartesian_state_min = state_cometary_to_cart(cometary_elements_min, epoch)
+        partial = (cartesian_state_plus - cartesian_state_min) / (2 * h)
+
+        jacobian.append(partial)
+
+    jacobian = np.column_stack(jacobian)
+
+    # Compute new covariance as C_B = J C_A J^T
+    covariance_cartesian = jacobian @ covariance @ jacobian.T
+
+    return covariance_cartesian
 
 def interpolate_state_history(state_history:np.ndarray | dict,
                               epochs_output: list | np.ndarray,
