@@ -4,8 +4,10 @@ from analysis.utils import gaia_table
 import numpy as np
 from analysis.runner import EstimationJob, run_jobs
 from postprocessing.helpers import normalize_residuals, state_cart_to_kepler, covariance_cart_to_kepler, \
-    state_cart_to_cometary, covariance_cart_to_cometary, state_cometary_to_cart, RAD2MAS
-from simulations import EstimationInputs, EstimationConfig, EstimationResults
+    state_cart_to_cometary, covariance_cart_to_cometary, state_cometary_to_cart, RAD2MAS, \
+    interpolate_state_history_arrays, get_position_diff_for_plots, epochs_to_years, covariance_cometary_to_cart
+from simulations import EstimationInputs, EstimationConfig, EstimationResults, DynamicsConfig, RelativisticDynamics, \
+    SmallBodyPerturbations, PhotocenterModel, LightDeflection, LightTimeCorrectionType, LightTimeCorrectionBodies
 from pathlib import Path
 import matplotlib.pyplot as plt
 import seaborn as sns
@@ -13,11 +15,12 @@ from scipy.stats import norm
 from dataclasses import replace
 from tudatpy.interface import spice
 from data.gaia import get_state_from_gaia_archive, get_state_covariance_from_gaia_archive
-from scipy.stats import chi, chi2
+from simulations import Estimation
 import pandas as pd
 from tudatpy.astro.time_representation import modified_julian_day_to_julian_day, seconds_since_epoch_to_julian_day
 from data.jpl import get_jpl_sbdb_covariance
 import time
+from validation.utils import read_jpl_table
 
 FIG_SAVE_DIR = Path.cwd() / 'output' / 'figures' / 'vv'
 FIG_SAVE_DIR.mkdir(parents=True, exist_ok=True)
@@ -103,6 +106,34 @@ def create_jobs_vv(sample: list,
         )
     return jobs
 
+def estimate_5309() -> None:
+    """Estimate asteroid 5309 with the worse models"""
+    epoch, state_gaia = get_state_from_gaia_archive(5309, GAIA_ARCHIVE, 'SSB')
+    config = EstimationConfig(
+        dynamics=DynamicsConfig(
+            relativistic_eom=RelativisticDynamics.SCHWARZSCHILD,
+            small_body_perturbations=SmallBodyPerturbations.NONE,
+
+        ),
+        photocenter_model=PhotocenterModel.NONE,
+        light_bending_bodies=LightDeflection.SUN_ONLY,
+        light_time_correction_type=LightTimeCorrectionType.EUCLIDIAN,
+        estimation_epoch=epoch,
+    )
+    inputs = EstimationInputs.load_defaults(5309)
+    e = Estimation(config, inputs)
+    results = e.run_estimation()
+
+    # Compute new Mahalanobis distance
+    state = results.estimated_parameters
+    _, covariance_gaia = get_state_covariance_from_gaia_archive(5309, GAIA_ARCHIVE)
+
+    mahalanobis = np.sqrt(
+        (state - state_gaia) @ np.linalg.inv(covariance_gaia) @ (state - state_gaia)
+    )
+    print(f'New Mahalanobis {mahalanobis}')
+    print(f'New position difference {np.linalg.norm((state - state_gaia)[:3])}')
+
 
 def collect_results(results_dir: Path) -> dict:
     """Collect V/V estimation results in a dict keyed by MPC"""
@@ -156,7 +187,7 @@ def plot_residuals(results_batch: dict,
 
     data_to_plot = pd.DataFrame(data_to_plot)
 
-    fig, axes = plt.subplots(2,2, constrained_layout=True, figsize=(6,5))
+    fig, axes = plt.subplots(2,2, constrained_layout=True, figsize=(6,4))
     components = ('r_al', 'r_ac', 'rn_al', 'rn_ac')
     labels = (r'$\Delta AL$ (mas)', r'$\Delta AC$ (mas)', r'$\Delta AL / \sigma_{AL}$', r'$\Delta AC / \sigma_{AC}$')
 
@@ -177,12 +208,19 @@ def plot_residuals(results_batch: dict,
 
     fig.savefig(FIG_SAVE_DIR / save_as, bbox_inches='tight', dpi=300)
 
-def compute_distance_sbdb(results_batch: dict,) -> pd.DataFrame:
-    """Compute distances between fits and SBDB"""
+def position_uncertainty(cartesian_covariance):
+    """Compute position uncertainty from Cartesian covariance matrix"""
+    return np.linalg.norm(np.sqrt(np.diag(cartesian_covariance)[:3]))
+
+
+def compute_difference_wrt_sbdb(results_batch: dict, ):
+    """Compute difference of orbit fits and covariance to JPL SBDB"""
     with open(SBDB_DIR, 'rb') as f:
         sbdb_propagations = pickle.load(f)
 
-    data = []
+    distances = []
+    sigmas = []
+
     for mpc, results in results_batch.items():
         # Retrieve fit parameters
         epoch = results.metadata['estimation_epoch']
@@ -191,11 +229,12 @@ def compute_distance_sbdb(results_batch: dict,) -> pd.DataFrame:
         state_fit = state_cart_to_cometary(cartesian_state,epoch)
         covariance_fit = covariance_cart_to_cometary(cartesian_covariance, cartesian_state, epoch)
 
-        # Retrieve SBDB fit
+        # Retrieve SBDB fit (already in standard cometary elements)
         assert sbdb_propagations[mpc][0] == epoch
         state_sbdb = sbdb_propagations[mpc][1]
         cartesian_state_sbdb = state_cometary_to_cart(state_sbdb, epoch)
         covariance_sbdb = sbdb_propagations[mpc][2]
+        cartesian_covariance_sbdb = covariance_cometary_to_cart(covariance_sbdb, state_sbdb, epoch)
 
         # Compute offset
         state_diff = state_fit - state_sbdb
@@ -203,20 +242,33 @@ def compute_distance_sbdb(results_batch: dict,) -> pd.DataFrame:
         mahalanobis_fit = np.sqrt(state_diff @ np.linalg.inv(covariance_fit) @ state_diff.T)
         position_diff = np.linalg.norm((cartesian_state - cartesian_state_sbdb)[:3])
 
-        data.append(
+        # Compute position sigmas
+        sigma_sbdb = position_uncertainty(cartesian_covariance_sbdb)
+        sigma_fit = position_uncertainty(cartesian_covariance)
+        sigma_ratio = sigma_sbdb / sigma_fit
+        distances.append(
             {
                 'MPC': mpc,
                 r'$D_{SBDB}$': f'{mahalanobis_sbdb:.2f} ({mahalanobis_fit:.2f})',
                 r'$\Delta \mathbf{r}_{SBDB}$ (m)': position_diff,
             }
         )
+        sigmas.append(
+            {
+                'MPC': mpc,
+                r'$\sigma_{r,SBDB}$ (m)':sigma_sbdb,
+                r'$\sigma_{r,SBDB}/\sigma_{r,fit}$': sigma_ratio
+            }
+        )
 
-    return pd.DataFrame(data)
+    return pd.DataFrame(distances), pd.DataFrame(sigmas)
 
 
-def compute_distance_gaia(results_batch: dict, ) -> pd.DataFrame:
+def compute_distance_gaia(results_batch: dict, ):
     """Compute distances between fits and SBDB"""
-    data = []
+    distances = []
+    sigmas = []
+
     for mpc, results in results_batch.items():
         # Retrieve fit parameters
         epoch = results.metadata['estimation_epoch']
@@ -234,17 +286,30 @@ def compute_distance_gaia(results_batch: dict, ) -> pd.DataFrame:
         mahalanobis_fit = np.sqrt(state_diff @ np.linalg.inv(covariance_fit) @ state_diff.T)
         position_diff = np.linalg.norm(state_diff[:3])
 
-        data.append(
+        # Compute sigmas
+        sigma_gaia = position_uncertainty(covariance_gaia)
+        sigma_fit = position_uncertainty(covariance_fit)
+        sigma_ratio = sigma_gaia / sigma_fit
+
+        distances.append(
             {
                 'MPC': mpc,
                 r'$D_{Gaia}$': f'{mahalanobis_gaia:.2f} ({mahalanobis_fit:.2f})',
                 r'$\Delta \mathbf{r}_{Gaia}$ (m)': position_diff,
             }
         )
+        sigmas.append(
+            {
+                'MPC': mpc,
+                r'$\sigma_{r,Gaia}$ (m)': sigma_gaia,
+                r'$\sigma_{r,Gaia}/\sigma_{r,fit}$': sigma_ratio
+            }
+        )
 
-    return pd.DataFrame(data)
+    return pd.DataFrame(distances), pd.DataFrame(sigmas)
 
-def compute_distance_grss(results_batch: dict,) -> pd.DataFrame:
+
+def compute_distance_grss(results_batch: dict,) :
     """Compute distances to GRSS solution"""
     # Load GRSS propagations into a dict
     grss_results = {}
@@ -255,7 +320,9 @@ def compute_distance_grss(results_batch: dict,) -> pd.DataFrame:
         mpc_number = int(name.removesuffix('.npz'))
         grss_results[mpc_number] = np.load(dir)
 
-    data = []
+    distances = []
+    sigmas = []
+
     for mpc, results in results_batch.items():
         # Retrieve fit parameters
         epoch = results.metadata['estimation_epoch']
@@ -271,11 +338,12 @@ def compute_distance_grss(results_batch: dict,) -> pd.DataFrame:
         state_grss = grss_results[mpc]['state'][:6]
         covariance_grss = grss_results[mpc]['covariance'][:6, :6]
 
-        # MJD -> JD and Rad -> DEG
+        # Convert Cometary element units to standard MJD -> JD and Rad -> DEG
         state_grss[2] = modified_julian_day_to_julian_day(state_grss[2])
         state_grss[3:6] = np.rad2deg(state_grss[3:6])
         scaling_matrix = np.diag((1, 1, 1, 180 / np.pi, 180 / np.pi, 180 / np.pi))
         covariance_grss = scaling_matrix @ covariance_grss @ scaling_matrix.T
+        cartesian_covariance_grss = covariance_cometary_to_cart(covariance_grss, state_grss, epoch)
 
         # Compute difference
         state_diff = state_fit - state_grss
@@ -284,33 +352,103 @@ def compute_distance_grss(results_batch: dict,) -> pd.DataFrame:
         cartesian_state_grss = state_cometary_to_cart(state_grss, epoch)
         position_diff = np.linalg.norm((cartesian_state_grss - cartesian_state)[:3])
 
-        data.append(
+        # Compute sigmas
+        sigma_grss = position_uncertainty(cartesian_covariance_grss)
+        sigma_fit = position_uncertainty(cartesian_covariance)
+        sigma_ratio = sigma_grss / sigma_fit
+
+        distances.append(
             {
                 'MPC': mpc,
                 r'$D_{GRSS}$': f'{mahalanobis_grss:.2f} ({mahalanobis_fit:.2f})',
                 r'$\Delta \mathbf{r}_{GRSS}$ (m)': position_diff,
             }
         )
+        sigmas.append(
+            {
+                'MPC': mpc,
+                r'$\sigma_{r,GRSS}$ (m)': sigma_grss,
+                r'$\sigma_{r,GRSS} / \sigma_{r,fit}$': sigma_ratio,
+            }
+        )
 
 
-    return pd.DataFrame(data)
+    return pd.DataFrame(distances), pd.DataFrame(sigmas)
 
+
+def plot_difference_over_time_wrt_horizons(results_batch: dict, save_as: str = '5309_wrt_horizons.pdf') -> None:
+    """Plot position difference of asteroid 5309 over time wrt Horizons orbit"""
+    # Load estimation
+    fitted_results = results_batch[5309]
+    state_history = fitted_results.state_history
+    epochs = state_history[:,0]
+
+    # Load JPL results
+    jpl_result = read_jpl_table('validation/jpl_ephemeris_tables/5309.csv')
+    state_history_jpl = jpl_result[['JDTDB','X','Y','Z','VX','VY','VZ']].to_numpy()
+    state_history_jpl = interpolate_state_history_arrays(
+        state_history_jpl,
+        epochs_output=epochs,
+    )
+    rtn_sigma_jpl = jpl_result[['JDTDB','R_s','T_s','N_s']].to_numpy()
+
+    # compute difference
+    position_diff = get_position_diff_for_plots(
+        state_history, state_history_jpl
+    )
+
+    g = sns.relplot(
+        position_diff,
+        x='epochs',
+        y='diff',
+        row='component',
+        kind='line',
+        height=2,
+        aspect=3,
+        facet_kws=dict(sharey=False),
+        legend=False
+    )
+    sigma_level = 3
+    for i, ax in enumerate(g.axes.flat, start=1):
+        ax.fill_between(
+            epochs_to_years(rtn_sigma_jpl[:,0]),
+            sigma_level * rtn_sigma_jpl[:,i],
+            -sigma_level * rtn_sigma_jpl[:,i],
+            alpha=.2,
+            label=str(sigma_level) + r'$\sigma_{JPL}$'
+        )
+        ax.set_xlim(min(epochs_to_years(epochs)),
+                    max(epochs_to_years(epochs)))
+        if i == 1:
+            ax.legend(loc='upper right')
+
+    g.set_axis_labels('Epoch (yr)',r'$\Delta r$ (m)')
+    g.set_titles(row_template='{row_name}')
+
+    g.savefig(FIG_SAVE_DIR/save_as, bbox_inches='tight', dpi=300)
 
 if __name__ == '__main__':
     # sample = sample_vv()
     # #_store_sbdb_cov(sample, Path('output/vv'))
     # jobs = create_jobs_vv(sample, 'Gaia')
     # run_jobs(jobs, Path('output/vv/gaia_epoch'))
-
-    results_gaia = collect_results(OUTPUT_DIR / 'gaia_epoch')
     results_sbdb = collect_results(OUTPUT_DIR / 'sbdb_epoch')
-    #plot_residuals(results_gaia)
-    #plt.show()
-    r1 = compute_distance_gaia(results_gaia)
-    r2 = compute_distance_sbdb(results_sbdb)
-    r3 = compute_distance_grss(results_sbdb)
-    table = pd.merge(r1, r2, on='MPC')
-    table = pd.merge(table, r3, on='MPC')
+    # plot_difference_over_time_wrt_horizons(results_sbdb)
+    # plt.show()
+    # estimate_5309()
+    results_gaia = collect_results(OUTPUT_DIR / 'gaia_epoch')
+
+    # plot_residuals(results_gaia)
+    # plt.show()
+    d1, s1 = compute_distance_gaia(results_gaia)
+    d2, s2 = compute_difference_wrt_sbdb(results_sbdb)
+    d3, s3 = compute_distance_grss(results_sbdb)
+    table_distances = pd.merge(d1, d2, on='MPC')
+    table_distances = pd.merge(table_distances, d3, on='MPC')
+    table_sigmas = pd.merge(s1, s2, on='MPC')
+    table_sigmas = pd.merge(table_sigmas, s3, on='MPC')
     print_options = dict(bold_rows=True, index=False, float_format='%.2f', column_format='lrrrrrr')
-    print(table.to_latex(**print_options))
+
+    print(table_distances.to_latex(**print_options))
+    print(table_sigmas.to_latex(**print_options))
 
