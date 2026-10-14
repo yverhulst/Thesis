@@ -110,10 +110,10 @@ class GaiaEphemerisOrigin(Enum):
 class DynamicsConfig:
     """Configurations for dynamics (propagation/estimation)"""
     # Model choices
-    relativistic_eom: RelativisticDynamics = RelativisticDynamics.EIH
+    relativistic_eom: RelativisticDynamics = RelativisticDynamics.SCHWARZSCHILD
     small_body_perturbations: SmallBodyPerturbations = SmallBodyPerturbations.MOST_MASSIVE_16
     small_body_ephemeris_type: SmallBodyEphemerisType = SmallBodyEphemerisType.INTERPOLATED_SPICE
-    sun_j2: bool = False # only possible without EIH
+    sun_j2: bool = True # only possible without EIH
 
     # Integrator
     integrator: Integrator = field(default_factory=default_integrator)
