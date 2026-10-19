@@ -16,8 +16,7 @@ class EstimatorWithOutlierRejection:
                  iterations: int = 30,
                  starting_tolerance: float = 1e-8,
                  consider_covariance: np.ndarray = np.zeros((0, 0)),
-                 consider_covariance_deviations: np.ndarray = np.zeros(0),
-                 reject_outliers: bool = True,):
+                 consider_covariance_deviations: np.ndarray = np.zeros(0),):
         """
         Object acting as the estimator, performing outlier rejecting internally according to Carpino (2003)
 
@@ -30,7 +29,6 @@ class EstimatorWithOutlierRejection:
             iterations (int): Maximum number of iterations to perform
             starting_tolerance (float): Starting tolerance convergence checker
             consider_covariance (np.ndarray): Covariance of consider parameters (0x0 if none)
-            reject_outliers (bool): If false, all observations are kept in the fit
         """
         # Input validation
         if chi2_rec > chi2_rej:
@@ -48,7 +46,6 @@ class EstimatorWithOutlierRejection:
         self.measurement_covariance = measurement_covariance_matrix
         self.consider_covariance = consider_covariance
         self.consider_covariance_deviations = consider_covariance_deviations
-        self.reject_outliers = reject_outliers
 
         # Set observation acceptance flags (all true initially)
         number_of_obs = len(self.observation_collection.get_concatenated_observation_times())
@@ -257,9 +254,6 @@ class EstimatorWithOutlierRejection:
             # Loosen tolerance at 1/3 and 2/3 of iterations
             if iter == int(self.max_iterations / 3) or iter == int(2 * self.max_iterations / 3):
                 self.tolerance *= 10
-
-            if not self.reject_outliers:
-                continue
 
             # Calculate chi^2 values
             chi2_array = self._get_chi2_values(

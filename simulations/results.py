@@ -19,6 +19,9 @@ class EstimationResults:
     # Residuals as [t, dAL, dAC]
     residuals_al_ac: np.ndarray
 
+    # Residuals as [t, dAL/sig_AL, dAC/sig_AC], normalized by the observation covariance used in the fit
+    residuals_al_ac_normalized: np.ndarray
+
     # State history as [t, x, y, z, vx, vy, vz]
     state_history: np.ndarray
 
@@ -55,6 +58,7 @@ class EstimationResults:
             dir_to_save / 'numerical.npz',
             residuals_ra_dec = self.residuals_ra_dec,
             residuals_al_ac = self.residuals_al_ac,
+            residuals_al_ac_normalized = self.residuals_al_ac_normalized,
             parameter_covariance = self.parameter_covariance,
             estimated_parameters = self.estimated_parameters,
             outlier_rejection_flags = self.outlier_rejection_flags,
@@ -92,6 +96,7 @@ class EstimationResults:
             metadata = json.loads((dir_to_load / 'metadata.json').read_text()),
             residuals_ra_dec = numerical_results['residuals_ra_dec'],
             residuals_al_ac = numerical_results['residuals_al_ac'],
+            residuals_al_ac_normalized = try_loading(numerical_results, 'residuals_al_ac_normalized'),
             parameter_covariance = numerical_results['parameter_covariance'],
             estimated_parameters = numerical_results['estimated_parameters'],
             outlier_rejection_flags = numerical_results['outlier_rejection_flags'],
