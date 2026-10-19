@@ -4,12 +4,67 @@ from tudatpy.estimation.estimation_analysis import EstimationOutput
 import pandas as pd
 from scipy.linalg import block_diag
 from dataclasses import dataclass, asdict
-from postprocessing.helpers import residuals_radec_to_alac, rms, RAD2MAS
+from postprocessing.helpers import residuals_radec_to_alac, rms, RAD2MAS, radec_to_alac, get_alac_uncertainties
 from simulations.outlier_rejection import EstimatorWithOutlierRejection
 from simulations.config import EstimationConfig
 from simulations.inputs import EstimationInputs
 from simulations.results import EstimationResults
 from simulations.setup import EstimationSetup
+
+
+def reweight_observation_covariance(covariance: np.ndarray,
+                                    astrometry_table: pd.DataFrame,
+                                    residuals_al_ac: np.ndarray,
+                                    distances: np.ndarray,
+                                    number_of_parameters: int,
+                                    number_of_groups: int) -> tuple[np.ndarray, np.ndarray]:
+    """Rescale the along- and across-scan uncertainties of each distance group by its K factor (Vavilov et al. 2026).
+
+    Parameters
+    ----------
+    covariance : np.ndarray
+        2Nx2N RA/DEC observation covariance matrix
+    astrometry_table : pd.DataFrame
+        Observations in the same order as the covariance matrix
+    residuals_al_ac : np.ndarray
+        Nx3 array of [t, dAL, dAC] residuals of a fit without outlier rejection
+    distances : np.ndarray
+        Distance between asteroid and Gaia for each observation
+    number_of_parameters : int
+        Number of estimated parameters
+    number_of_groups : int
+        Number of equally sized groups, made by sorting the observations by distance
+
+    Returns
+    -------
+    np.ndarray
+        Reweighted 2Nx2N RA/DEC observation covariance matrix
+    np.ndarray
+        K factors as [K_AL, K_AC] for each group, from closest to farthest group
+    """
+    if len(distances) // number_of_groups <= number_of_parameters:
+        raise ValueError('Too few observations per reweighting group')
+
+    normalized_residuals = residuals_al_ac[:, 1:] / get_alac_uncertainties(astrometry_table)[:, :2]
+
+    # K factors of each group, separately for AL and AC
+    k_factors = []
+    k_factors_per_observation = np.ones((len(distances), 2))
+    for group_indices in np.array_split(np.argsort(distances), number_of_groups):
+        k_group = np.sqrt(
+            np.sum(normalized_residuals[group_indices] ** 2, axis=0) / (len(group_indices) - number_of_parameters)
+        )
+        k_factors.append(k_group)
+        k_factors_per_observation[group_indices] = k_group
+
+    # Scale AL/AC errors by T = J^-1 diag(K_AL, K_AC) J, with J the RA/DEC to AL/AC jacobian
+    jacobians = [radec_to_alac(psa, dec) for psa, dec in astrometry_table[['position_angle_scan', 'dec']].to_numpy()]
+    scaling_matrix = block_diag(
+        *[np.linalg.inv(jac) @ np.diag(k) @ jac for jac, k in zip(jacobians, k_factors_per_observation)]
+    )
+
+    return scaling_matrix @ covariance @ scaling_matrix.T, np.array(k_factors)
+
 
 class Estimation:
 
@@ -98,16 +153,50 @@ class Estimation:
             propagator_settings=propagator_settings,
             integrate_on_creation=False
         )
-        estimator = EstimatorWithOutlierRejection(
+        estimator_settings = dict(
             tudat_estimator = tudat_estimator,
             observation_collection=observation_collection,
-            measurement_covariance_matrix=observation_covariance,
             chi2_rej=self.config.chi2_rejection,
             chi2_rec=self.config.chi2_recovery,
             iterations=self.config.maximum_iterations,
             starting_tolerance = self.config.outlier_rejection_start_tol,
             consider_covariance=consider_covariance,
             consider_covariance_deviations=consider_deviations,
+        )
+
+        # Reweight observations using the residuals of a fit without outlier rejection
+        reweighting_factors = np.array(())
+        if self.config.observation_reweighting:
+            print_('Starting estimation without outlier rejection for reweighting...\n')
+            first_estimator = EstimatorWithOutlierRejection(
+                measurement_covariance_matrix=observation_covariance, reject_outliers=False, **estimator_settings
+            )
+            first_pod_output = first_estimator.perform_estimation()
+
+            if not first_estimator.converged and raise_on_non_converged_estimation:
+                raise RuntimeError(f'Estimation for reweighting could not converge for {self.inputs.mpc_number}')
+
+            astrometry_table = astrometry.table
+            epochs = astrometry_table.epoch.to_numpy()
+            residuals = np.column_stack((epochs, first_pod_output.residual_history[:, 0].reshape(-1, 2)))
+            distances = np.array([
+                np.linalg.norm(bodies.get(str(mpc_number)).state_in_base_frame_from_ephemeris(t)[:3]
+                               - bodies.get('Gaia').state_in_base_frame_from_ephemeris(t)[:3])
+                for t in epochs
+            ])
+
+            observation_covariance, reweighting_factors = reweight_observation_covariance(
+                covariance=observation_covariance,
+                astrometry_table=astrometry_table,
+                residuals_al_ac=residuals_radec_to_alac(residuals, astrometry_table),
+                distances=distances,
+                number_of_parameters=len(first_pod_output.parameter_history[:, 0]),
+                number_of_groups=self.config.reweighting_groups,
+            )
+            print_(f'\nReweighting factors [K_AL, K_AC] per group (closest first):\n{reweighting_factors}\n')
+
+        estimator = EstimatorWithOutlierRejection(
+            measurement_covariance_matrix=observation_covariance, **estimator_settings
         )
         print_('Starting estimation...\n')
         pod_output = estimator.perform_estimation()
@@ -135,6 +224,7 @@ class Estimation:
             estimator=estimator,
             astrometry_table=astrometry.table,
             propagated_covariance=covariance_matrix_at_state_times,
+            reweighting_factors=reweighting_factors,
         )
 
         return estimation_results
@@ -144,7 +234,8 @@ class Estimation:
                           pod_output: EstimationOutput,
                           estimator: EstimatorWithOutlierRejection,
                           astrometry_table: pd.DataFrame,
-                          propagated_covariance: np.ndarray,) -> EstimationResults:
+                          propagated_covariance: np.ndarray,
+                          reweighting_factors: np.ndarray,) -> EstimationResults:
         """Generate EstimationResults object"""
         # Post-fit residuals
         residuals = pod_output.residual_history[:, 0]  # is 2N x 1 since iterations are handled externally
@@ -193,6 +284,7 @@ class Estimation:
             'asteroid_semi_axes': self.inputs.semi_axes,
             'consider_covariance': self.config.consider_covariance,
             'number_of_consider_parameters': len(estimator.consider_covariance),
+            'reweighting_factors': reweighting_factors.tolist(), # [K_AL, K_AC] per distance group (empty if off)
         }
 
         return EstimationResults(

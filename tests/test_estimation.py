@@ -2,10 +2,13 @@
 import pytest
 from simulations.outlier_rejection import EstimatorWithOutlierRejection
 import numpy as np
-from simulations.estimation import Estimation
+import pandas as pd
+from scipy.linalg import block_diag
+from simulations.estimation import Estimation, reweight_observation_covariance
 from simulations.config import EstimationConfig
 from validation.utils import get_jpl_sbdb_covariance, cartesian_to_cometary_elements, covariance_cartesian_to_cometary,MU_SUN
-from postprocessing.helpers import interpolate_state_history_arrays, translate_state_history
+from postprocessing.helpers import (interpolate_state_history_arrays, translate_state_history, radec_to_alac,
+                                    get_alac_uncertainties)
 from tudatpy.astro.time_representation import modified_julian_day_to_julian_day
 
 def test_weight_matrix_properties():
@@ -214,6 +217,57 @@ def test_convergence_checker_no_convergence():
         cost_function_val
     )
     assert not converged
+
+
+def test_reweight_observation_covariance():
+    """Test K factors of each distance group, and that AL/AC (co)variances are scaled by them"""
+    rng = np.random.default_rng(0)
+    number_of_obs, number_of_groups, number_of_parameters = 40, 4, 6
+    group_size = number_of_obs // number_of_groups
+
+    # Made-up observations
+    table = pd.DataFrame({
+        'epoch': np.arange(number_of_obs, dtype=float),
+        'dec': rng.uniform(-1, 1, number_of_obs),
+        'position_angle_scan': rng.uniform(-np.pi, np.pi, number_of_obs),
+        'ra_error_random': rng.uniform(1, 2, number_of_obs) * 1e-9,
+        'dec_error_random': rng.uniform(1, 2, number_of_obs) * 1e-9,
+        'ra_dec_correlation_random': rng.uniform(-0.5, 0.5, number_of_obs),
+        'ra_error_systematic': np.full(number_of_obs, 1e-10),
+        'dec_error_systematic': np.full(number_of_obs, 1e-10),
+        'ra_dec_correlation_systematic': np.zeros(number_of_obs),
+    })
+    to_cov = lambda ra, dec, corr: np.array([[ra**2, ra*dec*corr], [ra*dec*corr, dec**2]])
+    covariance = block_diag(*[
+        to_cov(row.ra_error_random, row.dec_error_random, row.ra_dec_correlation_random)
+        + to_cov(row.ra_error_systematic, row.dec_error_systematic, row.ra_dec_correlation_systematic)
+        for row in table.itertuples()
+    ])
+
+    # Distances are shuffled 0..N-1, so the group of an observation is distance // group_size
+    distances = rng.permutation(number_of_obs)
+    groups = distances // group_size
+
+    # Residuals of (1 + group) sigma in AL and (2 + group) sigma in AC
+    scale = np.column_stack((1 + groups, 2 + groups)) * (-1) ** np.arange(number_of_obs)[:, None]
+    residuals_al_ac = np.column_stack((table.epoch, scale * get_alac_uncertainties(table)[:, :2]))
+
+    new_covariance, k_factors = reweight_observation_covariance(
+        covariance, table, residuals_al_ac, distances, number_of_parameters, number_of_groups
+    )
+
+    expected_k = (np.column_stack((1 + np.arange(number_of_groups), 2 + np.arange(number_of_groups)))
+                  * np.sqrt(group_size / (group_size - number_of_parameters)))
+    np.testing.assert_allclose(k_factors, expected_k, rtol=1e-10, atol=0)
+
+    # In AL/AC frame: var_AL scaled by K_AL^2, var_AC by K_AC^2 and covariance by K_AL*K_AC
+    for i, row in enumerate(table.itertuples()):
+        jacobian = radec_to_alac(row.position_angle_scan, row.dec)
+        block = np.s_[2 * i:2 * i + 2, 2 * i:2 * i + 2]
+        cov_alac_original = jacobian @ covariance[block] @ jacobian.T
+        cov_alac_reweighted = jacobian @ new_covariance[block] @ jacobian.T
+        k = expected_k[groups[i]]
+        np.testing.assert_allclose(cov_alac_reweighted, np.outer(k, k) * cov_alac_original, rtol=1e-8, atol=0)
 
 
 @pytest.fixture(params=[321,456,779,945,3557,12104], scope='module')

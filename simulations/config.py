@@ -156,6 +156,10 @@ class EstimationConfig:
     outlier_rejection_start_tol: float = 1e-8
     maximum_iterations: int = 45
 
+    # Observation reweighting
+    observation_reweighting: bool = False # Reweight AL/AC per distance group with K factors (Vavilov et al. 2026)
+    reweighting_groups: int = 4 # Number of equally sized groups by asteroid-Gaia distance
+
     # Consider parameters
     consider_covariance: bool = False # Consider perturber masses (covariance provided in EstimationInputs)
 
@@ -180,6 +184,7 @@ class EstimationConfig:
             self.propagation_start < self.observation_start,
             self.propagation_end > self.observation_end,
             self.propagation_start < self.estimation_epoch < self.propagation_end,
+            self.reweighting_groups >= 1,
         )
         if not all(input_validation):
             raise ValueError('Input error EstimationConfig')
