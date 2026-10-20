@@ -50,9 +50,10 @@ def _run_job(job: EstimationJob) -> bool:
     return success
 
 
-def run_jobs(jobs: list[EstimationJob], output_dir: Path):
+def run_jobs(jobs: list[EstimationJob], output_dir: Path, number_of_processes: int = 10):
     """Run the jobs over a pool of workers and save each result under output_dir"""
     assert output_dir != Path.cwd()
+    assert number_of_processes <= multiprocessing.cpu_count()
     output_dir.mkdir(parents=True, exist_ok=False)
 
     number_of_jobs = len(jobs)
@@ -62,7 +63,7 @@ def run_jobs(jobs: list[EstimationJob], output_dir: Path):
     print('Starting multiprocessing')
     start_time = time.time()
     context = multiprocessing.get_context('spawn')
-    with context.Pool(processes=multiprocessing.cpu_count() - 2,
+    with context.Pool(processes=number_of_processes,
                       initializer=setup_workers,
                       initargs=(output_dir,)) as pool:
 
