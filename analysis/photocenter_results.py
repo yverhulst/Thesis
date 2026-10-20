@@ -13,9 +13,10 @@ from simulations import EstimationResults, PhotocenterModel
 import matplotlib as mpl
 import seaborn as sns
 import pandas as pd
-from scipy.stats import norm
+from scipy.stats import binned_statistic, norm
 from tudatpy.astro.time_representation import DateTime
 from tudatpy.interface import spice
+
 
 OUTPUT_DIR = Path.cwd() / 'output' / 'photocenter'
 sns.set_theme(context='paper', style='darkgrid')
@@ -27,7 +28,50 @@ model_comparisons = {
     'Spherical | None': ('none', 'spherical'),
     'Ellipsoidal | Spherical' : ('spherical', 'ellipsoidal'),}
 palette = sns.color_palette('viridis_r', as_cmap=True)
+palette2 = sns.color_palette('rocket_r', as_cmap=True)
 diameter_group_order = ['0-25 KM', '25-50 KM', '50-75 KM', '75-100 KM', '100+ KM']
+
+def get_apparent_sizes(results: EstimationResults) -> np.ndarray:
+    """Compute apparent size in mas at observation times"""
+    table = results.astrometry_table
+    gaia_state_history = table[['x_gaia','y_gaia','z_gaia']].to_numpy()
+    obs_epochs = table['epoch'].to_numpy()
+    state_history = results.state_history
+    diameter = results.metadata['asteroid_diameter'] # meter
+
+    # Interpolate
+    state_history = interpolate_state_history_arrays(state_history, obs_epochs)[:,1:4] # keep position only
+
+    distance = [np.linalg.norm(state_gaia - state_ast) for state_gaia, state_ast in
+                zip(gaia_state_history, state_history)]
+    apparent_size = [RAD2MAS * (diameter / d) for d in distance]
+    return np.array(apparent_size)
+
+def get_solar_phase_angle(results: EstimationResults) -> np.ndarray:
+    """Recover solar phase angle (approximate)"""
+    table = results.astrometry_table
+    gaia_state_history = table[['x_gaia','y_gaia','z_gaia']].to_numpy()
+    gaia_epochs = table['epoch'].to_numpy()
+    sun_state_history = np.zeros_like(gaia_state_history) # Approximates sun to be at SSB
+    state_history = results.state_history
+
+    # Interpolate
+    state_history = interpolate_state_history_arrays(state_history, gaia_epochs)[:,1:4] # Keep position only
+
+    phase_angles = []
+    unit = lambda vec: vec / np.linalg.norm(vec)
+    for state_sun, state_gaia, state_ast in zip(
+        sun_state_history, gaia_state_history, state_history
+    ):
+        # Unit vectors
+        state_sun_wrt_asteroid = unit(state_sun - state_ast)
+        state_gaia_wrt_asteroid = unit(state_gaia - state_ast)
+        phase_angles.append(
+            np.arccos(np.dot(state_sun_wrt_asteroid, state_gaia_wrt_asteroid))
+        )
+
+    return np.rad2deg(np.array(phase_angles))
+
 
 
 def get_axial_ratio(results: EstimationResults) -> float:
@@ -88,12 +132,24 @@ def plot_sample(results_batch: dict,
 
 
 def plot_photocenter_offset_magnitudes(results_batch: dict,
-                                       relative_plot_save_as: str = 'correction_magnitudes_relative.pdf',
-                                       comparison_plot_save_as: str = 'correction_magnitudes_comparison.pdf'):
-    """This function plots firstly the relative correction magnitude (along-scan components only, RMS) between
-    the spherical and ellipsoidal approximations of the photocenter model. It also plots the sizes of the corrections
-    normalized by the observation uncertainty"""
+                                       save_as1: str = 'photocenter_spherical_corrections.pdf',
+                                       save_as2: str = 'photocenter_ellipsoidal_correction_mean.pdf',
+                                       save_as3: str = 'photocenter_ellipsoidal_correction_std.pdf',):
+    """Plot per-observation photocenter correction against apparent size, for spherical and ellipsoidal"""
     points_to_plot = []
+
+    def get_al_ac_photocenter_corrections(results: EstimationResults) -> np.ndarray:
+        """Get along and across-scan corrections from the RA/DEC corrections"""
+        astrometry_table = results.astrometry_table
+        ra_dec_corrections = astrometry_table[['photocenter_corr_ra', 'photocenter_corr_dec']].to_numpy()
+
+        # Rotate corrections to AL/AC
+        rotation_matrices = [radec_to_alac(pa, dec)
+                             for pa, dec in zip(astrometry_table['position_angle_scan'], astrometry_table['dec'])]
+        al_ac_corr = np.array([mat @ radec_corr for mat, radec_corr in
+                               zip(rotation_matrices, ra_dec_corrections)])
+        return al_ac_corr
+
 
     for mpc_number, results_for_asteroid in results_batch.items():
 
@@ -101,100 +157,102 @@ def plot_photocenter_offset_magnitudes(results_batch: dict,
         axial_ratio = get_axial_ratio(results_for_asteroid['ellipsoidal']) # Same for every model
         diameter = load_diameter(mpc_number)
 
-        for model in PhotocenterModel:
+        results_sphere = results_for_asteroid['spherical']
+        results_ellipsoid = results_for_asteroid['ellipsoidal']
 
-            if model == PhotocenterModel.NONE:
-                continue # No photocenter information for this model
+        # Corrections as [dAL, dAC] in rad
+        corrections_sphere = get_al_ac_photocenter_corrections(results_sphere)
+        corrections_ellipsoid = get_al_ac_photocenter_corrections(results_ellipsoid)
 
-            # Retrieve corrections
-            results = results_for_asteroid[model.name.lower()]
-            astrometry_table = results.astrometry_table
-            ra_dec_corrections = astrometry_table[['photocenter_corr_ra', 'photocenter_corr_dec']].to_numpy()
+        # Spherical Photocenter corrections normalized by uncertainty of observations
+        # Trick to recover per-observation true uncertainty used in estimation:
+        al_ac_uncertainty = (results_sphere.residuals_al_ac/ results_sphere.residuals_al_ac_normalized)[:,1:]
+        corrections_sphere_normalized = (corrections_sphere / al_ac_uncertainty)[:,0] # AL-component
 
-            # Rotate corrections to AL/AC
-            rotation_matrices = [radec_to_alac(pa, dec)
-                        for pa, dec in zip(astrometry_table['position_angle_scan'],astrometry_table['dec'])]
-            al_ac_corr = np.array([mat @ radec_corr for mat, radec_corr in
-                       zip(rotation_matrices, ra_dec_corrections)])
+        # Difference in sphere and ellipsoid corrections
+        correction_diff = ((corrections_ellipsoid - corrections_sphere) / corrections_sphere)[:,0] # AL-component
+        correction_diff_mean = np.mean(correction_diff)
+        correction_diff_std = np.std(correction_diff)
 
-            # Retrieve observation uncertainties
-            alac_uncertainty = get_alac_uncertainties(astrometry_table)
+        # Apparent size
+        apparent_size = get_apparent_sizes(results_sphere) # Approx same for ellipsoid fit
 
-            # Get Along-scan correction divided by uncertainty, RMS
-            al_corr_norm = np.sqrt(
-                np.mean(
-                    np.square(
-                        al_ac_corr[:,0] / alac_uncertainty[:,0]
-                    )
-                )
-            )
-            al_corr = np.sqrt(
-                np.mean(
-                    np.square(al_ac_corr[:,0]) # unnormalized
-                )
-            )
+        # Solar phase angles
+        phase_angles = get_solar_phase_angle(results_sphere)
 
-            points_to_plot.append(
+        points_to_plot.append(
+            pd.DataFrame(
                 {
-                    'model': model.name.lower(),
+                    'apparent_size': apparent_size,
+                    'phase_angles': phase_angles,
+                    'correction_diff_mean': correction_diff_mean,
+                    'correction_diff_std': correction_diff_std,
+                    'corrections_sphere_normalized':abs( corrections_sphere_normalized),
+                    'diameter': diameter /1e3,
                     'axial_ratio': axial_ratio,
-                    'diameter': diameter / 1e3, # km
-                    'al_corr_norm': al_corr_norm,
-                    'al_corr': al_corr * RAD2MAS, # mas
                 }
             )
+        )
 
-    points_to_plot = pd.DataFrame(points_to_plot)
-    pivot = points_to_plot.pivot( # Make the different models columns in the pivot
-        index=['diameter', 'axial_ratio'],
-        columns='model',
-        values='al_corr',
-    ).reset_index()
-    pivot['corr_ratio'] = pivot['ellipsoidal'] / pivot['spherical']
 
-    fig, ax = plt.subplots(figsize=(4,2.5),constrained_layout=True)
-    norm = plt.Normalize(pivot["axial_ratio"].min(), 2.5) # Cut-off at 2 axial ratio
+    points_to_plot = pd.concat(points_to_plot)
+    norm = plt.Normalize(points_to_plot['phase_angles'].min(), points_to_plot['phase_angles'].max())
 
-    sns.scatterplot( # Plot comparing spherical and ellipsoid correction sizes
-        pivot,
-        x='diameter',
-        y='corr_ratio',
-        hue='axial_ratio',
-        palette=palette,
+    # Photocenter correction size, normalized by residuals
+    fig, ax = plt.subplots(constrained_layout=True,figsize=(4,2.5))
+    sns.scatterplot(
+        points_to_plot,
+        x='apparent_size',
+        y='corrections_sphere_normalized',
+        hue='phase_angles',
         hue_norm=norm,
+        palette=palette2,
         legend=False,
         ax=ax,
+        s=4,
+        alpha=.7,
+        rasterized=True,
     )
+    ax.set(xscale='log', yscale='log', xlabel='Apparent size (mas)', ylabel=r'|$\delta AL_{pc} / \sigma_{AL}$|')
     fig.colorbar(
         mpl.colorizer.ColorizingArtist(
             mpl.colorizer.Colorizer(
                 norm=norm,
-                cmap=palette,
+                cmap=palette2,
             )
         ),
-        ax=ax,
+        label='Phase angle',
         extend='max',
-        label=r'Axial ratio'
-    )
-    ax.set(xlabel='Equivalent diameter (km)', ylabel=r'RMS $\delta AL_{pc,ell}$ / RMS $\delta AL_{pc,sph}$')
-    ax.axhline(y=1, linestyle='--', color='red',  linewidth=1)
-    fig.savefig(FIG_SAVE_DIR/relative_plot_save_as,dpi=300, bbox_inches='tight')
-
-    # Plot showing normalized along-scan corrections (div by uncertainty), log-scale
-    fig, ax = plt.subplots(figsize=(4,2.5),constrained_layout=True)
-
-    sns.scatterplot(
-        points_to_plot[points_to_plot['model'] == 'spherical'],
-        x='diameter',
-        y='al_corr_norm',
         ax=ax,
     )
+    ax.axhline(y=1, color='red', linestyle='--')
+    enable_minor_grid(ax, 'both')
+    fig.savefig(FIG_SAVE_DIR/save_as1,dpi=300,bbox_inches='tight')
 
-    ax.set(xlabel='Equivalent diameter (km)', ylabel=r'RMS $\delta AL_{pc} / \sigma_{AL}$',yscale='log',xscale='log')
-    ax.axhline(y=1, linestyle='--', color='red',linewidth=1)
-    enable_minor_grid(ax)
+    # Ellipsoid vs spherical size
+    fig, ax = plt.subplots(constrained_layout=True,figsize=(4,3))
+    sns.scatterplot(
+        points_to_plot,
+        x='axial_ratio',
+        y='correction_diff_mean',
+        legend=False,
+        rasterized=True
+    )
 
-    fig.savefig(FIG_SAVE_DIR / comparison_plot_save_as,dpi=300, bbox_inches='tight')
+    ax.set(xlabel='Axial ratio', ylabel=r'Mean $(\delta AL_{pc,e} - \delta AL_{pc,s}) / \delta AL_{pc,s}$',)
+    fig.savefig(FIG_SAVE_DIR/save_as2,dpi=300,bbox_inches='tight')
+
+    fig,ax = plt.subplots(constrained_layout=True,figsize=(4,3))
+    sns.scatterplot(
+        points_to_plot,
+        x='axial_ratio',
+        y='correction_diff_std',
+        legend=False,
+        rasterized=True
+    )
+    ax.set(xlabel='Axial ratio', ylabel=r'Std $(\delta AL_{pc,e} - \delta AL_{pc,s}) / \delta AL_{pc,s}$',)
+    fig.savefig(FIG_SAVE_DIR/save_as3,dpi=300,bbox_inches='tight')
+
 
 
 def plot_residual_rms_change(results_batch: dict,
@@ -260,7 +318,7 @@ def plot_residual_rms_change(results_batch: dict,
         extend='max',
         ax=g.axes,
     )
-
+    g.set(xscale='log')
     g.set_axis_labels(
         'Diameter (km)', r'$RMS (\Delta AL/\sigma_{AL})_{better} / RMS (\Delta AL/\sigma_{AL})_{worse}$')
     g.set_titles(col_template="{col_name}")
@@ -410,78 +468,172 @@ def plot_residual_change_rms(results_batch: dict,
 
     g.savefig(FIG_SAVE_DIR/save_as, dpi=300, bbox_inches='tight')
 
-
-def plot_residual_hist(results_batch: dict,
-                       normalized_save_as: str = 'photocenter_residuals_hist_normalized.pdf',
-                       unnormalized_save_as: str = 'photocenter_residuals_hist_unnormalized.pdf'):
-    """Plot Histogram of residuals (spherical correction only, no outliers)"""
+def plot_residual_histogram(results_batch: dict,save_as: str = 'photocenter_residual_histogram.pdf'):
+    """Plots histogram of residuals colored by diameter groups (spherical version only)"""
     points_to_plot = []
 
     for mpc_number, results_for_asteroid in results_batch.items():
 
-        # Retrieve results for fit with spherical model only
+        diameter = load_diameter(mpc_number)
         diameter_group = gaia_table().loc[mpc_number, 'diameter_group']
-
         results = results_for_asteroid['spherical']
         outlier_flags = results.outlier_rejection_flags
-        norm_residuals = normalize_residuals(
-            results.residuals_al_ac, results.astrometry_table
-        )
-        residuals_al_norm = norm_residuals[outlier_flags,1] # Filter outliers, keep AL component
-        residuals_al = results.residuals_al_ac[outlier_flags,1]
+        residuals_al_norm = results.residuals_al_ac_normalized[
+            outlier_flags, 1]  # Filter outliers, keep AL component
+        residuals_al = results.residuals_al_ac[outlier_flags, 1]
 
         points_to_plot.append(
             pd.DataFrame(
                 {
                     'residuals_norm': residuals_al_norm,
-                    'residuals': residuals_al * RAD2MAS, # mas units
+                    'residuals': residuals_al * RAD2MAS,  # mas units
+                    'diameter': diameter / 1e3,
                     'diameter_group': diameter_group,
                 }
             )
         )
-
+    # Plot histogram of residuals (spherical only)
     points_to_plot = pd.concat(points_to_plot)
-
     fig, ax = plt.subplots(constrained_layout=True, figsize=(4,2.5))
     sns.histplot(
-        points_to_plot,
+        data=points_to_plot,
         x='residuals_norm',
-        element='step',
-        fill=False,
         hue='diameter_group',
-        hue_order = diameter_group_order,
-        ax=ax,
-        stat='density',
+        hue_order =diameter_group_order,
         common_norm=False,
+        fill=False,
+        stat='density',
+        element='step',
+        ax=ax,
     )
-    norm_x = np.linspace(-5, 5, 200)
-    norm_y = norm.pdf(norm_x, loc=0, scale=1)
-    ax.plot(
-        norm_x,
-        norm_y,
-        linestyle='dashed',
-        color='red',
-        linewidth=1
-    )
-    ax.set(xlabel=r'$\Delta AL / \sigma_{AL}$')
-    sns.move_legend(ax, loc='center right', title='', frameon=True, fontsize='x-small')
-    fig.savefig(FIG_SAVE_DIR/normalized_save_as, dpi=300, bbox_inches='tight')
+    x = np.linspace(-4, 4)
+    y = norm.pdf(x, loc=0, scale=1)
+    ax.plot(x, y, linestyle='--', color='black')
+    sns.move_legend(ax, title='', loc='upper right', fontsize='x-small')
 
+    # Print stats
+    for diameter_group in diameter_group_order:
+        residuals_norm = points_to_plot.loc[
+            points_to_plot['diameter_group'] == diameter_group, 'residuals_norm']
+        residuals = points_to_plot.loc[
+            points_to_plot['diameter_group'] == diameter_group, 'residuals'
+        ]
+        mean_norm, std_norm = np.mean(residuals_norm), np.std(residuals_norm)
+        mean, std = np.mean(residuals), np.std(residuals)
+        print(f'{diameter_group}: Mean {mean:.2f} mas STD {std:.2f} mas'
+              f' Mean(norm) {mean_norm:.2f}, STD(norm) = {std_norm:.2f}')
+    residuals_norm_all = points_to_plot['residuals_norm']
+    print(f'total (normalized): {residuals_norm_all.mean():.2f}, {residuals_norm_all.std():.2f}')
+
+    fig.savefig(FIG_SAVE_DIR/save_as, dpi=300, bbox_inches='tight')
+
+def plot_residuals_vs_size(results_batch: dict,
+                           save_as1: str = 'photocenter_residual_2d_hist.pdf',
+                           save_as2: str = 'photocenter_residual_2d_hist_absolute.pdf',
+                           save_as3: str = 'photocenter_residual_std_vs_size.pdf'):
+    """Plot 2D histogram of residuals to show dependence on asteroid size"""
+    points_to_plot = []
+
+    for mpc_number, results_for_asteroid in results_batch.items():
+
+        diameter = load_diameter(mpc_number)
+
+        #Load results per model
+        for model in PhotocenterModel:
+            results = results_for_asteroid[model.name.lower()]
+            outlier_flags = results.outlier_rejection_flags
+            residuals_al_norm = results.residuals_al_ac_normalized[outlier_flags,1] # Filter outliers, keep AL component
+            residuals_al = results.residuals_al_ac[outlier_flags,1]
+            apparent_sizes = get_apparent_sizes(results)[outlier_flags]
+
+            points_to_plot.append(
+                pd.DataFrame(
+                    {
+                        'apparent_size': apparent_sizes,
+                        'residuals_norm': residuals_al_norm,
+                        'residuals': residuals_al * RAD2MAS, # mas units
+                        'diameter': diameter / 1e3,
+                        'model': model.name.title(),
+                    }
+                )
+            )
+    # Plot 2D histogram of residuals (spherical only)
+    points_to_plot = pd.concat(points_to_plot) # Create dataframe
     fig, ax = plt.subplots(constrained_layout=True, figsize=(4,2.5))
     sns.histplot(
-        points_to_plot,
-        x='residuals',
-        element='step',
-        fill=False,
-        hue='diameter_group',
-        hue_order = diameter_group_order,
-        ax=ax,
+        points_to_plot[points_to_plot['model'] == 'Spherical'],
+        x='apparent_size',
+        y='residuals_norm',
+        log_scale=(True, False),
         stat='density',
-        common_norm=False,
+        cbar=True,
+        cbar_kws = dict(label='Density'),
+        cmap='viridis',
+        ax=ax
     )
-    ax.set(xlim=(-10,10), xlabel=r'$\Delta AL$ (mas)')
-    sns.move_legend(ax, loc='center right', title='', frameon=True, fontsize='x-small')
-    fig.savefig(FIG_SAVE_DIR/unnormalized_save_as, dpi=300, bbox_inches='tight')
+    ax.set(
+        xlabel='Apparent size (mas)',
+        ylabel=r'$\Delta AL / \sigma_{AL}$',
+        ylim=(-6, 6),
+    )
+    ax.axhline(y=5, color='red', linestyle='--')
+    ax.axhline(y=-5, color='red', linestyle='--')
+    enable_minor_grid(ax, which_axis='x')
+    fig.savefig(FIG_SAVE_DIR/save_as1, dpi=300, bbox_inches='tight')
+
+    # Absolute residuals, same figure
+    fig, ax = plt.subplots(constrained_layout=True, figsize=(4, 2.5))
+    sns.histplot(
+        points_to_plot[points_to_plot['model'] == 'Spherical'],
+        x='apparent_size',
+        y='residuals',
+        log_scale=(True, False),
+        stat='density',
+        cbar=True,
+        cbar_kws=dict(label='Density'),
+        cmap='viridis',
+        ax=ax
+    )
+    ax.set(
+        xlabel='Apparent size (mas)',
+        ylabel=r'$\Delta AL$ (mas)',
+        ylim=(-10, 10),
+    )
+    enable_minor_grid(ax, which_axis='x')
+
+    fig.savefig(FIG_SAVE_DIR/save_as2, dpi=300, bbox_inches='tight')
+
+    # Plot standard deviation with diameter in rolling statistic
+    bins = np.logspace(np.log10(points_to_plot['apparent_size'].min()), np.log10(points_to_plot['apparent_size'].max()), 8)
+    bin_centers = np.sqrt(bins[1:] * bins[:-1])
+    binned_stats = []
+
+    # Collect standard deviation as function of diameter per model
+    for model in PhotocenterModel:
+        model_name = model.name.title()
+        x = points_to_plot.loc[points_to_plot['model'] == model_name, 'apparent_size']
+        y = points_to_plot.loc[points_to_plot['model'] == model_name, 'residuals_norm']
+        residuals_std, _, _ = binned_statistic(x, y, statistic='std',bins=bins)
+
+        for bc, std in zip(bin_centers, residuals_std):
+            binned_stats.append(
+                dict(apparent_size=bc, std=std, model=model_name)
+            )
+
+    binned_stats = pd.DataFrame(binned_stats)
+
+    fig, ax = plt.subplots(constrained_layout=True, figsize=(4,2.5))
+    sns.lineplot(
+        binned_stats,
+        x='apparent_size',
+        y='std',
+        hue='model',
+        marker='o',
+        ax=ax,
+    )
+    sns.move_legend(ax,loc='upper left', title='', fontsize='x-small')
+    ax.set(xlabel='Apparent size (mas)', ylabel=r'Standard deviation in $\Delta AL / \sigma_{AL}$', xscale='log')
+    fig.savefig(FIG_SAVE_DIR/save_as3, dpi=300, bbox_inches='tight')
 
 
 def plot_state_biases(results_batch: dict,
@@ -876,14 +1028,18 @@ def plot_eros_fit_comparison(save_residuals_as: str = 'eros_residuals.pdf',
 if __name__ == '__main__':
 
     nominal_results = collect_estimation_result_objects(
-        output_dir=OUTPUT_DIR / 'nominal'
+        output_dir=OUTPUT_DIR / 'unweighted'
+
     )
     # plot_sample(nominal_results)
-    # plot_outlier_count(nominal_results)
-    # plot_photocenter_offset_magnitudes(
-    #     nominal_results
-    # )
-    # plot_residual_hist(nominal_results)
+    #plot_outlier_count(nominal_results)
+    plot_photocenter_offset_magnitudes(
+        nominal_results
+    )
+    #plot_sample(nominal_results)
+    #plot_residuals_vs_size(nominal_results)
+   # plot_residual_rms_change(nominal_results)
+    #plot_residual_histogram(nominal_results)
     # plot_residual_rms_change(
     #     nominal_results
     # )
@@ -896,11 +1052,11 @@ if __name__ == '__main__':
     # plot_state_biases(
     #     nominal_results
     # )
-    plot_propagation_accuracy(
-        results_batch=collect_estimation_result_objects(
-            OUTPUT_DIR / 'long'
-        )
-    )
+    # plot_propagation_accuracy(
+    #     results_batch=collect_estimation_result_objects(
+    #         OUTPUT_DIR / 'long'
+    #     )
+    # )
     #
     # plot_eros_fit_comparison()
     # plot_eros_shape_model()

@@ -50,7 +50,7 @@ def shape_models_for_mpcs(mpc_numbers: list) -> dict:
     return dict(zip(models_for_sample['mpc_number'], models_for_sample['id']))
 
 
-def create_jobs_photocenter_analysis_nominal() -> list[EstimationJob]:
+def create_jobs_photocenter_analysis_nominal(reweighted: bool = True) -> list[EstimationJob]:
     """One estimation per photocenter model, over the full observation arc"""
     print('Selecting test cases...')
     sample_mpcs = sample_photocenter_analysis()
@@ -64,7 +64,11 @@ def create_jobs_photocenter_analysis_nominal() -> list[EstimationJob]:
     for mpc in estimation_inputs.keys():
         for photocenter_model in PhotocenterModel:
             jobs.append(EstimationJob(
-                config=EstimationConfig(photocenter_model=photocenter_model),
+                config=EstimationConfig(
+                    photocenter_model=photocenter_model,
+                    observation_reweighting=reweighted,
+                    chi2_rejection=8 if reweighted else 25,
+                    chi2_recovery = 7 if reweighted else 24,),
                 inputs=estimation_inputs[mpc],
                 save_as=f'{mpc}_{photocenter_model.name.lower()}',
             ))
@@ -72,15 +76,15 @@ def create_jobs_photocenter_analysis_nominal() -> list[EstimationJob]:
     return jobs
 
 
-def create_jobs_photocenter_analysis_short_span() -> list[EstimationJob]:
-    """As the nominal analysis, but estimating over the first half of the observation arc only. The estimation
-    epoch is untouched"""
-    jobs = create_jobs_photocenter_analysis_nominal()
-
-    for job in jobs:
-        job.config = replace(job.config, observation_end=job.config.estimation_epoch) #-> by default, estimation_epoch is half-way along obs
-
-    return jobs
+# def create_jobs_photocenter_analysis_short_span() -> list[EstimationJob]:
+#     """As the nominal analysis, but estimating over the first half of the observation arc only. The estimation
+#     epoch is untouched"""
+#     jobs = create_jobs_photocenter_analysis_nominal()
+#
+#     for job in jobs:
+#         job.config = replace(job.config, observation_end=job.config.estimation_epoch) #-> by default, estimation_epoch is half-way along obs
+#
+#     return jobs
 
 def create_jobs_photocenter_analysis_long_propagation() -> list[EstimationJob]:
     """Propagate over ~10 yr timespan with estimation over all observation + propagate covariance"""
@@ -93,35 +97,35 @@ def create_jobs_photocenter_analysis_long_propagation() -> list[EstimationJob]:
     return jobs
 
 
-def create_jobs_photocenter_analysis_prefit(results_batch: dict) -> list[EstimationJob]:
-    """Use DR3 results as inputs and do a pre-fit run"""
-    asteroids_with_results = list(results_batch.keys())
-    estimation_inputs = collect_estimation_input_objects(
-        asteroids_with_results,
-        load_shape_models=shape_models_for_mpcs(asteroids_with_results)
-    )
-
-    jobs = []
-    for mpc_number in estimation_inputs.keys():
-        for photocenter_model in PhotocenterModel:
-            short_span_results = results_batch[mpc_number][photocenter_model.name.lower()]
-            short_span_state = short_span_results.estimated_parameters
-            short_span_epoch = short_span_results.config['estimation_epoch']
-            nominal_inputs = estimation_inputs[mpc_number]
-            config = EstimationConfig(photocenter_model=photocenter_model,
-                                      maximum_iterations=1)
-            jobs.append(
-                EstimationJob(
-                    config,
-                    inputs = replace(nominal_inputs,
-                                     initial_time = short_span_epoch,
-                                     initial_state = short_span_state,),
-                    save_as=f'{mpc_number}_{photocenter_model.name.lower()}',
-                    exclude_non_converged=False
-                )
-            )
-
-    return jobs
+# def create_jobs_photocenter_analysis_prefit(results_batch: dict) -> list[EstimationJob]:
+#     """Use DR3 results as inputs and do a pre-fit run"""
+#     asteroids_with_results = list(results_batch.keys())
+#     estimation_inputs = collect_estimation_input_objects(
+#         asteroids_with_results,
+#         load_shape_models=shape_models_for_mpcs(asteroids_with_results)
+#     )
+#
+#     jobs = []
+#     for mpc_number in estimation_inputs.keys():
+#         for photocenter_model in PhotocenterModel:
+#             short_span_results = results_batch[mpc_number][photocenter_model.name.lower()]
+#             short_span_state = short_span_results.estimated_parameters
+#             short_span_epoch = short_span_results.config['estimation_epoch']
+#             nominal_inputs = estimation_inputs[mpc_number]
+#             config = EstimationConfig(photocenter_model=photocenter_model,
+#                                       maximum_iterations=1)
+#             jobs.append(
+#                 EstimationJob(
+#                     config,
+#                     inputs = replace(nominal_inputs,
+#                                      initial_time = short_span_epoch,
+#                                      initial_state = short_span_state,),
+#                     save_as=f'{mpc_number}_{photocenter_model.name.lower()}',
+#                     exclude_non_converged=False
+#                 )
+#             )
+#
+#     return jobs
 
 def run_eros_fits():
     """Do full fit on 433 Eros with the all photocenter models and save output """
@@ -156,8 +160,9 @@ def run_eros_fits():
 if __name__ == "__main__":
     #run_eros_fits()
     # #sample_photocenter_analysis()
-    #jobs_list = create_jobs_photocenter_analysis_nominal()
     jobs_list = create_jobs_photocenter_analysis_long_propagation()
-    run_jobs(jobs_list, Path.cwd() / 'output' / 'photocenter' / 'long')
+    run_jobs(jobs_list, Path.cwd() / 'output' / 'photocenter' / 'reweighted_long')
+    # jobs_list = create_jobs_photocenter_analysis_long_propagation()
+    # run_jobs(jobs_list, Path.cwd() / 'output' / 'photocenter' / 'long')
     #
     # # pass
