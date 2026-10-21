@@ -130,7 +130,7 @@ def create_jobs_photocenter_analysis_long_propagation() -> list[EstimationJob]:
 def run_eros_fits():
     """Do full fit on 433 Eros with the all photocenter models and save output """
     spice.load_kernel('data/ephemerides/de440.bsp') # For SBDB state translation
-    output_dir = Path.cwd() / 'output' / 'pca_eros'
+    output_dir = Path.cwd() / 'output' /'photocenter'/ 'pca_eros'
 
     eros_mpc = 433
     eros_model = DamitModel(eros_mpc)
@@ -148,7 +148,9 @@ def run_eros_fits():
     )
 
     for model in PhotocenterModel:
-        config = EstimationConfig(photocenter_model=model)
+        config = EstimationConfig(photocenter_model=model,
+            observation_reweighting=True, chi2_recovery=7, chi2_rejection=8,
+                                  propagation_end=DateTime(2025, 1, 1, 0, 0, 0).epoch())
         estimation = Estimation(config, inputs)
 
         results = estimation.run_estimation(raise_on_non_converged_estimation=True)
@@ -158,11 +160,11 @@ def run_eros_fits():
 
 
 if __name__ == "__main__":
-    #run_eros_fits()
+    run_eros_fits()
     # #sample_photocenter_analysis()
-    jobs_list = create_jobs_photocenter_analysis_long_propagation()
-    run_jobs(jobs_list, Path.cwd() / 'output' / 'photocenter' / 'reweighted_long')
     # jobs_list = create_jobs_photocenter_analysis_long_propagation()
+    # run_jobs(jobs_list, Path.cwd() / 'output' / 'photocenter' / 'reweighted_long')
+    # # jobs_list = create_jobs_photocenter_analysis_long_propagation()
     # run_jobs(jobs_list, Path.cwd() / 'output' / 'photocenter' / 'long')
     #
     # # pass
