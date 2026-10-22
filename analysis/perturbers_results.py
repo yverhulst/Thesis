@@ -63,6 +63,7 @@ def plot_state_biases(results_batch: dict,
         semi_major_axis = get_semi_major_axis(mpc_number)
         major_class = get_orbit_class(mpc_number,major=True)
         minor_class = get_orbit_class(mpc_number,major=False)
+        if minor_class == 'IEO':continue
         states_and_covars = {}
 
         # Collect results per model
@@ -175,13 +176,14 @@ def plot_residual_rms_change(results_batch: dict,
 
         semi_major_axis = get_semi_major_axis(mpc_number)
         orbit_class = get_orbit_class(mpc_number, major=False)
+        if orbit_class == 'IEO': # Has only one asteroid
+            continue
         residuals_rms = {}
 
         for model in SmallBodyPerturbations:
 
             results_object = results_for_asteroid[model.name.lower()]
             residual_array = results_object.residuals_al_ac
-            residual_array = normalize_residuals(residual_array, results_object.astrometry_table) # NORMALIZE
             residual_array = residual_array[:,1] # Take AL component only
             residuals_rms[model.name.lower()] = np.sqrt(np.mean(np.square(residual_array))) # RMS of AL residuals incl. outliers
 
@@ -205,7 +207,7 @@ def plot_residual_rms_change(results_batch: dict,
         order=sorted(np.unique(points_to_plot['orbit_class'])),
         kind='strip',
         col='model_comparison',
-        height=4,
+        height=3.5,
         aspect=.8,
         jitter=.2,
         sharex=False,
@@ -228,7 +230,7 @@ def plot_residual_rms_change(results_batch: dict,
     g.set_titles(col_template="{col_name}")
     for ax in g.axes.flat:
         ax.set_xscale('symlog', linthresh=.01)
-    g.set_axis_labels(r'Change in RMS $\Delta AL / \sigma_{AL}$ (%)', '')
+    g.set_axis_labels(r'Change in $\Delta AL_{RMS}$ (%)', '')
 
     g.savefig(FIG_SAVE_DIR / save_as,dpi=300, bbox_inches='tight')
 
@@ -243,12 +245,12 @@ def plot_residual_change_rms(results_batch: dict,
 
         semi_major_axis = get_semi_major_axis(mpc_number)
         orbit_class = get_orbit_class(mpc_number, major=False)
+        if orbit_class == 'IEO': continue
         residual_arrays = {} #  residuals per model
 
         for model in SmallBodyPerturbations:
             results_object = results_for_asteroid[model.name.lower()]
-            residual_array = results_object.residuals_al_ac
-            residual_array = normalize_residuals(residual_array, results_object.astrometry_table)
+            residual_array = results_object.residuals_al_ac_normalized
             residual_arrays[model.name.lower()] = residual_array[:,1] # AL component only
 
         for name, (m0, m1) in model_comparisons.items():
@@ -281,7 +283,7 @@ def plot_residual_change_rms(results_batch: dict,
     g.set_axis_labels(r'RMS $\delta (\Delta AL / \sigma_{AL})$')
     enable_minor_grid(g.axes, 'x')
     g.set_titles(row_template='{row_name}')
-    sns.move_legend(g, loc='center right', title='', fontsize='x-small', frameon=True)
+    sns.move_legend(g, loc='center right', title='', fontsize='small', frameon=True)
 
     g.savefig(FIG_SAVE_DIR/save_as,dpi=300, bbox_inches='tight')
 
@@ -391,8 +393,7 @@ def print_outlier_count(results_batch: dict):
 #             print(f'Std {data['residuals'].std():.3f}')
 
 
-def plot_close_approach_asteroid(results_dir: Path,
-                                 results_dir_long: Path):
+def plot_close_approach_asteroid(results_dir: Path,):
     """Plot detailed stats of asteroid which has close approach"""
     ####################################
     # Plot distance to all 16 perturbers
@@ -440,7 +441,7 @@ def plot_close_approach_asteroid(results_dir: Path,
     min_dist_row = distances_to_plot[distances_to_plot['distance'] == distances_to_plot['distance'].min()].iloc[0]
     min_dist_vesta_epoch = min_dist_row['epoch']
     sns.move_legend(ax, loc='center left', frameon=True, title='', fontsize='x-small', bbox_to_anchor=(1, 0.5))
-    ax.set(xlabel='Epoch (yr)', ylabel='Distance (au)')
+    ax.set(xlabel='Epoch (yr)', ylabel='Distance (au)', xlim=(2015, 2020))
     fig.savefig(FIG_SAVE_DIR/'3920_distances.pdf', dpi=300, bbox_inches='tight')
 
     ######################
@@ -479,7 +480,7 @@ def plot_close_approach_asteroid(results_dir: Path,
         hue='body',
         ax=ax,
     )
-    ax.set(yscale='log', xlabel='Epochs (yr)', ylabel='Acceleration ($m/s^2$)')
+    ax.set(yscale='log', xlabel='Epochs (yr)', ylabel='Acceleration ($m/s^2$)', xlim=(2015, 2020))
     handles, labels = ax.get_legend_handles_labels()
     labels = [l.removesuffix(' Barycenter') for l in labels]
     ax.legend(handles=handles, labels=labels, loc='center left', fontsize='x-small', bbox_to_anchor=(1, 0.5))
@@ -538,7 +539,7 @@ def plot_close_approach_asteroid(results_dir: Path,
     )
     states_at_common_epochs = {}
     for model_name in ('none', 'most_massive_16'): # Interpolate at a set of common epochs
-        results = EstimationResults.load(results_dir_long / f'3920_{model_name}')
+        results = EstimationResults.load(results_dir / f'3920_{model_name}')
         state_history = results.state_history
         states_at_common_epochs[model_name] = interpolate_state_history_arrays(
             state_history, common_epochs, order=8, allow_boundary_interpolation=True
@@ -585,6 +586,7 @@ def plot_propagation_accuracy(results_batch: dict,
     for mpc_number, results_for_asteroid in results_batch.items():
 
         orbit_class = get_orbit_class(mpc_number,major=False)
+        if orbit_class == 'IEO': continue
         states_at_common_epochs = {}
         sigma_at_common_epochs = {}
 
@@ -638,7 +640,7 @@ def plot_propagation_accuracy(results_batch: dict,
         errorbar=('pi', 50),
         facet_kws=dict(legend_out=False),
         kind='line',
-        height=4,
+        height=3.5,
         aspect=.8
     )
     g1 = sns.relplot(
@@ -684,6 +686,8 @@ def plot_consider_results(results_dir: Path,
 
     points_to_plot = []
     for mpc, results in results_batch.items():
+        orbit_class = get_orbit_class(mpc, major=False)
+        if orbit_class == 'IEO': continue
         epoch = results.config['estimation_epoch']
         state = results.estimated_parameters
         covariance = results.parameter_covariance
@@ -742,18 +746,23 @@ if __name__ == '__main__':
     results_batch = collect_estimation_result_objects(
         Path.cwd()/'output'/'small_body_perturbers'/'nominal'
     )
-    results_batch_long = collect_estimation_result_objects(
-        Path.cwd()/'output'/'small_body_perturbers'/'long'
-    )
-    plot_close_approach_asteroid(
-        OUTPUT_DIR / '3920' / 'nominal',
-        OUTPUT_DIR / '3920' / 'long',
-    )
+   # plot_residual_change_rms(results_batch)
+    #plot_state_biases(results_batch)
+    #plot_propagation_accuracy(collect_estimation_result_objects(OUTPUT_DIR/'long'))
+    # results_batch_long = collect_estimation_result_objects(
+    #     Path.cwd()/'output'/'small_body_perturbers'/'long_old'
+    # )
+    # plot_close_approach_asteroid(
+    #     OUTPUT_DIR / '3920' / 'nominal_old',
+    #     OUTPUT_DIR / '3920' / 'long_old',
+    # )
+
     #print_outlier_count(results_batch)
     #plot_state_biases(results_batch)
     #plot_propagation_accuracy(results_batch_long)
-    plot_consider_results(Path.cwd()/'output'/'small_body_perturbers'/'consider_analysis')
-    # plot_residual_rms_change(results_batch)
+    #plot_consider_results(Path.cwd()/'output'/'small_body_perturbers'/'consider_covariance')
+   # plot_close_approach_asteroid(OUTPUT_DIR/'3920')
+    plot_residual_rms_change(results_batch)
     # plot_residual_change_rms(results_batch)
 
     plt.show()

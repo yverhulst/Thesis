@@ -135,11 +135,35 @@ def create_jobs_perturber_analysis_long() -> list[EstimationJob]:
 
     for job in jobs:
         job.config = replace(job.config, propagation_end = end_time)
+        job.propagate_covariance = True
 
+    return jobs
+
+def create_jobs_close_approach_asteroid(long_propagation=True) -> list[EstimationJob]:
+    """Create EstimationJobs for asteroid 3920"""
+    mpc_number = 3920
+    final_epoch = DateTime(2025, 1, 1, 0, 0, 0).epoch()
+    config_none = EstimationConfig(
+        dynamics=DynamicsConfig(
+            small_body_perturbations=SmallBodyPerturbations.NONE,
+        ),
+        propagation_end=final_epoch if long_propagation else None
+    )
+    config_16 = EstimationConfig(
+        dynamics=DynamicsConfig(
+            small_body_perturbations=SmallBodyPerturbations.MOST_MASSIVE_16,
+        ),
+        propagation_end=final_epoch if long_propagation else None
+    )
+    inputs = EstimationInputs.load_defaults(mpc_number)
+    jobs = [
+        EstimationJob(config_none, inputs, save_as=f'{mpc_number}_none'),
+        EstimationJob(config_16, inputs, save_as=f'{mpc_number}_most_massive_16'),
+    ]
     return jobs
 
 if __name__ == "__main__":
 
-    jobs = create_jobs_perturber_analysis_nominal()
-    run_jobs(jobs, Path.cwd() / 'output' / 'small_body_perturbers' / 'nominal')
+    jobs = create_jobs_close_approach_asteroid()
+    run_jobs(jobs, Path.cwd() / 'output' / 'small_body_perturbers' / '3920')
 
