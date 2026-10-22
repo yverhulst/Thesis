@@ -83,8 +83,21 @@ def create_jobs_vv(sample: list,
         sbdb_propagations = pickle.load(f)
 
     jobs = []
+    if at_epoch == 'Gaia': # Config adjusted to match GAIA
+        config = EstimationConfig(
+            dynamics=DynamicsConfig(small_body_perturbations=SmallBodyPerturbations.NONE, sun_j2=False,),
+            photocenter_model=PhotocenterModel.NONE,
+
+        )
+    elif at_epoch == 'SBDB':
+        config = EstimationConfig(
+            dynamics=DynamicsConfig(small_body_perturbations=SmallBodyPerturbations.MOST_MASSIVE_16,),
+        )
+    else:
+        raise ValueError
+
     for mpc in sample:
-        config = EstimationConfig()
+
         if at_epoch == 'Gaia':
             config = replace(config,estimation_epoch= gaia_table().loc[mpc, 'epoch_state_vector'])
         elif at_epoch == 'SBDB':
@@ -433,6 +446,8 @@ if __name__ == '__main__':
     # jobs = create_jobs_vv(sample, 'Gaia')
     # run_jobs(jobs, Path('output/vv/gaia_epoch'))
     results_sbdb = collect_results(OUTPUT_DIR / 'sbdb_epoch')
+    plot_residuals(results_sbdb)
+    plot_difference_over_time_wrt_horizons(results_sbdb)
     # plot_difference_over_time_wrt_horizons(results_sbdb)
     # plt.show()
     # estimate_5309()
@@ -451,4 +466,5 @@ if __name__ == '__main__':
 
     print(table_distances.to_latex(**print_options))
     print(table_sigmas.to_latex(**print_options))
+    plt.show()
 
