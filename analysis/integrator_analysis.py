@@ -196,7 +196,7 @@ def plot_integrator_comparison(
         marker='s',
         col='asteroid',
         facet_kws=dict(legend_out=False, sharex=False),
-        height=4,
+        height=3.5,
         aspect=.8,
     )
     g2 = sns.relplot(
@@ -208,7 +208,7 @@ def plot_integrator_comparison(
         marker='s',
         col='asteroid',
         facet_kws=dict(legend_out=False, sharex=False),
-        height=4,
+        height=3.5,
         aspect=.8,
 
     )
