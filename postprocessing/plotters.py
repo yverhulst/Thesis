@@ -33,7 +33,7 @@ def plot_residuals_over_time_from_results(
     if al_only:
         fig, ax = plt.subplots(constrained_layout=True,squeeze=False)
     else:
-        fig, ax = plt.subplots(1,2,constrained_layout=True,squeeze=False)
+        fig, ax = plt.subplots(2,1,constrained_layout=True,squeeze=False, sharex=True, figsize=(5, 4))
 
     sns.scatterplot(
         residuals_to_plot,
@@ -49,7 +49,7 @@ def plot_residuals_over_time_from_results(
     if not al_only:
         sns.scatterplot(
             residuals_to_plot,
-            ax=ax[0,1],
+            ax=ax[1,0],
             x='epochs',
             y='residuals_second',
             legend=False,
@@ -57,9 +57,9 @@ def plot_residuals_over_time_from_results(
             style='outlier_flags',
             markers={'Accepted': 'o', 'Rejected': 'X'},
         )
-        ax[0,1].set(xlabel='Epoch (yr)', ylabel=r'$\Delta AC$ (mas)')
+        ax[1,0].set(xlabel='Epoch (yr)', ylabel=r'$\Delta AC$ (mas)')
 
-    sns.move_legend(ax[0,0], loc='upper left', fontsize='x-small', frameon=True, title='')
+    sns.move_legend(ax[0,0], loc='lower right', fontsize='x-small', frameon=True, title='')
 
 
 def enable_minor_grid(axes, which_axis='both'):
