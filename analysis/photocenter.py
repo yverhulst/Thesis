@@ -148,12 +148,15 @@ def run_eros_fits():
     )
 
     for model in PhotocenterModel:
-        config = EstimationConfig(photocenter_model=model,
-            observation_reweighting=True, chi2_recovery=7, chi2_rejection=8,
-                                  propagation_end=DateTime(2025, 1, 1, 0, 0, 0).epoch())
+        config = EstimationConfig(
+            photocenter_model=model,
+            observation_reweighting=True,
+            chi2_recovery=7,
+            chi2_rejection=8,
+        )
         estimation = Estimation(config, inputs)
 
-        results = estimation.run_estimation(raise_on_non_converged_estimation=True)
+        results = estimation.run_estimation(raise_on_non_converged_estimation=True, propagate_covariance=True)
 
         results.save(output_dir / model.name.lower())
 

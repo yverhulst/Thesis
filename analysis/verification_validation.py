@@ -6,6 +6,7 @@ from analysis.runner import EstimationJob, run_jobs
 from postprocessing.helpers import normalize_residuals, state_cart_to_kepler, covariance_cart_to_kepler, \
     state_cart_to_cometary, covariance_cart_to_cometary, state_cometary_to_cart, RAD2MAS, \
     interpolate_state_history_arrays, get_position_diff_for_plots, epochs_to_years, covariance_cometary_to_cart
+from postprocessing.plotters import plot_rsw_differences
 from simulations import EstimationInputs, EstimationConfig, EstimationResults, DynamicsConfig, RelativisticDynamics, \
     SmallBodyPerturbations, PhotocenterModel, LightDeflection, LightTimeCorrectionType, LightTimeCorrectionBodies
 from pathlib import Path
@@ -399,30 +400,18 @@ def plot_difference_over_time_wrt_horizons(results_batch: dict, save_as: str = '
     # Load JPL results
     jpl_result = read_jpl_table('validation/jpl_ephemeris_tables/5309.csv')
     state_history_jpl = jpl_result[['JDTDB','X','Y','Z','VX','VY','VZ']].to_numpy()
-    state_history_jpl = interpolate_state_history_arrays(
-        state_history_jpl,
-        epochs_output=epochs,
-    )
+
     rtn_sigma_jpl = jpl_result[['JDTDB','R_s','T_s','N_s']].to_numpy()
 
-    # compute difference
-    position_diff = get_position_diff_for_plots(
-        state_history, state_history_jpl
+    # Plot
+    axes = plot_rsw_differences(
+        state_history,
+        state_history_jpl,
+        label=r"$\Delta r$"
     )
 
-    g = sns.relplot(
-        position_diff,
-        x='epochs',
-        y='diff',
-        row='component',
-        kind='line',
-        height=2,
-        aspect=3,
-        facet_kws=dict(sharey=False),
-        legend=False
-    )
     sigma_level = 3
-    for i, ax in enumerate(g.axes.flat, start=1):
+    for i, ax in enumerate(axes.flat, start=1):
         ax.fill_between(
             epochs_to_years(rtn_sigma_jpl[:,0]),
             sigma_level * rtn_sigma_jpl[:,i],
@@ -435,10 +424,7 @@ def plot_difference_over_time_wrt_horizons(results_batch: dict, save_as: str = '
         if i == 1:
             ax.legend(loc='upper right')
 
-    g.set_axis_labels('Epoch (yr)',r'$\Delta r$ (m)')
-    g.set_titles(row_template='{row_name}')
-
-    g.savefig(FIG_SAVE_DIR/save_as, bbox_inches='tight', dpi=300)
+    plt.savefig(FIG_SAVE_DIR/save_as, bbox_inches='tight', dpi=300)
 
 if __name__ == '__main__':
     # sample = sample_vv()

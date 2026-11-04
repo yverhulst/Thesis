@@ -492,8 +492,10 @@ def plot_close_approach_asteroid(results_dir: Path,):
     points_to_plot = []
 
     # Plot residuals for this asteroid, None and 16 MBA models
+    results_objects = {}
     for model_name in ('none', 'most_massive_16'):
         results = EstimationResults.load(results_dir / f'3920_{model_name}')
+        results_objects[model_name] = results
         points_to_plot.append(
             pd.DataFrame(
                 {
@@ -532,43 +534,17 @@ def plot_close_approach_asteroid(results_dir: Path,):
         )
 
     # Plot RSW diff over propagation
-    common_epochs = np.linspace(
-        DateTime(2015, 1, 1, 0, 0, 0).epoch(),
-        DateTime(2025, 1, 1, 0, 0, 0).epoch(),
-        200
+    ax = plot_rsw_differences(
+        results_objects["most_massive_16"].state_history,
+        results_objects["none"].state_history,
+        label=rf"$\Delta r$",
+        absolute=True,
+        state_covariance = results_objects["most_massive_16"].parameter_covariance_over_time,
     )
-    states_at_common_epochs = {}
-    for model_name in ('none', 'most_massive_16'): # Interpolate at a set of common epochs
-        results = EstimationResults.load(results_dir / f'3920_{model_name}')
-        state_history = results.state_history
-        states_at_common_epochs[model_name] = interpolate_state_history_arrays(
-            state_history, common_epochs, order=8, allow_boundary_interpolation=True
-        )
-
-    rsw_to_plot = get_position_diff_for_plots(
-        states_at_common_epochs['most_massive_16'],
-        states_at_common_epochs['none'],
-    )
-
-    g = sns.relplot(
-        rsw_to_plot,
-        x='epochs',
-        y='diff',
-        row='component',
-        kind='line',
-        height=2,
-        aspect=3,
-        facet_kws=dict(sharey=False),
-    )
-    g.set_axis_labels('Epoch (yr)', r'$\Delta r$ (m)')
-    g.set_titles(row_template='{row_name}')
-
-    table = EstimationResults.load(results_dir / '3920_none').astrometry_table
-    final_obs = epochs_to_years(table['epoch'].max())
-
-    g.refline(x=min_dist_vesta_epoch, color='black', linewidth=0.5, linestyle='-') # Vesta close-approach epoch
-    g.refline(x=final_obs, linestyle='--', color='black', linewidth=0.5)  # Time of final observation
-    g.savefig(FIG_SAVE_DIR/'3920_RSW.pdf', dpi=300, bbox_inches='tight')
+    for ax_ in ax:
+        ax_.axvline(x=points_to_plot["epochs"].max(), color='black', linestyle='--', linewidth=0.5)
+        ax_.axvline(x=min_dist_vesta_epoch, color='black', linewidth=0.5)
+    plt.savefig(FIG_SAVE_DIR/"3920_RSW.pdf", dpi=300, bbox_inches='tight')
 
 
 def plot_propagation_accuracy(results_batch: dict,
@@ -762,7 +738,8 @@ if __name__ == '__main__':
     #plot_propagation_accuracy(results_batch_long)
     #plot_consider_results(Path.cwd()/'output'/'small_body_perturbers'/'consider_covariance')
    # plot_close_approach_asteroid(OUTPUT_DIR/'3920')
-    plot_residual_rms_change(results_batch)
+   # plot_residual_rms_change(results_batch)
+    plot_close_approach_asteroid(OUTPUT_DIR/"3920")
     # plot_residual_change_rms(results_batch)
 
     plt.show()

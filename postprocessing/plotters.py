@@ -3,7 +3,8 @@ Functionality for plotting
 """
 import matplotlib.pyplot as plt
 import numpy as np
-from postprocessing.helpers import RAD2MAS, normalize_residuals, epochs_to_years
+from postprocessing.helpers import RAD2MAS, normalize_residuals, epochs_to_years, covariance_cart_to_rtn, \
+    interpolate_state_history_arrays
 from tudatpy.astro.frame_conversion import inertial_to_rsw_rotation_matrix
 from simulations import EstimationResults
 import seaborn as sns
@@ -77,48 +78,111 @@ def enable_minor_grid(axes, which_axis='both'):
 
 
 def plot_rsw_differences(
-        state_history1: np.ndarray,
-        state_history2: np.ndarray,
-) -> None:
-    """Plot rsw differences, centered on 1"""
-    assert np.array_equal(state_history1[:,0], state_history2[:,0])
-    epochs = state_history1[:,0]
+    state_history1: np.ndarray,
+    state_history2: np.ndarray,
+    label: str | None = None,
+    color : str = "tab:blue",
+    state_covariance: np.ndarray | None = None,
+    ax: plt.Axes = None,
+    absolute: bool = False,
+) -> plt.Axes:
+    """Plot rsw differences
+    Parameters
+    ----------
+    state_history1 : np.ndarray
+        State history array of orbit 1 (diff is centered on this orbit, and at this orbits time steps)
+    state_history2 : np.ndarray
+        State history array of orbit 2
+    label : str
+        Label to give to difference
+    color : str
+        Color of line
+    state_covariance : np.ndarray
+        If present, plots RTN covariance as 1 and 3 sigma band. Assumed to belong to state_history1
+    ax: plt.Axes
+        Plot on these 3x1 axes or create a new one
+    absolute : bool
+        If true, plots the absolute difference on a log y-scale, with the 1 and 3 sigma levels as lines instead of bands
+    """
+    if state_covariance is not None:
+        assert len(state_covariance) == 6 * len(state_history1)
 
-    rotation_matrices = [inertial_to_rsw_rotation_matrix(state) for state in state_history1[:,1:]]
+    point_boundary = 4
+    # Interpolate
+    state_history1 = state_history1[point_boundary:-point_boundary]# Remove boundaries for interpolation
+    epochs, states1 = state_history1[:,0], state_history1[:,1:]
+    state_history2 = interpolate_state_history_arrays(state_history2, epochs, order=6)
+    states2 = state_history2[:,1:]
 
+    # Compute differences and store in DF
     points_to_plot = []
-    for i in range(len(epochs)):
+    for i, (e, s1, s2) in enumerate(zip(epochs, states1, states2)):
 
-        mat = rotation_matrices[i]
-        position_diff = state_history2[i,1:4] - state_history1[i,1:4]
-        rsw_diff = mat @ position_diff
-        # Append one row
-        points_to_plot.append(
-            {
+        rotation_matrix = inertial_to_rsw_rotation_matrix(s1)
+        position_diff = s1[:3] - s2[:3]
+        rsw_diff = rotation_matrix @ position_diff
+        entry = {
                 'epochs': epochs[i],
                 'r': rsw_diff[0],
                 's': rsw_diff[1],
                 'w': rsw_diff[2],
             }
-        )
+
+        if state_covariance is not None:
+            rtn_covariance = covariance_cart_to_rtn(
+                state_covariance[(i+point_boundary)*6:(i+point_boundary+1)*6], s1)
+            entry['r_s'], entry['s_s'], entry["w_s"] = np.sqrt(np.diag(rtn_covariance)[:3])
+        # Append one row
+        points_to_plot.append(entry)
 
     points_to_plot = pd.DataFrame(points_to_plot)
     points_to_plot['epochs'] = epochs_to_years(points_to_plot['epochs'])
 
-    fig, ax = plt.subplots(3, 1, constrained_layout=True, sharex=True)
+    if ax is None:
+        fig, ax = plt.subplots(3, 1, constrained_layout=True, sharex=True)
     components = ('r', 's', 'w')
-    for ax_, comp in zip(ax, components):
+
+    if absolute:
+        points_to_plot[list(components)] = points_to_plot[list(components)].abs()
+
+    for i, (ax_, comp) in enumerate(zip(ax, components)):
         sns.lineplot(
             points_to_plot,
             x='epochs',
             y=comp,
             ax=ax_,
+            color=color,
+            label=label if i == 0 else None,
         )
+        if state_covariance is not None:
+            cov = points_to_plot[f"{comp}_s"]
+            for j in (1, 3):
+                if absolute:
+                    ax_.plot(
+                        points_to_plot["epochs"],
+                        j * cov,
+                        color=color,
+                        label=rf"{j}$\sigma$",
+                        linestyle="--" if j == 1 else ":",
+                    )
+                else:
+                    ax_.fill_between(
+                        points_to_plot["epochs"],
+                        j * cov,
+                        j * -cov,
+                        color=color,
+                        label=rf"{j}$\sigma$",
+                        alpha=.2,
+                        hatch = "//////" if j == 1 else None
+                    )
+        if absolute:
+            ax_.set_yscale('log')
 
+    ax[0].legend(loc="upper right", fontsize="x-small", bbox_to_anchor=(1.1, 1.1))
     ax[-1].set(xlabel='Epoch (yr)')
-    ax[0].set_ylabel(r'Radial $R$ (m)')
-    ax[1].set_ylabel(r'Along-track $S$ (m)')
-    ax[2].set_ylabel(r'Cross-track $W$ (m)')
+    for ax_, name, symbol in zip(ax, ('Radial', 'Along-track', 'Cross-track'), ('R', 'S', 'W')):
+        diff = rf'|\Delta {symbol}|' if absolute else rf'\Delta {symbol}'
+        ax_.set_ylabel(rf'{name} ${diff}$ (m)')
 
     return ax
 

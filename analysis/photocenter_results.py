@@ -8,7 +8,7 @@ from postprocessing.helpers import RAD2MAS, covariance_cart_to_kepler, state_car
     interpolate_state_history_arrays, epochs_to_years, get_position_diff_for_plots, get_alac_uncertainties, \
     radec_to_alac, interpolate_scalar
 from analysis.utils import collect_estimation_result_objects, gaia_table
-from postprocessing.plotters import enable_minor_grid
+from postprocessing.plotters import enable_minor_grid, plot_rsw_differences
 from simulations import EstimationResults, PhotocenterModel
 import matplotlib as mpl
 import seaborn as sns
@@ -959,13 +959,7 @@ def plot_eros_fit_comparison(save_residuals_as: str = 'eros_residuals.pdf',
 
     points_to_plot = []
 
-    interpolation_epochs = np.linspace(
-        DateTime(2015,1,1,0,0,0).epoch(),
-        DateTime(2025,1,1,0,0,0).epoch(),
-        200
-    )
-
-    interpolated_states = {} # Array of states at interpolation epoch per model
+    results_objects = {} # store for later
     for model in PhotocenterModel:
 
         results = EstimationResults.load(output_dir / model.name.lower()) # Long propagation
@@ -990,12 +984,7 @@ def plot_eros_fit_comparison(save_residuals_as: str = 'eros_residuals.pdf',
             )
         )
 
-        interpolated_states[model.name.lower()] = interpolate_state_history_arrays(
-            results.state_history,
-            interpolation_epochs,
-            order=8,
-            allow_boundary_interpolation=True
-        )
+        results_objects[model.name.lower()] = results
 
     points_to_plot = pd.concat(points_to_plot, ignore_index=True)
 
@@ -1036,33 +1025,24 @@ def plot_eros_fit_comparison(save_residuals_as: str = 'eros_residuals.pdf',
     g.savefig(FIG_SAVE_DIR / save_residuals_as, dpi=300, bbox_inches='tight')
 
     # Plot RSW differences
-    rsw_to_plot = pd.concat(
-        (
-            get_position_diff_for_plots(interpolated_states['none'], interpolated_states['spherical']).assign(
-                comparison='Spherical | None'
-            ),
-            get_position_diff_for_plots(interpolated_states['spherical'], interpolated_states['ellipsoidal']).assign(
-                comparison='Ellipsoidal | Spherical'
-            )
-        ),
-        ignore_index=True
+    fig, ax = plt.subplots(3, 1,constrained_layout=True, sharex=True)
+
+    plot_rsw_differences(
+        results_objects["spherical"].state_history,
+        results_objects["none"].state_history,
+        label="Spherical | None",
+        color=sns.color_palette()[-0],
+        ax=ax
     )
-    g2 = sns.relplot(
-        rsw_to_plot,
-        x='epochs',
-        y='diff',
-        row='component',
-        hue='comparison',
-        kind='line',
-        height=2,
-        aspect=3,
-        facet_kws=dict(legend_out=False, sharey=False)
+    plot_rsw_differences(
+        results_objects["ellipsoidal"].state_history,
+        results_objects["spherical"].state_history,
+        label="Ellipsoidal | Spherical",
+        color=sns.color_palette()[1],
+        state_covariance = results_objects["ellipsoidal"].parameter_covariance_over_time,
+        ax=ax
     )
-    g2.refline(x=points_to_plot['epochs'].max(), linestyle='--', color='black', linewidth=.5) # Final observation epoch
-    sns.move_legend(g2, loc='upper right', frameon=True, title='', fontsize='x-small')
-    g2.set_titles(row_template='{row_name}')
-    g2.set_axis_labels('Epochs (yr)', r'$\Delta r$ (m)')
-    g2.savefig(FIG_SAVE_DIR/save_propagation_as, dpi=300, bbox_inches='tight')
+    fig.savefig(FIG_SAVE_DIR / save_propagation_as, dpi=300, bbox_inches='tight')
 
     # Plot correction sizes
     corrections_to_plot = points_to_plot.pivot(
@@ -1114,15 +1094,16 @@ def plot_eros_fit_comparison(save_residuals_as: str = 'eros_residuals.pdf',
 
 if __name__ == '__main__':
 
-    nominal_results = collect_estimation_result_objects(
-        output_dir=OUTPUT_DIR / 'reweighted'
-
-    )
+    # nominal_results = collect_estimation_result_objects(
+    #     output_dir=OUTPUT_DIR / 'reweighted'
+    #
+    # )
     # plot_residuals_vs_size(
     #     results_batch=collect_estimation_result_objects(
     #         output_dir=OUTPUT_DIR / 'unweighted')
     # )
-    plot_photocenter_offset_magnitudes(nominal_results)
+   # plot_photocenter_offset_magnitudes(nominal_results)
+    plot_eros_fit_comparison()
     # plot_sample(nominal_results)
    # plot_outlier_count(nominal_results)
    #  plot_residual_change_rms(

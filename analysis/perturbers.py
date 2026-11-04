@@ -157,8 +157,8 @@ def create_jobs_close_approach_asteroid(long_propagation=True) -> list[Estimatio
     )
     inputs = EstimationInputs.load_defaults(mpc_number)
     jobs = [
-        EstimationJob(config_none, inputs, save_as=f'{mpc_number}_none'),
-        EstimationJob(config_16, inputs, save_as=f'{mpc_number}_most_massive_16'),
+        EstimationJob(config_none, inputs, save_as=f'{mpc_number}_none', propagate_covariance=True),
+        EstimationJob(config_16, inputs, save_as=f'{mpc_number}_most_massive_16', propagate_covariance=True),
     ]
     return jobs
 

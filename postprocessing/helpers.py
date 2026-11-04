@@ -178,6 +178,31 @@ def covariance_cart_to_kepler(covariance_matrix:np.ndarray,
 
     return covariance_kepler
 
+
+def covariance_cart_to_rtn(covariance_matrix: np.ndarray,
+                           cartesian_state: np.ndarray) -> np.ndarray:
+    """
+    Rotate a state covariance matrix from inertial Cartesian axes to the RTN axes of the given state.
+    Position and velocity use the same rotation, so velocity is expressed along the instantaneous RTN axes
+    (the rotation rate of the RTN frame is not included).
+
+    Args:
+        covariance_matrix (np.ndarray): 6x6 Cartesian covariance matrix
+        cartesian_state (np.ndarray): Cartesian state vector, defining the RTN axes
+
+    Returns:
+        np.ndarray: 6x6 covariance matrix in RTN, ordered as [R, T, N, VR, VT, VN]
+
+    """
+    rotation_matrix = inertial_to_rsw_rotation_matrix(cartesian_state)
+    jacobian = np.block([
+        [rotation_matrix, np.zeros((3, 3))],
+        [np.zeros((3, 3)), rotation_matrix]
+    ])
+
+    return jacobian @ covariance_matrix @ jacobian.T
+
+
 def state_cart_to_cometary(cartesian_state: np.ndarray, epoch: float) -> np.ndarray:
     """
     Convert Cartesian equatorial J2000 state vector to ecliptic cometary elements (the format used by JPL SBDB)
