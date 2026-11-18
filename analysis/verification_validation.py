@@ -222,6 +222,30 @@ def plot_residuals(results_batch: dict,
 
     fig.savefig(FIG_SAVE_DIR / save_as, bbox_inches='tight', dpi=300)
 
+def plot_residuals_over_time(results_batch: dict,
+                             mpc: int = 5309,
+                             save_as: str = None):
+    """Plot AL/AC residuals over time for a single asteroid, both unnormalized and normalized"""
+    results = results_batch[mpc]
+    flags = results.outlier_rejection_flags
+    residuals = results.residuals_al_ac[flags]
+    residuals_normalized = normalize_residuals(
+        results.residuals_al_ac, results.astrometry_table
+    )[flags]
+    epochs = epochs_to_years(residuals[:, 0])
+
+    fig, axes = plt.subplots(2, 2, sharex=True, constrained_layout=True, figsize=(6, 4))
+    data = (residuals[:, 1] * RAD2MAS, residuals[:, 2] * RAD2MAS, residuals_normalized[:, 1], residuals_normalized[:, 2])
+    labels = (r'$\Delta AL$ (mas)', r'$\Delta AC$ (mas)', r'$\Delta AL / \sigma_{AL}$', r'$\Delta AC / \sigma_{AC}$')
+
+    for ax, y, label in zip(axes.flat, data, labels):
+        sns.scatterplot(x=epochs, y=y, ax=ax)
+        ax.set(ylabel=label)
+    for ax in axes[1]:
+        ax.set(xlabel='Epochs (yr)')
+
+    fig.savefig(FIG_SAVE_DIR / (save_as or f'{mpc}_residuals_over_time.pdf'), bbox_inches='tight', dpi=300)
+
 def position_uncertainty(cartesian_covariance):
     """Compute position uncertainty from Cartesian covariance matrix"""
     return np.linalg.norm(np.sqrt(np.diag(cartesian_covariance)[:3]))
@@ -433,6 +457,7 @@ if __name__ == '__main__':
     # run_jobs(jobs, Path('output/vv/gaia_epoch'))
     results_sbdb = collect_results(OUTPUT_DIR / 'sbdb_epoch')
     plot_residuals(results_sbdb)
+    plot_residuals_over_time(results_sbdb)
     plot_difference_over_time_wrt_horizons(results_sbdb)
     # plot_difference_over_time_wrt_horizons(results_sbdb)
     # plt.show()
