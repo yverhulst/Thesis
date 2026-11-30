@@ -9,11 +9,12 @@ from postprocessing.helpers import state_cart_to_kepler, covariance_cart_to_kepl
 from postprocessing.plotters import enable_minor_grid, plot_rsw_differences
 from simulations import SmallBodyPerturbations, EstimationResults
 import numpy as np
-from tudatpy.constants import ASTRONOMICAL_UNIT
+from tudatpy.constants import ASTRONOMICAL_UNIT, GRAVITATIONAL_CONSTANT
 import seaborn as sns
 from analysis.utils import (collect_estimation_result_objects, MAJOR_ORBIT_GROUPS,
                             MAJOR_ORBIT_GROUPS, gaia_table)
 from scipy.stats import norm
+from data.jpl import sbdb_local
 
 # Constants / load upfront
 sns.set_theme(context='paper',style='darkgrid')
@@ -716,6 +717,106 @@ def plot_consider_results(results_dir: Path,
 
     fig.savefig(FIG_SAVE_DIR/save_as, dpi=300, bbox_inches='tight')
 
+def plot_perturber_mass_distribution(save_as: str = 'perturber_mass_distribution.pdf'):
+    """Plots ranked masses and associated uncertainty"""
+    # Same matching as the consider covariance analysis: masses from sb441gm, uncertainty from SiMDA,
+    # 50% of the sb441gm mass if the object is not in SiMDA
+    simda_catalog = pd.read_csv(Path.cwd() / 'data' / 'ephemerides' / 'SiMDA_261007.csv')
+    jpl_catalog = pd.read_csv(
+        Path.cwd() / 'data' / 'ephemerides' / 'sb441gm.txt',
+        sep=' ',
+        names=['DESIGNATION', 'NUMBER', 'SPKID', 'GM']
+    )
+    jpl_catalog['MASS'] = jpl_catalog['GM'] * ASTRONOMICAL_UNIT ** 3 / 86400 ** 2 / GRAVITATIONAL_CONSTANT
+    # Orbit class from the local SBDB copy. It only has numbered objects; the 5 unnumbered perturbers are all TNOs
+    jpl_catalog['CLASS'] = sbdb_local()['class'].reindex(jpl_catalog['NUMBER']).fillna('TNO').to_numpy()
+    masses = pd.merge(
+        simda_catalog[['DESIGNATION', 'M.E', 'DYN']],
+        jpl_catalog,
+        on='DESIGNATION',
+        how='right'
+    )
+    masses['M.E'] = masses['M.E'].fillna(0.5 * masses['MASS'])
+    masses = masses.sort_values('MASS', ascending=False).reset_index(drop=True)
+    masses['rank'] = np.arange(1, len(masses) + 1)
+
+    fig, ax = plt.subplots(constrained_layout=True, figsize=(5, 3))
+    for group in sorted(masses['CLASS'].unique()):
+        subset = masses['CLASS'] == group
+        ax.errorbar(
+            masses.loc[subset, 'rank'],
+            masses.loc[subset, 'MASS'],
+            yerr=masses.loc[subset, 'M.E'],
+            label=group,
+            fmt='o',
+            markersize=1,
+            elinewidth=.5
+        )
+    ax.set(yscale='log', xlabel='Rank by mass', ylabel='Mass (kg)')
+    enable_minor_grid(ax, which_axis='y')
+    ax.legend(loc='upper right')
+
+    fig.savefig(FIG_SAVE_DIR / save_as, dpi=300, bbox_inches='tight')
+
+
+def plot_residual_histograms(results_batch, save_as:str="perturber_histogram_per_class.pdf"):
+    """Plot residual batch per orbit class"""
+    points_to_plot = []
+    for mpc_number, results_for_asteroid in results_batch.items():
+        orbit_class = get_orbit_class(mpc_number, major=False)
+        if orbit_class == 'IEO': continue
+        results = results_for_asteroid["all"]
+        flags = results.outlier_rejection_flags
+        residuals = results.residuals_al_ac_normalized[flags]
+        points_to_plot.append(
+            pd.DataFrame(
+                {
+                    "orbit_class": orbit_class,
+                    "norm_residuals": residuals[:,1],
+                    "mpc_number": mpc_number,
+                }
+            )
+        )
+
+    points_to_plot = pd.concat(points_to_plot, ignore_index=True)
+    print(
+        f"Mean {np.mean(points_to_plot["norm_residuals"])},"
+        f"std {np.std(points_to_plot["norm_residuals"])},"
+    )
+    order = sorted(points_to_plot["orbit_class"].unique())
+    g = sns.displot(
+        points_to_plot,
+        x="norm_residuals",
+        col="orbit_class",
+        col_order=order,
+        col_wrap=3,
+        stat="density",
+        common_norm=False,
+        kind="hist",
+        height=2,
+        aspect=1.5
+    )
+    g.set_titles(col_template="{col_name}")
+    g.set_axis_labels(r"$\Delta AL / \sigma_{AL}$")
+    x = np.linspace(-5, 5, 100)
+    y = norm.pdf(x, loc=0, scale=1)
+    for ax, group in zip(g.axes.flat, order):
+        group_residuals = points_to_plot[points_to_plot["orbit_class"] == group]
+        mean, std = np.mean(group_residuals["norm_residuals"]), np.std(group_residuals["norm_residuals"])
+        number = group_residuals["mpc_number"].nunique()
+        ax.text(
+            0.03,
+            0.97,
+            s=f'Mean: {mean:.3f}\nStd: {std:.3f}\nNumber: {number}',
+            ha='left',
+            va='top',
+            transform=ax.transAxes,
+            fontsize='x-small',
+            bbox={'boxstyle': 'square', 'facecolor': 'white'}
+        )
+        ax.plot(x, y, linestyle="--", color="red")
+    g.savefig(FIG_SAVE_DIR / save_as, dpi=300, bbox_inches='tight')
+
 
 if __name__ == '__main__':
 
@@ -739,7 +840,9 @@ if __name__ == '__main__':
     #plot_consider_results(Path.cwd()/'output'/'small_body_perturbers'/'consider_covariance')
    # plot_close_approach_asteroid(OUTPUT_DIR/'3920')
    # plot_residual_rms_change(results_batch)
-    plot_close_approach_asteroid(OUTPUT_DIR/"3920")
+   # plot_close_approach_asteroid(OUTPUT_DIR/"3920")
+    #plot_perturber_mass_distribution()
+    plot_residual_histograms(results_batch)
     # plot_residual_change_rms(results_batch)
 
     plt.show()

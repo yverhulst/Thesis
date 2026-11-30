@@ -125,7 +125,7 @@ def plot_sample(results_batch: dict,
         label='Axial ratio'
     )
 
-    ax.set(xlabel='Semi-major axis (au)', ylabel='Diameter (km)')
+    ax.set(xlabel='Semi-major axis (au)', ylabel='Diameter (km)', yscale='log')
 
     fig.savefig(FIG_SAVE_DIR / save_as, bbox_inches='tight', dpi=300)
 
@@ -1094,16 +1094,16 @@ def plot_eros_fit_comparison(save_residuals_as: str = 'eros_residuals.pdf',
 
 if __name__ == '__main__':
 
-    # nominal_results = collect_estimation_result_objects(
-    #     output_dir=OUTPUT_DIR / 'reweighted'
-    #
-    # )
+    nominal_results = collect_estimation_result_objects(
+        output_dir=OUTPUT_DIR / 'reweighted'
+
+    )
     # plot_residuals_vs_size(
     #     results_batch=collect_estimation_result_objects(
     #         output_dir=OUTPUT_DIR / 'unweighted')
     # )
    # plot_photocenter_offset_magnitudes(nominal_results)
-    plot_eros_fit_comparison()
+   # plot_eros_fit_comparison()
     # plot_sample(nominal_results)
    # plot_outlier_count(nominal_results)
    #  plot_residual_change_rms(
@@ -1111,7 +1111,7 @@ if __name__ == '__main__':
     # plot_photocenter_offset_magnitudes(
     #     nominal_results
     # )
-    #plot_sample(nominal_results)
+  #  plot_sample(nominal_results)
     #plot_residuals_vs_size(nominal_results)
     #plot_residual_rms_change(nominal_results)
     #plot_residual_histogram(nominal_results)
